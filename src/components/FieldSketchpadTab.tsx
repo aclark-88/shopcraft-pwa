@@ -76,7 +76,7 @@ const CALLOUT_PRESETS: { kind: CalloutNote['kind']; label: string; color: string
   { kind: 'note', label: 'Custom Note', color: '#e2e8f0' },
 ];
 
-const PEN_COLORS = ['#f8fafc', '#fbbf24', '#38bdf8', '#f43f5e', '#34d399'];
+const PEN_COLORS = ['#18181b', '#b45309', '#1d4ed8', '#dc2626', '#15803d'];
 
 function snapAngle(x1: number, y1: number, x2: number, y2: number): { x: number; y: number } {
   const dx = x2 - x1;
@@ -112,7 +112,7 @@ export function FieldSketchpadTab({
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   const [tool, setTool] = useState<SketchTool>('wall');
-  const [penColor, setPenColor] = useState('#f8fafc');
+  const [penColor, setPenColor] = useState('#18181b');
   const [palmRejection, setPalmRejection] = useState(true);
   const [calloutPreset, setCalloutPreset] = useState<CalloutNote['kind']>('outlet');
   const [calloutDraft, setCalloutDraft] = useState('240V Induction');
@@ -223,21 +223,21 @@ export function FieldSketchpadTab({
 
     ctx.save();
     ctx.scale(dpr, dpr);
-    ctx.fillStyle = '#0b1220';
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
 
     // Apply pan/zoom
     ctx.translate(view.x, view.y);
     ctx.scale(view.scale, view.scale);
 
-    // Architectural grid (every 40px = 400mm visual grid)
+    // Subtle architectural drafting paper grid
     const gridStep = 40;
     const left = -view.x / view.scale;
     const top = -view.y / view.scale;
     const right = left + w / view.scale;
     const bottom = top + h / view.scale;
 
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.06)';
     ctx.lineWidth = 1 / view.scale;
     ctx.beginPath();
     for (let x = Math.floor(left / gridStep) * gridStep; x < right; x += gridStep) {
@@ -268,38 +268,36 @@ export function FieldSketchpadTab({
       }
     }
 
-    // Straight Snapped Wall Segments with Dimension Badges
+    // Straight Snapped Wall Segments with Crisp Architectural Dimension Badges
     for (const wall of walls) {
       const isEditing = wall.id === editingWallId;
-      ctx.strokeStyle = isEditing ? '#38bdf8' : '#f59e0b';
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = isEditing ? '#1d4ed8' : '#18181b';
+      ctx.lineWidth = 4;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(wall.x1, wall.y1);
       ctx.lineTo(wall.x2, wall.y2);
       ctx.stroke();
 
-      // Endpoints
-      ctx.fillStyle = '#fbbf24';
+      ctx.fillStyle = '#18181b';
       ctx.beginPath();
-      ctx.arc(wall.x1, wall.y1, 5, 0, Math.PI * 2);
-      ctx.arc(wall.x2, wall.y2, 5, 0, Math.PI * 2);
+      ctx.arc(wall.x1, wall.y1, 4.5, 0, Math.PI * 2);
+      ctx.arc(wall.x2, wall.y2, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Dimension Pill Label
       const midX = (wall.x1 + wall.x2) / 2;
       const midY = (wall.y1 + wall.y2) / 2;
       const dimText = `${wall.label ? `${wall.label}: ` : ''}${formatDimension(wall.lengthMm, specs.unit, 0)}`;
-      ctx.font = 'bold 13px ui-monospace, monospace';
+      ctx.font = 'bold 12px ui-monospace, monospace';
       const tw = ctx.measureText(dimText).width + 16;
-      ctx.fillStyle = '#0f172a';
-      ctx.strokeStyle = isEditing ? '#38bdf8' : '#f59e0b';
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = isEditing ? '#1d4ed8' : '#18181b';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(midX - tw / 2, midY - 24, tw, 22, 6);
+      ctx.roundRect(midX - tw / 2, midY - 24, tw, 22, 4);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#fef3c7';
+      ctx.fillStyle = '#18181b';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(dimText, midX, midY - 13);
@@ -310,16 +308,16 @@ export function FieldSketchpadTab({
       const dw = drawingWallRef.current;
       const pxLen = Math.hypot(dw.x2 - dw.x1, dw.y2 - dw.y1);
       const estMm = Math.round(pxLen * 10);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([10, 6]);
+      ctx.strokeStyle = '#1d4ed8';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]);
       ctx.beginPath();
       ctx.moveTo(dw.x1, dw.y1);
       ctx.lineTo(dw.x2, dw.y2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.font = 'bold 12px ui-monospace, monospace';
-      ctx.fillStyle = '#7dd3fc';
+      ctx.fillStyle = '#1d4ed8';
       ctx.textAlign = 'center';
       ctx.fillText(
         formatDimension(estMm, specs.unit, 0),
@@ -331,22 +329,22 @@ export function FieldSketchpadTab({
     // Callout Pins
     for (const c of callouts) {
       const preset = CALLOUT_PRESETS.find((p) => p.kind === c.kind);
-      const col = preset?.color ?? '#e2e8f0';
+      const col = preset?.color ?? '#18181b';
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.arc(c.x, c.y, 7, 0, Math.PI * 2);
+      ctx.arc(c.x, c.y, 6, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.font = 'bold 12px sans-serif';
       const tw = ctx.measureText(c.text).width + 14;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = col;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(c.x + 12, c.y - 12, tw, 24, 6);
+      ctx.roundRect(c.x + 12, c.y - 12, tw, 24, 4);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = '#18181b';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(c.text, c.x + 19, c.y);
@@ -668,15 +666,15 @@ export function FieldSketchpadTab({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Sketchpad Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+    <div className="flex h-full flex-col bg-[#f6f5f2] dark:bg-zinc-950">
+      {/* Crisp Architectural White Tool Strip (Matches Josh's Sketchpad Top Bar) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-4 py-2.5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              ['wall', 'Wall Line (90°/45°)', Minus],
+              ['wall', 'Wall Line', Minus],
               ['pen', 'Apple Pencil', PenTool],
-              ['callout', 'Callout', MapPin],
+              ['callout', 'Note', MapPin],
               ['pan', 'Pan', Hand],
               ['eraser', 'Eraser', Eraser],
             ] as const
@@ -685,39 +683,38 @@ export function FieldSketchpadTab({
               key={id}
               type="button"
               onClick={() => setTool(id)}
-              className={`flex min-h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
+              className={`flex min-h-9 items-center gap-1.5 rounded border px-3 text-xs font-semibold transition ${
                 tool === id
-                  ? 'border-amber-500 bg-amber-500 text-slate-950'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                  : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
               }`}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{label}</span>
             </button>
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setPalmRejection((v) => !v)}
-            className={`min-h-11 rounded-xl border px-3 text-xs font-bold ${
+            className={`min-h-9 rounded border px-2.5 text-xs font-semibold ${
               palmRejection
-                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                : 'border-slate-300 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                ? 'border-zinc-900 bg-zinc-100 text-zinc-900 dark:border-zinc-400 dark:bg-zinc-800 dark:text-white'
+                : 'border-zinc-300 bg-white text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900'
             }`}
-            title="When ON, ignores single-finger touch while Apple Pencil draws (2-finger pinch/pan always works)"
           >
-            Palm Rejection: {palmRejection ? 'ON (Pencil)' : 'OFF (Touch OK)'}
+            Palm Guard: {palmRejection ? 'ON' : 'OFF'}
           </button>
 
           <button
             type="button"
             onClick={() => photoInputRef.current?.click()}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="flex min-h-9 items-center gap-1.5 rounded border border-zinc-300 bg-white px-2.5 text-xs font-semibold text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
           >
-            <Camera className="h-4 w-4" />
-            Site Photo ({photos.length})
+            <Camera className="h-3.5 w-3.5" />
+            Photos ({photos.length})
           </button>
           <input
             ref={photoInputRef}
@@ -731,10 +728,10 @@ export function FieldSketchpadTab({
           <button
             type="button"
             onClick={handleExportToAi}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 text-xs font-bold text-slate-950"
+            className="flex min-h-9 items-center gap-1.5 rounded bg-zinc-900 px-3 text-xs font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
           >
-            <Sparkles className="h-4 w-4" />
-            Send to AI Architect
+            <Sparkles className="h-3.5 w-3.5" />
+            Send to AI
           </button>
         </div>
       </div>
@@ -900,18 +897,18 @@ export function FieldSketchpadTab({
         </div>
       )}
 
-      {/* Main Infinite Touch-Safe Sketch Canvas */}
-      <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 dark:border-slate-800">
+      {/* Main Full-Bleed White Drafting Sheet Canvas */}
+      <div className="relative flex-1 overflow-hidden bg-white">
         <canvas
           ref={canvasRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="touch-canvas block h-[480px] w-full cursor-crosshair lg:h-[560px]"
+          className="touch-canvas block h-full min-h-[460px] w-full cursor-crosshair"
         />
-        <div className="pointer-events-none absolute bottom-3 left-3 rounded-xl bg-slate-900/80 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur-xs">
-          Room: <strong>{room?.name ?? '—'}</strong> · {walls.length} wall(s) · {callouts.length} callout(s) · 2-finger pinch/drag to zoom &amp; pan
+        <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-zinc-300 bg-white/90 px-2.5 py-1 text-[11px] text-zinc-600 backdrop-blur-xs">
+          Room: <strong>{room?.name ?? '—'}</strong> · {walls.length} wall(s) · {callouts.length} note(s) · 2-finger pinch/drag to zoom &amp; pan
         </div>
       </div>
 

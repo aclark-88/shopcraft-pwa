@@ -1,4 +1,5 @@
 import type { ThreeEvent } from '@react-three/fiber';
+import { Edges } from '@react-three/drei';
 import type { CabinetBuildResult, CutPart } from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
 
@@ -70,12 +71,13 @@ function BoxPart({
     >
       <boxGeometry args={[size[0] * S, size[1] * S, size[2] * S]} />
       <meshStandardMaterial
-        color={selected ? '#f59e0b' : color}
-        roughness={0.62}
-        metalness={0.05}
+        color={selected ? '#18181b' : color}
+        roughness={0.74}
+        metalness={0.02}
         opacity={opacity}
         transparent={transparent}
       />
+      {!transparent && <Edges threshold={15} color={selected ? '#ffffff' : '#3f3f46'} />}
     </mesh>
   );
 }
@@ -191,15 +193,15 @@ export function Cabinet3DModel({
   const D = cabinet.depth;
   const ex = exploded ? 95 : 0;
 
-  // Color palette (Clean Architectural CAD vs Clay Export Mode)
-  const plyColor = clayMode ? '#e2e8f0' : '#d6c3a5';
-  const backColor = clayMode ? '#cbd5e1' : '#c4ae8c';
-  const mapleColor = clayMode ? '#f1f5f9' : '#e7cfa5';
-  const mapleBottomColor = clayMode ? '#e2e8f0' : '#d8be92';
-  const shakerFrameColor = clayMode ? '#f8fafc' : selected ? '#5b7083' : '#4a5d6e';
-  const shakerPanelColor = clayMode ? '#e2e8f0' : selected ? '#4f6274' : '#3f5161';
-  const toeKickColor = clayMode ? '#94a3b8' : '#334155';
-  const nicheLinerColor = clayMode ? '#cbd5e1' : '#94a3b8';
+  // Architectural Studio Color Palette (Warm Rift White Oak / Birch CAD Look vs Pure Clay)
+  const plyColor = clayMode ? '#f1f0ec' : '#dfc8a4';
+  const backColor = clayMode ? '#e5e3dd' : '#d2b78e';
+  const mapleColor = clayMode ? '#f7f6f2' : '#ecd9b9';
+  const mapleBottomColor = clayMode ? '#e9e7e1' : '#dec59c';
+  const shakerFrameColor = clayMode ? '#faf9f7' : selected ? '#c4a476' : '#d5ba92';
+  const shakerPanelColor = clayMode ? '#eceae4' : selected ? '#b89668' : '#c8ab80';
+  const toeKickColor = clayMode ? '#d4d4d8' : '#78716c';
+  const nicheLinerColor = clayMode ? '#e4e4e7' : '#d6d3d1';
 
   const makeClick =
     (partId: string, fallbackName: string, l: number, w: number, t: number) =>
@@ -292,11 +294,11 @@ export function Cabinet3DModel({
 
   return (
     <group position={[(offsetXMm + W / 2) * S, 0, 0]}>
-      {/* Selection Floor Halo */}
+      {/* Subtle Architectural Selection Outline on Floor */}
       {selected && (
         <mesh position={[0, (baseElevationY + 2) * S, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[(W + 24) * S, (D + 24) * S]} />
-          <meshBasicMaterial color="#f59e0b" transparent opacity={0.22} />
+          <planeGeometry args={[(W + 28) * S, (D + 28) * S]} />
+          <meshBasicMaterial color="#18181b" transparent opacity={0.1} />
         </mesh>
       )}
 

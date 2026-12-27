@@ -182,33 +182,33 @@ export function AiArchitectTab({
   return (
     <div className="space-y-4">
       {/* Top Mode & Model Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-950">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex rounded border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-950">
           <button
             type="button"
             onClick={() => setMode('chat')}
-            className={`flex min-h-10 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold ${
+            className={`flex min-h-9 items-center gap-1.5 rounded px-3 text-xs font-bold ${
               mode === 'chat'
-                ? 'bg-amber-500 text-slate-950'
-                : 'text-slate-600 dark:text-slate-300'
+                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                : 'text-zinc-600 dark:text-zinc-300'
             }`}
           >
-            <Sparkles className="h-4 w-4" />
+            <Sparkles className="h-3.5 w-3.5" />
             AI Cabinet Architect
           </button>
           <button
             type="button"
             onClick={() => setMode('render')}
-            className={`flex min-h-10 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold ${
+            className={`flex min-h-9 items-center gap-1.5 rounded px-3 text-xs font-bold ${
               mode === 'render'
-                ? 'bg-amber-500 text-slate-950'
-                : 'text-slate-600 dark:text-slate-300'
+                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                : 'text-zinc-600 dark:text-zinc-300'
             }`}
           >
-            <Wand2 className="h-4 w-4" />
+            <Wand2 className="h-3.5 w-3.5" />
             Clay → Photorealistic Render
             {attachedClayPng && (
-              <span className="ml-1 rounded-full bg-slate-950 px-1.5 py-0.5 text-[10px] text-amber-400">
+              <span className="ml-1 rounded-full bg-zinc-700 px-1.5 py-0.5 text-[10px] text-white">
                 1
               </span>
             )}
@@ -398,7 +398,7 @@ export function AiArchitectTab({
               type="button"
               disabled={loading || !inputText.trim()}
               onClick={() => void handleSend()}
-              className="flex h-12 items-center gap-2 rounded-2xl bg-amber-500 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
+              className="flex h-12 items-center gap-2 rounded-md bg-zinc-900 px-5 text-xs font-bold tracking-wider text-white uppercase disabled:opacity-50 dark:bg-white dark:text-zinc-950"
             >
               <Send className="h-4 w-4" />
               Send
@@ -500,7 +500,7 @@ export function AiArchitectTab({
               type="button"
               disabled={renderLoading || !attachedClayPng}
               onClick={() => void handleRunRender()}
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-amber-500 text-sm font-bold text-slate-950 disabled:opacity-50"
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-zinc-900 text-xs font-bold tracking-wider text-white uppercase disabled:opacity-50 dark:bg-white dark:text-zinc-950"
             >
               <Wand2 className="h-4 w-4" />
               {renderLoading

@@ -8,46 +8,46 @@ interface SheetDiagramProps {
   unit: UnitSystem;
 }
 
-const CABINET_PALETTE = [
-  '#f59e0b', // amber
-  '#0ea5e9', // sky
-  '#10b981', // emerald
-  '#8b5cf6', // violet
-  '#f43f5e', // rose
-  '#06b6d4', // cyan
-  '#84cc16', // lime
-  '#f97316', // orange
+const CABINET_TINTS = [
+  '#ebd9bd',
+  '#dce8e3',
+  '#e3e4f0',
+  '#efe0cf',
+  '#dfeaf2',
+  '#eae4d3',
+  '#e6dedc',
+  '#dce6dc',
 ];
 
-function colorForCabinet(label: string): string {
+function tintForCabinet(label: string): string {
   let hash = 0;
   for (let i = 0; i < label.length; i++) {
     hash = (hash * 31 + label.charCodeAt(i)) | 0;
   }
-  return CABINET_PALETTE[Math.abs(hash) % CABINET_PALETTE.length];
+  return CABINET_TINTS[Math.abs(hash) % CABINET_TINTS.length];
 }
 
 export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
   const [selectedPart, setSelectedPart] = useState<PlacedPart | null>(null);
   const [showCutOrder, setShowCutOrder] = useState(true);
 
-  const pad = 34;
+  const pad = 38;
   const viewW = sheet.sheetLengthMm + pad * 2;
   const viewH = sheet.sheetWidthMm + pad * 2;
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-md border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2.5 dark:border-zinc-800">
         <div>
-          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+          <h4 className="text-sm font-bold text-zinc-950 dark:text-white">
             Sheet #{sheet.sheetIndex + 1} — {sheet.materialLabel} ({sheet.sheetSize})
           </h4>
-          <p className="font-mono text-xs text-slate-500 dark:text-slate-400">
+          <p className="font-mono text-xs text-zinc-500">
             {formatDimension(sheet.sheetLengthMm, unit)} ×{' '}
             {formatDimension(sheet.sheetWidthMm, unit)} · Kerf {sheet.kerfMm}mm ·{' '}
-            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+            <strong className="text-emerald-700 dark:text-emerald-400">
               {sheet.yieldPercent}% yield
-            </span>{' '}
+            </strong>{' '}
             ({sheet.wastePercent}% waste) · {sheet.placedParts.length} pcs
           </p>
         </div>
@@ -55,54 +55,56 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
         <button
           type="button"
           onClick={() => setShowCutOrder((v) => !v)}
-          className={`min-h-10 rounded-xl border px-3 text-xs font-semibold transition ${
+          className={`min-h-9 rounded border px-3 text-xs font-semibold transition ${
             showCutOrder
-              ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-              : 'border-slate-300 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+              : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
           }`}
         >
           {showCutOrder ? 'Hide Cut Sequence' : 'Show Cut Sequence'}
         </button>
       </div>
 
-      {/* Interactive SVG Sheet Layout */}
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-slate-950 p-2 dark:border-slate-800">
+      {/* Crisp Architectural White Drafting Sheet Diagram */}
+      <div className="overflow-x-auto rounded border border-zinc-200 bg-[#faf9f7] p-2">
         <svg
           viewBox={`0 0 ${viewW} ${viewH}`}
           className="h-auto w-full min-w-[540px]"
           role="img"
           aria-label={`Sheet ${sheet.sheetIndex + 1} nesting layout`}
         >
-          {/* Outer Sheet Boundary */}
+          {/* Sheet Raw Plywood Background */}
           <rect
             x={pad}
             y={pad}
             width={sheet.sheetLengthMm}
             height={sheet.sheetWidthMm}
-            fill="#1e293b"
-            stroke="#64748b"
+            fill="#f7f3eb"
+            stroke="#18181b"
             strokeWidth={4}
           />
 
-          {/* Dimension labels along sheet top & left */}
+          {/* Grain & Width Dimension Labels */}
           <text
             x={pad + sheet.sheetLengthMm / 2}
-            y={pad - 10}
+            y={pad - 12}
             textAnchor="middle"
-            fill="#94a3b8"
+            fill="#52525b"
             fontSize={24}
+            fontWeight="600"
             fontFamily="monospace"
           >
             Grain Length → {formatDimension(sheet.sheetLengthMm, unit)}
           </text>
           <text
-            x={pad - 12}
+            x={pad - 14}
             y={pad + sheet.sheetWidthMm / 2}
             textAnchor="middle"
-            fill="#94a3b8"
+            fill="#52525b"
             fontSize={24}
+            fontWeight="600"
             fontFamily="monospace"
-            transform={`rotate(-90 ${pad - 12} ${pad + sheet.sheetWidthMm / 2})`}
+            transform={`rotate(-90 ${pad - 14} ${pad + sheet.sheetWidthMm / 2})`}
           >
             Width {formatDimension(sheet.sheetWidthMm, unit)}
           </text>
@@ -115,9 +117,8 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
                 y={pad + rem.y}
                 width={rem.length}
                 height={rem.width}
-                fill="#0f172a"
-                fillOpacity={0.65}
-                stroke="#334155"
+                fill="#ffffff"
+                stroke="#a1a1aa"
                 strokeWidth={2}
                 strokeDasharray="14 10"
               />
@@ -127,7 +128,7 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
                   y={pad + rem.y + rem.width / 2}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  fill="#64748b"
+                  fill="#71717a"
                   fontSize={22}
                   fontFamily="monospace"
                 >
@@ -139,7 +140,7 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
 
           {/* Placed Parts */}
           {sheet.placedParts.map((part) => {
-            const color = colorForCabinet(part.cabinetLabel);
+            const fill = tintForCabinet(part.cabinetLabel);
             const isSelected = selectedPart?.instanceId === part.instanceId;
             const fontSize = Math.max(
               18,
@@ -157,10 +158,9 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
                   y={pad + part.y}
                   width={part.placedLength}
                   height={part.placedWidth}
-                  fill={color}
-                  fillOpacity={isSelected ? 0.52 : 0.28}
-                  stroke={isSelected ? '#ffffff' : color}
-                  strokeWidth={isSelected ? 6 : 3}
+                  fill={isSelected ? '#18181b' : fill}
+                  stroke="#18181b"
+                  strokeWidth={isSelected ? 5 : 2.5}
                 />
                 {part.placedLength >= 140 && part.placedWidth >= 65 && (
                   <>
@@ -169,7 +169,7 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
                       y={pad + part.y + part.placedWidth / 2 - fontSize * 0.45}
                       textAnchor="middle"
                       dominantBaseline="middle"
-                      fill="#f8fafc"
+                      fill={isSelected ? '#ffffff' : '#18181b'}
                       fontSize={fontSize}
                       fontWeight="bold"
                       fontFamily="sans-serif"
@@ -181,7 +181,7 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
                       y={pad + part.y + part.placedWidth / 2 + fontSize * 0.65}
                       textAnchor="middle"
                       dominantBaseline="middle"
-                      fill="#e2e8f0"
+                      fill={isSelected ? '#e4e4e7' : '#3f3f46'}
                       fontSize={fontSize * 0.85}
                       fontFamily="monospace"
                     >
@@ -195,11 +195,11 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
             );
           })}
 
-          {/* Guillotine Cut Lines (Amber = Full-length RIP, Sky = CROSSCUT) */}
+          {/* Guillotine Cut Sequence Lines */}
           {showCutOrder &&
             sheet.cutSteps.map((step) => {
               const isRip = step.type === 'rip' || step.type === 'sub_rip';
-              const stroke = isRip ? '#fbbf24' : '#38bdf8';
+              const stroke = isRip ? '#b45309' : '#1d4ed8';
               const x1 = step.axis === 'horizontal' ? pad + step.startMm : pad + step.positionMm;
               const y1 = step.axis === 'horizontal' ? pad + step.positionMm : pad + step.startMm;
               const x2 = step.axis === 'horizontal' ? pad + step.endMm : pad + step.positionMm;
@@ -218,7 +218,7 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
                     strokeWidth={isRip ? 5 : 3.5}
                     strokeDasharray={isRip ? '18 8' : '10 8'}
                   />
-                  <circle cx={midX} cy={midY} r={20} fill="#0f172a" stroke={stroke} strokeWidth={3} />
+                  <circle cx={midX} cy={midY} r={20} fill="#ffffff" stroke={stroke} strokeWidth={3.5} />
                   <text
                     x={midX}
                     y={midY + 2}
@@ -237,15 +237,11 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
         </svg>
       </div>
 
-      {/* Selected Part Callout */}
       {selectedPart && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-900 bg-zinc-50 px-3.5 py-2 text-xs dark:border-zinc-600 dark:bg-zinc-950">
           <div>
-            <span className="font-mono font-bold text-amber-700 dark:text-amber-300">
-              [{selectedPart.cabinetLabel}]
-            </span>{' '}
-            <strong className="text-slate-900 dark:text-white">{selectedPart.partName}</strong>{' '}
-            ·{' '}
+            <span className="font-mono font-bold">[{selectedPart.cabinetLabel}]</span>{' '}
+            <strong>{selectedPart.partName}</strong> ·{' '}
             <span className="font-mono">
               {formatDimension(selectedPart.placedLength, unit)} ×{' '}
               {formatDimension(selectedPart.placedWidth, unit)}
@@ -256,47 +252,44 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
           <button
             type="button"
             onClick={() => setSelectedPart(null)}
-            className="text-xs font-semibold text-slate-500 underline"
+            className="text-xs font-semibold text-zinc-500 underline"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Shop Cut Sequence Breakdown */}
       {showCutOrder && sheet.cutSteps.length > 0 && (
-        <details className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-          <summary className="cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-200">
+        <details className="mt-3 rounded border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950">
+          <summary className="cursor-pointer text-xs font-bold text-zinc-800 dark:text-zinc-200">
             Shop Breakdown Sequence ({sheet.cutSteps.length} cuts — Full-Length Rips First, Then Crosscuts)
           </summary>
-          <ol className="mt-2.5 space-y-1.5 text-xs">
+          <ol className="mt-2.5 divide-y divide-zinc-200 border-t border-zinc-200 text-xs dark:divide-zinc-800 dark:border-zinc-800">
             {sheet.cutSteps.map((step) => (
               <li
                 key={step.stepNumber}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 dark:bg-slate-900"
+                className="flex flex-wrap items-center justify-between gap-2 py-2"
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={`inline-flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10px] font-bold ${
+                    className={`inline-flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10px] font-bold text-white ${
                       step.type === 'rip' || step.type === 'sub_rip'
-                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                        : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                        ? 'bg-amber-700'
+                        : 'bg-blue-700'
                     }`}
                   >
                     {step.stepNumber}
                   </span>
-                  <span className="font-semibold uppercase text-[10px] tracking-wider text-slate-500">
+                  <span className="font-mono text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
                     {step.type === 'rip'
                       ? 'RIP'
                       : step.type === 'sub_rip'
                         ? 'SUB-RIP'
                         : 'CROSSCUT'}
                   </span>
-                  <span className="text-slate-800 dark:text-slate-200">{step.label}</span>
+                  <span className="font-medium text-zinc-900 dark:text-zinc-100">{step.label}</span>
                 </div>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {step.recommendedTool}
-                </span>
+                <span className="text-[11px] text-zinc-500">{step.recommendedTool}</span>
               </li>
             ))}
           </ol>

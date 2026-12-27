@@ -1,17 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  Box,
-  CheckSquare,
   Flame,
   Moon,
-  PenTool,
-  Scissors,
   Share,
   SlidersHorizontal,
-  Sparkles,
   Sun,
-  Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -28,24 +22,28 @@ import { Viewer3DTab } from './components/Viewer3DTab';
 import { CutListOptimizerTab } from './components/CutListOptimizerTab';
 import { ShopChecklistTab } from './components/ShopChecklistTab';
 
-type AppTab = 'sketchpad' | 'ai' | 'viewer3d' | 'cutlist' | 'checklist';
+type AppTab =
+  | 'model3d'
+  | 'elevations'
+  | 'lists'
+  | 'sheets'
+  | 'checklist'
+  | 'sketchpad'
+  | 'ai';
 
-const TABS: {
-  id: AppTab;
-  label: string;
-  shortLabel: string;
-  icon: typeof PenTool;
-}[] = [
-  { id: 'sketchpad', label: 'Field Sketchpad', shortLabel: 'Sketch', icon: PenTool },
-  { id: 'ai', label: 'AI Architect', shortLabel: 'AI Chat', icon: Sparkles },
-  { id: 'viewer3d', label: '3D & Elevations', shortLabel: '3D View', icon: Box },
-  { id: 'cutlist', label: 'Cut List & Materials', shortLabel: 'Cut List', icon: Scissors },
-  { id: 'checklist', label: 'Shop Checklist', shortLabel: 'Garage', icon: CheckSquare },
+const NAV_TABS: { id: AppTab; label: string }[] = [
+  { id: 'model3d', label: '3D Model' },
+  { id: 'elevations', label: 'Plans & Elevations' },
+  { id: 'lists', label: 'Cut List & Materials' },
+  { id: 'sheets', label: 'Sheet Optimizer' },
+  { id: 'checklist', label: 'Shop Checklist' },
+  { id: 'sketchpad', label: 'Field Sketchpad' },
+  { id: 'ai', label: 'AI Architect' },
 ];
 
 export function App() {
   const [ready, setReady] = useState(false);
-  const [activeTab, setActiveTab] = useState<AppTab>('viewer3d');
+  const [activeTab, setActiveTab] = useState<AppTab>('model3d');
   const [specsOpen, setSpecsOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [attachedSketchPng, setAttachedSketchPng] = useState<string | null>(null);
@@ -56,11 +54,9 @@ export function App() {
 
   useEffect(() => {
     void ensureInitialData().then(() => setReady(true));
-    // Request durable browser storage to resist eviction
     if (navigator.storage?.persist) {
       void navigator.storage.persist().catch(() => {});
     }
-    // Detect iPadOS / iOS Safari running outside standalone Home Screen mode
     const ua = navigator.userAgent;
     const isAppleTouch =
       /iPad|iPhone|iPod/.test(ua) ||
@@ -72,30 +68,6 @@ export function App() {
       setShowInstallBanner(true);
     }
   }, []);
-
-  const toggleWakeLock = async () => {
-    const nav = navigator as Navigator & {
-      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void>; addEventListener?: (e: string, cb: () => void) => void }> };
-    };
-    if (wakeLockActive && wakeLockSentinelRef.current) {
-      await wakeLockSentinelRef.current.release().catch(() => {});
-      wakeLockSentinelRef.current = null;
-      setWakeLockActive(false);
-      return;
-    }
-    if (!nav.wakeLock) return;
-    try {
-      const sentinel = await nav.wakeLock.request('screen');
-      wakeLockSentinelRef.current = sentinel;
-      setWakeLockActive(true);
-      sentinel.addEventListener?.('release', () => {
-        setWakeLockActive(false);
-        wakeLockSentinelRef.current = null;
-      });
-    } catch {
-      setWakeLockActive(false);
-    }
-  };
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -149,7 +121,8 @@ export function App() {
       ...(settings?.shopSpecs?.pricing ?? {}),
     },
   };
-  const theme = settings?.theme ?? 'dark';
+  // Default to Josh's crisp Architectural Studio Light theme
+  const theme = settings?.theme ?? 'light';
 
   useEffect(() => {
     const root = document.documentElement;
@@ -159,6 +132,35 @@ export function App() {
       root.classList.remove('dark');
     }
   }, [theme]);
+
+  const toggleWakeLock = async () => {
+    const nav = navigator as Navigator & {
+      wakeLock?: {
+        request: (type: 'screen') => Promise<{
+          release: () => Promise<void>;
+          addEventListener?: (e: string, cb: () => void) => void;
+        }>;
+      };
+    };
+    if (wakeLockActive && wakeLockSentinelRef.current) {
+      await wakeLockSentinelRef.current.release().catch(() => {});
+      wakeLockSentinelRef.current = null;
+      setWakeLockActive(false);
+      return;
+    }
+    if (!nav.wakeLock) return;
+    try {
+      const sentinel = await nav.wakeLock.request('screen');
+      wakeLockSentinelRef.current = sentinel;
+      setWakeLockActive(true);
+      sentinel.addEventListener?.('release', () => {
+        setWakeLockActive(false);
+        wakeLockSentinelRef.current = null;
+      });
+    } catch {
+      setWakeLockActive(false);
+    }
+  };
 
   const handleUpdateSpecs = async (patch: Partial<ShopSpecs>) => {
     await updateShopSpecs(patch);
@@ -209,150 +211,209 @@ export function App() {
 
   if (!ready) {
     return (
-      <div className="flex h-full items-center justify-center bg-slate-950 text-slate-200">
-        Loading ShopCraft Offline Store...
+      <div className="flex h-dvh items-center justify-center bg-[#f6f5f2] text-sm font-medium text-zinc-600">
+        Loading ShopCraft Studio...
       </div>
     );
   }
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Top Bar (Safe-area aware for iPadOS standalone full-screen status bar) */}
-      <header className="safe-top z-30 shrink-0 border-b border-slate-200 bg-white/95 pb-2.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 print:hidden">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
-          {/* Brand + Active Room Switcher */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500 text-base font-black text-slate-950 shadow-xs">
-                SC
-              </div>
-              <div className="hidden sm:block">
-                <div className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-white">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#f6f5f2] text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+      {/* Architectural Jet-Black Top Brand Bar (Safe-area aware for iPadOS standalone mode) */}
+      <header className="safe-top z-30 shrink-0 bg-[#18181b] pb-2.5 text-white print:hidden">
+        <div className="flex items-center justify-between gap-3">
+          {/* Left: Clean Brand Monogram + Active Job/Room Selector */}
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex shrink-0 items-center gap-2.5 rounded bg-white px-2.5 py-1.5 text-zinc-950">
+              <span className="font-mono text-sm font-black tracking-tighter">S/C</span>
+              <div className="hidden border-l border-zinc-300 pl-2 leading-none sm:block">
+                <div className="text-[10px] font-black tracking-[0.14em] uppercase">
                   ShopCraft
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  32mm Frameless · Full Shop PWA
+                <div className="mt-0.5 text-[8px] font-semibold tracking-[0.16em] text-zinc-500 uppercase">
+                  Millwork Studio
                 </div>
               </div>
             </div>
 
-            {rooms.length > 0 && (
-              <select
-                aria-label="Active Room"
-                value={activeRoom?.id ?? ''}
-                onChange={(e) => void handleSelectRoom(e.target.value)}
-                className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-800 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-              >
-                {rooms.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
-            )}
+            <div className="min-w-0 border-l border-zinc-700 pl-3">
+              <div className="text-[9px] font-semibold tracking-[0.18em] text-zinc-400 uppercase">
+                Active Room
+              </div>
+              {rooms.length > 0 && (
+                <select
+                  aria-label="Active Room"
+                  value={activeRoom?.id ?? ''}
+                  onChange={(e) => void handleSelectRoom(e.target.value)}
+                  className="max-w-[190px] truncate bg-transparent text-sm font-bold tracking-wide text-white uppercase focus:outline-none sm:max-w-xs"
+                >
+                  {rooms.map((r) => (
+                    <option key={r.id} value={r.id} className="bg-zinc-900 text-white">
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
           </div>
 
-          {/* Right Controls: Offline badge, Wake Lock, mm/in toggle, Theme toggle, My Shop Specs */}
-          <div className="flex items-center gap-2">
-            <span
-              title={isOnline ? 'Online (PWA cached for offline)' : 'Offline Garage Mode'}
-              className={`hidden h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold md:flex ${
-                isOnline
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-              }`}
-            >
-              {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-              {isOnline ? 'Offline-Ready' : 'Offline Mode'}
-            </span>
+          {/* Right: Minimal Studio Controls */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {!isOnline && (
+              <span className="hidden items-center gap-1 rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 md:flex">
+                <WifiOff className="h-3.5 w-3.5" />
+                Offline
+              </span>
+            )}
 
             <button
               type="button"
               onClick={() => void toggleWakeLock()}
-              title="Garage Mode: Keep iPad screen awake while cutting"
-              className={`flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold active:scale-95 ${
+              title="Keep iPad screen awake in the shop"
+              className={`flex h-9 items-center gap-1.5 rounded border px-2.5 text-[11px] font-semibold tracking-wider uppercase transition ${
                 wakeLockActive
-                  ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                  : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  ? 'border-white bg-white text-zinc-950'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-zinc-500 hover:text-white'
               }`}
             >
-              <Flame className="h-4 w-4" />
-              <span className="hidden lg:inline">
-                {wakeLockActive ? 'Screen Awake' : 'Keep Awake'}
-              </span>
+              <Flame className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">{wakeLockActive ? 'Awake' : 'Wake'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => void toggleUnit()}
-              className="flex h-11 min-w-14 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-xs font-bold text-slate-800 hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-400"
               title="Toggle Metric (mm) / Imperial (1/16 in)"
+              className="flex h-9 min-w-12 items-center justify-center rounded border border-zinc-700 bg-zinc-900 px-2.5 font-mono text-[11px] font-bold text-zinc-200 hover:border-zinc-500 hover:text-white"
             >
-              {specs.unit === 'mm' ? 'MM' : 'IN 1/16"'}
+              {specs.unit === 'mm' ? 'MM' : 'IN'}
             </button>
 
             <button
               type="button"
               onClick={() => void toggleTheme()}
-              aria-label="Toggle light/dark mode"
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              aria-label="Toggle studio light or dark mode"
+              className="flex h-9 w-9 items-center justify-center rounded border border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-zinc-500 hover:text-white"
             >
-              {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
             <button
               type="button"
               onClick={() => setSpecsOpen(true)}
-              className="flex h-11 items-center gap-2 rounded-xl bg-amber-500 px-3.5 text-sm font-bold text-slate-950 shadow-xs hover:bg-amber-400 active:scale-95"
+              className="flex h-9 items-center gap-1.5 rounded bg-white px-3 text-[11px] font-bold tracking-wider text-zinc-950 uppercase hover:bg-zinc-200"
             >
-              <SlidersHorizontal className="h-4 w-4" />
-              <span className="hidden sm:inline">My Shop Specs</span>
-              <span className="sm:hidden">Specs</span>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Shop Specs</span>
             </button>
           </div>
         </div>
       </header>
 
+      {/* Crisp Architectural Top Navigation Strip (Directly below Header, No Clunky Bottom Bar!) */}
+      <nav className="safe-x z-20 shrink-0 border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 print:hidden">
+        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto sm:gap-5">
+          {NAV_TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative flex h-11 shrink-0 items-center px-2 text-[11px] font-bold tracking-[0.09em] uppercase transition ${
+                  active
+                    ? 'text-zinc-950 dark:text-white'
+                    : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+              >
+                {tab.label}
+                {active && (
+                  <span className="absolute right-0 bottom-0 left-0 h-[2.5px] bg-zinc-950 dark:bg-white" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       {/* iPadOS Standalone Install Protection Banner */}
       {showInstallBanner && (
-        <div className="border-b border-amber-500/40 bg-amber-500/15 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 print:hidden">
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-2">
+        <div className="safe-x shrink-0 border-b border-zinc-200 bg-zinc-100 py-1.5 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 print:hidden">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Share className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <Share className="h-3.5 w-3.5 shrink-0" />
               <span>
-                <strong>Protect Offline Data on iPad:</strong> Tap Safari&apos;s{' '}
-                <strong>Share → Add to Home Screen</strong> so iPadOS never clears your shop projects after 7 days.
+                Tap Safari&apos;s <strong>Share → Add to Home Screen</strong> for true full-screen
+                offline storage on iPad.
               </span>
             </div>
             <button
               type="button"
               onClick={() => setShowInstallBanner(false)}
               aria-label="Dismiss install reminder"
-              className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-amber-500/20"
+              className="flex h-7 w-7 items-center justify-center rounded hover:bg-zinc-200 dark:hover:bg-zinc-800"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
       )}
 
-      {/* Main Content Area */}
-      <main className="safe-x min-h-0 flex-1 overflow-y-auto overscroll-contain py-4 sm:py-5">
-        <div className="mx-auto max-w-7xl">
-          {activeTab === 'sketchpad' && (
-            <FieldSketchpadTab
-              projectId={activeProjectId}
-              room={activeRoom}
-              specs={specs}
-              onSelectRoom={(id) => void handleSelectRoom(id)}
-              onSendSketchToAi={(png) => {
-                setAttachedSketchPng(png);
-                setActiveTab('ai');
-              }}
-            />
-          )}
+      {/* Main Studio Workspace (Full-bleed for 3D Model & Sketchpad, Crisp Padded Pages for Docs/Tables) */}
+      <main
+        className={`safe-bottom min-h-0 flex-1 overflow-y-auto overscroll-contain ${
+          activeTab === 'model3d' || activeTab === 'sketchpad'
+            ? ''
+            : 'safe-x py-5'
+        }`}
+      >
+        {(activeTab === 'model3d' || activeTab === 'elevations') && (
+          <Viewer3DTab
+            roomId={activeRoom?.id}
+            cabinets={activeRoomCabinets}
+            specs={specs}
+            forcedMode={activeTab === 'elevations' ? 'elevations' : '3d'}
+            onSendClayToRender={(png) => {
+              setAttachedClayPng(png);
+              setActiveTab('ai');
+            }}
+          />
+        )}
 
-          {activeTab === 'ai' && (
+        {(activeTab === 'lists' || activeTab === 'sheets') && (
+          <div className="mx-auto max-w-7xl">
+            <CutListOptimizerTab
+              rooms={rooms}
+              activeRoomId={activeRoom?.id}
+              allCabinets={allProjectCabinets}
+              specs={specs}
+              initialSubView={activeTab === 'sheets' ? 'optimizer' : 'calculator'}
+              onUpdateSpecs={(patch) => void handleUpdateSpecs(patch)}
+            />
+          </div>
+        )}
+
+        {activeTab === 'checklist' && (
+          <div className="mx-auto max-w-7xl">
+            <ShopChecklistTab cabinets={activeRoomCabinets} specs={specs} />
+          </div>
+        )}
+
+        {activeTab === 'sketchpad' && (
+          <FieldSketchpadTab
+            projectId={activeProjectId}
+            room={activeRoom}
+            specs={specs}
+            onSelectRoom={(id) => void handleSelectRoom(id)}
+            onSendSketchToAi={(png) => {
+              setAttachedSketchPng(png);
+              setActiveTab('ai');
+            }}
+          />
+        )}
+
+        {activeTab === 'ai' && (
+          <div className="mx-auto max-w-6xl">
             <AiArchitectTab
               room={activeRoom}
               cabinets={activeRoomCabinets}
@@ -364,61 +425,9 @@ export function App() {
               onClearClay={() => setAttachedClayPng(null)}
               onOpenSpecs={() => setSpecsOpen(true)}
             />
-          )}
-
-          {activeTab === 'viewer3d' && (
-            <Viewer3DTab
-              roomId={activeRoom?.id}
-              cabinets={activeRoomCabinets}
-              specs={specs}
-              onSendClayToRender={(png) => {
-                setAttachedClayPng(png);
-                setActiveTab('ai');
-              }}
-            />
-          )}
-
-          {activeTab === 'cutlist' && (
-            <CutListOptimizerTab
-              rooms={rooms}
-              activeRoomId={activeRoom?.id}
-              allCabinets={allProjectCabinets}
-              specs={specs}
-              onUpdateSpecs={(patch) => void handleUpdateSpecs(patch)}
-            />
-          )}
-
-          {activeTab === 'checklist' && (
-            <ShopChecklistTab cabinets={activeRoomCabinets} specs={specs} />
-          )}
-        </div>
+          </div>
+        )}
       </main>
-
-      {/* Bottom iPad-First 5-Tab Navigation Bar (Safe-area aware for iPad Home Indicator) */}
-      <nav className="safe-bottom z-30 shrink-0 border-t border-slate-200 bg-white/95 pt-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 print:hidden">
-        <div className="mx-auto grid max-w-4xl grid-cols-5 gap-1">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex min-h-13 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[11px] font-semibold transition ${
-                  active
-                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                    : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70'
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                <span className="truncate sm:hidden">{tab.shortLabel}</span>
-                <span className="hidden truncate sm:inline">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
 
       {/* My Shop Specs Slide-Over Drawer */}
       <ShopSpecsDrawer

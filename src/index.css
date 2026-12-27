@@ -10,10 +10,10 @@
     height: 100dvh;
     overflow: hidden;
     overscroll-behavior: none;
-    background-color: #020617;
+    background-color: #18181b;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   }
 
-  /* Ensure crisp touch feedback on iPad Safari */
   button,
   [role="button"],
   input,
@@ -22,28 +22,35 @@
   }
 }
 
-/* iPadOS standalone PWA safe-area utilities (status bar, camera notch, home indicator) */
-.safe-top {
-  padding-top: calc(env(safe-area-inset-top, 0px) + 0.625rem);
-  padding-left: calc(env(safe-area-inset-left, 0px) + 0.75rem);
-  padding-right: calc(env(safe-area-inset-right, 0px) + 0.75rem);
-}
-
-.safe-bottom {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.5rem);
-  padding-left: calc(env(safe-area-inset-left, 0px) + 0.5rem);
-  padding-right: calc(env(safe-area-inset-right, 0px) + 0.5rem);
-}
-
-.safe-x {
-  padding-left: calc(env(safe-area-inset-left, 0px) + 0.75rem);
-  padding-right: calc(env(safe-area-inset-right, 0px) + 0.75rem);
-}
-
-/* Touch-safe canvas utilities for Phase 2 (3D) & Phase 4 (Apple Pencil sketchpad) */
+/* Touch-safe canvas utilities for 3D Viewer & Apple Pencil sketchpad */
 .touch-canvas {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* iPadOS standalone PWA safe-area utilities (status bar, camera notch, home indicator) */
+.safe-top {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 0.5rem);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 0.875rem);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 0.875rem);
+}
+
+.safe-bottom {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.75rem);
+}
+
+.safe-x {
+  padding-left: calc(env(safe-area-inset-left, 0px) + 1rem);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 1rem);
+}
+
+/* Subtle horizontal scrollbar hiding for top architectural tab bar on small screens */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

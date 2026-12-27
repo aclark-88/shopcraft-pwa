@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calculator,
@@ -35,6 +35,7 @@ interface CutListOptimizerTabProps {
   activeRoomId: string | undefined;
   allCabinets: Cabinet[];
   specs: ShopSpecs;
+  initialSubView?: SubView;
   onUpdateSpecs: (patch: Partial<ShopSpecs>) => void;
 }
 
@@ -117,9 +118,14 @@ export function CutListOptimizerTab({
   activeRoomId,
   allCabinets,
   specs,
+  initialSubView = 'optimizer',
   onUpdateSpecs,
 }: CutListOptimizerTabProps) {
-  const [subView, setSubView] = useState<SubView>('optimizer');
+  const [subView, setSubView] = useState<SubView>(initialSubView);
+
+  useEffect(() => {
+    setSubView(initialSubView);
+  }, [initialSubView]);
   const [selectedRoomIds, setSelectedRoomIds] = useState<string[]>(() =>
     rooms.map((r) => r.id),
   );
@@ -210,13 +216,13 @@ export function CutListOptimizerTab({
 
   return (
     <div className="space-y-5">
-      {/* Multi-Room Scope Bar + Sub-View Switcher */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:flex-row lg:items-center lg:justify-between">
+      {/* Multi-Room Scope Bar + Sub-View Switcher (Clean Architectural Style) */}
+      <div className="flex flex-col gap-3 rounded-md border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-            Multi-Room Optimization Scope (Combine Rooms to Minimize Waste)
+          <div className="mb-1.5 text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+            Multi-Room Scope (Combine Rooms to Minimize Sheet Waste)
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5">
             {rooms.map((room) => {
               const checked = effectiveRoomIds.includes(room.id);
               const count = allCabinets.filter((c) => c.roomId === room.id).length;
@@ -225,10 +231,10 @@ export function CutListOptimizerTab({
                   key={room.id}
                   type="button"
                   onClick={() => toggleRoom(room.id)}
-                  className={`min-h-11 rounded-xl border px-3.5 text-sm font-semibold transition ${
+                  className={`min-h-9 rounded border px-3 text-xs font-semibold transition ${
                     checked
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                      : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                      ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                      : 'border-zinc-300 bg-white text-zinc-600 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400'
                   }`}
                 >
                   {checked ? '✓ ' : ''}
@@ -240,22 +246,22 @@ export function CutListOptimizerTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-950">
+          <div className="flex rounded border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-950">
             {(
               [
-                ['optimizer', 'Sheet Optimizer', Scissors],
                 ['calculator', 'Material Calculator', Calculator],
                 ['cutlist', 'Cut List & Blum', Layers],
+                ['optimizer', 'Sheet Optimizer', Scissors],
               ] as const
             ).map(([key, label, Icon]) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => setSubView(key)}
-                className={`flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition ${
+                className={`flex min-h-9 items-center gap-1.5 rounded px-3 text-xs font-bold transition ${
                   subView === key
-                    ? 'bg-amber-500 text-slate-950 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                    : 'text-zinc-600 dark:text-zinc-300'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -267,61 +273,61 @@ export function CutListOptimizerTab({
           <button
             type="button"
             onClick={handleExportCsv}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="flex min-h-10 items-center gap-1.5 rounded border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
           >
-            <Download className="h-4 w-4" />
-            CSV
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
           </button>
         </div>
       </div>
 
-      {/* Top KPI Summary Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+      {/* Crisp Architectural Summary Strip */}
+      <div className="grid grid-cols-2 divide-x divide-zinc-200 overflow-hidden rounded-md border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 lg:grid-cols-4">
+        <div className="p-4">
+          <div className="text-[10px] font-bold tracking-[0.12em] text-zinc-500 uppercase">
             Total Sheet Goods
           </div>
-          <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white">
+          <div className="mt-1 font-mono text-2xl font-bold text-zinc-950 dark:text-white">
             {totalSheetsExact} sheets
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            {materialCalc.totalPartsCount} total cut pieces · {activeKerf}mm kerf
+          <div className="text-xs text-zinc-500">
+            {materialCalc.totalPartsCount} cut pieces · {activeKerf}mm kerf
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <div className="p-4">
+          <div className="text-[10px] font-bold tracking-[0.12em] text-zinc-500 uppercase">
             Shaker Hardwood ({materialCalc.hardwood.nominalStock.split(' ')[0]})
           </div>
-          <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white">
+          <div className="mt-1 font-mono text-2xl font-bold text-zinc-950 dark:text-white">
             {materialCalc.hardwood.grossBoardFeetToOrder} bd ft
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">
+          <div className="text-xs text-zinc-500">
             {materialCalc.hardwood.netBoardFeet} net + {materialCalc.hardwood.millingWasteFactorPercent}% milling ·{' '}
             {materialCalc.hardwood.totalLinearFeet} lin ft
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <div className="p-4">
+          <div className="text-[10px] font-bold tracking-[0.12em] text-zinc-500 uppercase">
             Hardware &amp; Banding
           </div>
-          <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white">
+          <div className="mt-1 font-mono text-2xl font-bold text-zinc-950 dark:text-white">
             {materialCalc.hardware.totalSlidePairs} slides · {materialCalc.hardware.hingesCount} hinges
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">
+          <div className="text-xs text-zinc-500">
             {materialCalc.edgeBanding.withWasteLinearMeters}m banding ({materialCalc.edgeBanding.rolls50FtNeeded}×50ft)
           </div>
         </div>
 
-        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
-          <div className="text-xs font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-            Est. Project Material Cost
+        <div className="bg-zinc-900 p-4 text-white dark:bg-zinc-100 dark:text-zinc-950">
+          <div className="text-[10px] font-bold tracking-[0.12em] uppercase opacity-70">
+            Est. Material Budget
           </div>
-          <div className="mt-1 text-2xl font-black text-amber-900 dark:text-amber-200">
+          <div className="mt-1 font-mono text-2xl font-bold">
             ${materialCalc.subtotals.grandTotalUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div className="text-xs text-amber-800/80 dark:text-amber-300/80">
+          <div className="text-xs opacity-75">
             Includes {specs.pricing.wasteContingencyPercent}% sheet contingency
           </div>
         </div>
@@ -840,38 +846,38 @@ export function CutListOptimizerTab({
             </div>
           )}
 
-          {/* Full Parts Table */}
-          <div className="rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          {/* Full Parts Table (Josh's Signature Solid Charcoal Header Bar!) */}
+          <div className="overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[760px] text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60">
-                    <th className="px-4 py-2.5 font-semibold">Cab</th>
-                    <th className="px-3 py-2.5 font-semibold">Part</th>
-                    <th className="px-3 py-2.5 font-semibold">Material</th>
-                    <th className="px-3 py-2.5 font-semibold">Qty</th>
-                    <th className="px-3 py-2.5 font-semibold">Length × Width × Thick</th>
-                    <th className="px-3 py-2.5 font-semibold">Milling &amp; Finish Notes</th>
+                  <tr className="bg-[#18181b] text-[10px] font-bold tracking-[0.12em] text-white uppercase">
+                    <th className="px-4 py-2.5">Cab</th>
+                    <th className="px-3 py-2.5">Part</th>
+                    <th className="px-3 py-2.5">Material</th>
+                    <th className="px-3 py-2.5">Qty</th>
+                    <th className="px-3 py-2.5">Length × Width × Thick</th>
+                    <th className="px-3 py-2.5">Milling &amp; Finish Notes</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
                   {buildResults.flatMap((r) =>
                     r.parts.map((part) => (
-                      <tr key={part.id}>
-                        <td className="px-4 py-2.5 font-mono font-bold text-amber-600 dark:text-amber-400">
+                      <tr key={part.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+                        <td className="px-4 py-2.5 font-mono font-bold text-zinc-950 dark:text-white">
                           {part.cabinetLabel}
                         </td>
-                        <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-white">
+                        <td className="px-3 py-2.5 font-medium text-zinc-900 dark:text-white">
                           {part.name}
                         </td>
-                        <td className="px-3 py-2.5 text-slate-500">{part.materialLabel}</td>
+                        <td className="px-3 py-2.5 text-zinc-500">{part.materialLabel}</td>
                         <td className="px-3 py-2.5 font-mono font-bold">×{part.quantity}</td>
                         <td className="px-3 py-2.5 font-mono">
                           {formatDimension(part.length, specs.unit)} ×{' '}
                           {formatDimension(part.width, specs.unit)} ×{' '}
                           {formatDimension(part.thickness, specs.unit, 2)}
                         </td>
-                        <td className="px-3 py-2.5 text-slate-500">
+                        <td className="px-3 py-2.5 text-zinc-500">
                           {part.millingNotes[0] ?? '—'}
                         </td>
                       </tr>

@@ -120,27 +120,27 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
   return (
     <div className="space-y-5">
       {/* Garage Mode Header & Master Progress */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-md border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 text-base font-black text-slate-900 dark:text-white">
-              <CheckSquare className="h-5 w-5 text-amber-500" />
-              Garage Mode — Shop Workbench Checklist
+            <div className="flex items-center gap-2 text-sm font-bold tracking-wide text-zinc-950 uppercase dark:text-white">
+              <CheckSquare className="h-4 w-4" />
+              Shop Checklist — Garage Mode
             </div>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              High-contrast large tap targets · Auto-saved offline to iPad IndexedDB
+            <p className="mt-0.5 text-xs text-zinc-500">
+              High-contrast workbench checkboxes · Auto-saved offline to IndexedDB
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-950">
+            <div className="flex rounded border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-950">
               <button
                 type="button"
                 onClick={() => setGroupMode('cabinet')}
-                className={`min-h-11 rounded-lg px-3.5 text-xs font-bold ${
+                className={`min-h-10 rounded px-3 text-xs font-bold ${
                   groupMode === 'cabinet'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-600 dark:text-slate-300'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                    : 'text-zinc-600 dark:text-zinc-300'
                 }`}
               >
                 By Cabinet
@@ -148,10 +148,10 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
               <button
                 type="button"
                 onClick={() => setGroupMode('material')}
-                className={`min-h-11 rounded-lg px-3.5 text-xs font-bold ${
+                className={`min-h-10 rounded px-3 text-xs font-bold ${
                   groupMode === 'material'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-600 dark:text-slate-300'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                    : 'text-zinc-600 dark:text-zinc-300'
                 }`}
               >
                 By Material
@@ -161,22 +161,22 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
             <button
               type="button"
               onClick={() => setHideCompleted((v) => !v)}
-              className={`flex min-h-11 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold ${
+              className={`flex min-h-10 items-center gap-1.5 rounded border px-3 text-xs font-bold ${
                 hideCompleted
-                  ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                  : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                  : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
               }`}
             >
-              <Filter className="h-4 w-4" />
+              <Filter className="h-3.5 w-3.5" />
               {hideCompleted ? 'Remaining Only' : 'Show All'}
             </button>
 
             <button
               type="button"
               onClick={() => void resetRoomChecklist()}
-              className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+              className="flex min-h-10 items-center gap-1.5 rounded border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
             >
-              <RotateCcw className="h-4 w-4" />
+              <RotateCcw className="h-3.5 w-3.5" />
               Reset
             </button>
           </div>
@@ -184,17 +184,17 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
 
         {/* Overall Progress Bar */}
         <div className="mt-4">
-          <div className="mb-1.5 flex items-center justify-between text-xs font-bold">
-            <span className="text-slate-600 dark:text-slate-300">
-              Room Build Progress ({completedSteps} / {totalSteps} stages)
+          <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
+            <span className="text-zinc-600 dark:text-zinc-300">
+              Room Completion ({completedSteps} / {totalSteps} stages)
             </span>
-            <span className="font-mono text-amber-600 dark:text-amber-400">
+            <span className="font-mono font-bold text-zinc-950 dark:text-white">
               {overallPct}%
             </span>
           </div>
-          <div className="h-4 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-500 transition-all duration-300"
+              className="h-full bg-zinc-900 transition-all duration-300 dark:bg-white"
               style={{ width: `${overallPct}%` }}
             />
           </div>
@@ -214,27 +214,23 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
           return (
             <div
               key={grp.title}
-              className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+              className="overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#18181b] px-4 py-2.5 text-white">
                 <div>
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                    {grp.title}
-                  </h3>
+                  <h3 className="text-xs font-bold tracking-wider uppercase">{grp.title}</h3>
                   {grp.subtitle && (
-                    <p className="font-mono text-xs text-slate-500">{grp.subtitle}</p>
+                    <p className="font-mono text-[11px] text-zinc-400">{grp.subtitle}</p>
                   )}
                 </div>
                 <div className="flex items-center gap-3">
-                  <div className="h-2.5 w-28 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div className="h-2 w-24 overflow-hidden rounded-full bg-zinc-700">
                     <div
-                      className="h-full bg-emerald-500 transition-all"
+                      className="h-full bg-white transition-all"
                       style={{ width: `${grpPct}%` }}
                     />
                   </div>
-                  <span className="font-mono text-xs font-bold text-slate-700 dark:text-slate-300">
-                    {grpPct}%
-                  </span>
+                  <span className="font-mono text-xs font-bold">{grpPct}%</span>
                 </div>
               </div>
 
@@ -287,13 +283,13 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
                             key={stageKey}
                             type="button"
                             onClick={() => void toggleStage(part, stageKey)}
-                            className={`flex min-h-12 items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-sm font-extrabold transition active:scale-95 ${
+                            className={`flex min-h-11 items-center justify-center gap-1.5 rounded border px-3 text-xs font-bold tracking-wider uppercase transition active:scale-95 ${
                               active
-                                ? 'border-emerald-500 bg-emerald-500 text-slate-950 shadow-xs'
-                                : 'border-slate-300 bg-slate-50 text-slate-700 hover:border-amber-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
                             }`}
                           >
-                            {active && <Check className="h-4 w-4 stroke-[3]" />}
+                            {active && <Check className="h-3.5 w-3.5 stroke-[3]" />}
                             {label}
                           </button>
                         ))}

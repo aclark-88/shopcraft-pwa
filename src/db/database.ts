@@ -279,7 +279,7 @@ export async function ensureInitialData(): Promise<AppSettingsRecord> {
     const fresh: AppSettingsRecord = {
       id: 'singleton',
       shopSpecs: { ...DEFAULT_SHOP_SPECS },
-      theme: 'dark',
+      theme: 'light',
       geminiApiKey: '',
       activeProjectId: SEED_PROJECT_ID,
       activeRoomId: SEED_KITCHEN_ROOM_ID,
