@@ -369,7 +369,7 @@ export function App() {
       >
         {(activeTab === 'model3d' || activeTab === 'elevations') && (
           <Viewer3DTab
-            roomId={activeRoom?.id}
+            room={activeRoom}
             cabinets={activeRoomCabinets}
             specs={specs}
             forcedMode={activeTab === 'elevations' ? 'elevations' : '3d'}

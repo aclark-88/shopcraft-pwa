@@ -14,6 +14,7 @@ interface DimensionInputProps {
   minMm?: number;
   maxMm?: number;
   stepMm?: number;
+  compact?: boolean;
   onChangeMm: (nextMm: number) => void;
 }
 
@@ -25,25 +26,26 @@ export function DimensionInput({
   minMm = 0,
   maxMm = 5000,
   stepMm = 0.5,
+  compact = false,
   onChangeMm,
 }: DimensionInputProps) {
-  const [draft, setDraft] = useState(() => formatDimensionCompact(valueMm, unit, 2));
+  const [draft, setDraft] = useState(() => formatDimensionCompact(valueMm, unit, compact ? 1 : 2));
   const [focused, setFocused] = useState(false);
 
   useEffect(() => {
     if (!focused) {
-      setDraft(formatDimensionCompact(valueMm, unit, 2));
+      setDraft(formatDimensionCompact(valueMm, unit, compact ? 1 : 2));
     }
-  }, [valueMm, unit, focused]);
+  }, [valueMm, unit, focused, compact]);
 
   const commit = () => {
     const parsed = parseDimensionInput(draft, unit);
     if (parsed !== null) {
       const clamped = Math.min(maxMm, Math.max(minMm, parsed));
       onChangeMm(clamped);
-      setDraft(formatDimensionCompact(clamped, unit, 2));
+      setDraft(formatDimensionCompact(clamped, unit, compact ? 1 : 2));
     } else {
-      setDraft(formatDimensionCompact(valueMm, unit, 2));
+      setDraft(formatDimensionCompact(valueMm, unit, compact ? 1 : 2));
     }
   };
 
@@ -53,6 +55,43 @@ export function DimensionInput({
   };
 
   const altUnit: UnitSystem = unit === 'mm' ? 'in' : 'mm';
+
+  if (compact) {
+    return (
+      <div className="min-w-0">
+        <div className="mb-1 flex items-baseline justify-between gap-1">
+          <label className="truncate text-[10px] font-semibold text-zinc-600 dark:text-zinc-400">
+            {label}
+          </label>
+          <span className="shrink-0 font-mono text-[9px] text-zinc-400">
+            {formatDimension(valueMm, altUnit, 1)}
+          </span>
+        </div>
+        <div className="relative">
+          <input
+            type="text"
+            inputMode="decimal"
+            value={draft}
+            onFocus={() => setFocused(true)}
+            onBlur={() => {
+              setFocused(false);
+              commit();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+            onChange={(e) => setDraft(e.target.value)}
+            className="h-9 w-full rounded border border-zinc-300 bg-white px-2.5 pr-8 font-mono text-xs font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+          />
+          <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[10px] font-semibold text-zinc-400">
+            {unit === 'mm' ? 'mm' : 'in'}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">

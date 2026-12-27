@@ -19,7 +19,14 @@ export interface SelectedPartInfo {
 interface Cabinet3DModelProps {
   build: CabinetBuildResult;
   specs: ShopSpecs;
-  offsetXMm: number;
+  /** World X position (mm) of the cabinet's left outer edge (including left filler) in its wall frame */
+  worldXMm: number;
+  /** World Z position (mm) of the cabinet's back face (flush against wall) */
+  worldZMm?: number;
+  /** Wall rotation around Y axis in radians */
+  rotationY?: number;
+  /** True when this cabinet overlaps another cabinet on the same wall */
+  isColliding?: boolean;
   selected: boolean;
   selectedPartId: string | null;
   hideDoors: boolean;
@@ -47,6 +54,7 @@ interface BoxPartProps {
   size: [number, number, number];
   color: string;
   selected: boolean;
+  edgeColor?: string;
   opacity?: number;
   transparent?: boolean;
   onClick: (e: ThreeEvent<MouseEvent>) => void;
@@ -57,6 +65,7 @@ function BoxPart({
   size,
   color,
   selected,
+  edgeColor,
   opacity = 1,
   transparent = false,
   onClick,
@@ -77,7 +86,9 @@ function BoxPart({
         opacity={opacity}
         transparent={transparent}
       />
-      {!transparent && <Edges threshold={15} color={selected ? '#ffffff' : '#3f3f46'} />}
+      {!transparent && (
+        <Edges threshold={15} color={selected ? '#ffffff' : (edgeColor ?? '#3f3f46')} />
+      )}
     </mesh>
   );
 }
@@ -177,7 +188,10 @@ function ShakerPanel3D({
 export function Cabinet3DModel({
   build,
   specs,
-  offsetXMm,
+  worldXMm,
+  worldZMm = 0,
+  rotationY = 0,
+  isColliding = false,
   selected,
   selectedPartId,
   hideDoors,
@@ -191,17 +205,38 @@ export function Cabinet3DModel({
   const W = cabinet.width;
   const H = cabinet.height;
   const D = cabinet.depth;
+  const leftFiller = cabinet.leftFillerWidth ?? 0;
+  const rightFiller = cabinet.rightFillerWidth ?? 0;
+  const totalSpanW = W + leftFiller + rightFiller;
   const ex = exploded ? 95 : 0;
 
   // Architectural Studio Color Palette (Warm Rift White Oak / Birch CAD Look vs Pure Clay)
-  const plyColor = clayMode ? '#f1f0ec' : '#dfc8a4';
-  const backColor = clayMode ? '#e5e3dd' : '#d2b78e';
+  const plyColor = isColliding ? '#fecaca' : clayMode ? '#f1f0ec' : '#dfc8a4';
+  const backColor = isColliding ? '#fca5a5' : clayMode ? '#e5e3dd' : '#d2b78e';
   const mapleColor = clayMode ? '#f7f6f2' : '#ecd9b9';
   const mapleBottomColor = clayMode ? '#e9e7e1' : '#dec59c';
-  const shakerFrameColor = clayMode ? '#faf9f7' : selected ? '#c4a476' : '#d5ba92';
-  const shakerPanelColor = clayMode ? '#eceae4' : selected ? '#b89668' : '#c8ab80';
+  const shakerFrameColor = isColliding
+    ? '#fca5a5'
+    : clayMode
+      ? '#faf9f7'
+      : selected
+        ? '#c4a476'
+        : '#d5ba92';
+  const shakerPanelColor = isColliding
+    ? '#f87171'
+    : clayMode
+      ? '#eceae4'
+      : selected
+        ? '#b89668'
+        : '#c8ab80';
+  const fillerColor = isColliding
+    ? '#ef4444'
+    : clayMode
+      ? '#e4e2dc'
+      : '#b89b72';
   const toeKickColor = clayMode ? '#d4d4d8' : '#78716c';
   const nicheLinerColor = clayMode ? '#e4e4e7' : '#d6d3d1';
+  const edgeTint = isColliding ? '#dc2626' : '#3f3f46';
 
   const makeClick =
     (partId: string, fallbackName: string, l: number, w: number, t: number) =>
@@ -224,47 +259,94 @@ export function Cabinet3DModel({
     };
 
   const isWall = cabinet.type === 'wall';
-  const baseElevationY = isWall ? 1372 : 0; // 54" wall cabinet mount height
+  const baseElevationY = isWall
+    ? cabinet.position?.y > 0
+      ? cabinet.position.y
+      : 1372
+    : Math.max(0, cabinet.position?.y ?? 0);
+
+  // Outer wall-aligned group: local origin (0, 0, 0) = left outer edge (incl. left filler) flush at back wall.
+  // Inner carcass group shifts right by (leftFiller + W/2) and forward by (D/2) so all depths align flush to wall Z=0!
+  const carcassCenterX = leftFiller + W / 2;
+  const carcassCenterZ = D / 2;
 
   // Undercounter Appliance Opening (Zero Carcass Box)
   if (!build.hasCarcassBox) {
     const cfg = cabinet.undercounterConfig;
     return (
-      <group position={[(offsetXMm + W / 2) * S, 0, 0]}>
-        {cfg?.leftEndPanel && (
+      <group position={[worldXMm * S, 0, worldZMm * S]} rotation={[0, rotationY, 0]}>
+        <group position={[carcassCenterX * S, 0, carcassCenterZ * S]}>
+          {cfg?.leftEndPanel && (
+            <BoxPart
+              id={`${cabinet.id}-end-panel-left`}
+              pos={[-W / 2 - T / 2 - ex, H / 2, 0]}
+              size={[T, H, D]}
+              color={shakerFrameColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-end-panel-left`}
+              onClick={makeClick(`${cabinet.id}-end-panel-left`, 'Left Flanking End Panel', H, D, T)}
+            />
+          )}
+          {cfg?.rightEndPanel && (
+            <BoxPart
+              id={`${cabinet.id}-end-panel-right`}
+              pos={[W / 2 + T / 2 + ex, H / 2, 0]}
+              size={[T, H, D]}
+              color={shakerFrameColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-end-panel-right`}
+              onClick={makeClick(`${cabinet.id}-end-panel-right`, 'Right Flanking End Panel', H, D, T)}
+            />
+          )}
+          {leftFiller > 0 && (
+            <BoxPart
+              id={`${cabinet.id}-filler-left`}
+              pos={[-W / 2 - leftFiller / 2 - ex * 0.6, H / 2, D / 2 - specs.shakerThickness / 2]}
+              size={[leftFiller, H, specs.shakerThickness]}
+              color={fillerColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-filler-left`}
+              onClick={makeClick(
+                `${cabinet.id}-filler-left`,
+                'Left Wall/Scribe Filler',
+                H,
+                leftFiller,
+                specs.shakerThickness,
+              )}
+            />
+          )}
+          {rightFiller > 0 && (
+            <BoxPart
+              id={`${cabinet.id}-filler-right`}
+              pos={[W / 2 + rightFiller / 2 + ex * 0.6, H / 2, D / 2 - specs.shakerThickness / 2]}
+              size={[rightFiller, H, specs.shakerThickness]}
+              color={fillerColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-filler-right`}
+              onClick={makeClick(
+                `${cabinet.id}-filler-right`,
+                'Right Wall/Scribe Filler',
+                H,
+                rightFiller,
+                specs.shakerThickness,
+              )}
+            />
+          )}
+          {/* Translucent beverage fridge clearance volume */}
           <BoxPart
-            id={`${cabinet.id}-end-panel-left`}
-            pos={[-W / 2 - T / 2 - ex, H / 2, 0]}
-            size={[T, H, D]}
-            color={shakerFrameColor}
-            selected={selectedPartId === `${cabinet.id}-end-panel-left`}
-            onClick={makeClick(`${cabinet.id}-end-panel-left`, 'Left Flanking End Panel', H, D, T)}
+            id={`${cabinet.id}-fridge-zone`}
+            pos={[0, (H - 12) / 2, -10]}
+            size={[W - 12, H - 12, D - 25]}
+            color={isColliding ? '#ef4444' : '#38bdf8'}
+            opacity={0.22}
+            transparent
+            selected={false}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectCabinet(cabinet.id);
+            }}
           />
-        )}
-        {cfg?.rightEndPanel && (
-          <BoxPart
-            id={`${cabinet.id}-end-panel-right`}
-            pos={[W / 2 + T / 2 + ex, H / 2, 0]}
-            size={[T, H, D]}
-            color={shakerFrameColor}
-            selected={selectedPartId === `${cabinet.id}-end-panel-right`}
-            onClick={makeClick(`${cabinet.id}-end-panel-right`, 'Right Flanking End Panel', H, D, T)}
-          />
-        )}
-        {/* Translucent beverage fridge clearance volume */}
-        <BoxPart
-          id={`${cabinet.id}-fridge-zone`}
-          pos={[0, (H - 12) / 2, -10]}
-          size={[W - 12, H - 12, D - 25]}
-          color="#38bdf8"
-          opacity={0.18}
-          transparent
-          selected={false}
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelectCabinet(cabinet.id);
-          }}
-        />
+        </group>
       </group>
     );
   }
@@ -293,14 +375,135 @@ export function Cabinet3DModel({
   const doorShaker = build.shakerFronts.find((f) => f.id === 'doors');
 
   return (
-    <group position={[(offsetXMm + W / 2) * S, 0, 0]}>
-      {/* Subtle Architectural Selection Outline on Floor */}
-      {selected && (
-        <mesh position={[0, (baseElevationY + 2) * S, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[(W + 28) * S, (D + 28) * S]} />
-          <meshBasicMaterial color="#18181b" transparent opacity={0.1} />
-        </mesh>
-      )}
+    <group position={[worldXMm * S, 0, worldZMm * S]} rotation={[0, rotationY, 0]}>
+      <group position={[carcassCenterX * S, 0, carcassCenterZ * S]}>
+        {/* Subtle Architectural Selection Outline on Floor (or Crimson Collision Alert) */}
+        {(selected || isColliding) && (
+          <mesh
+            position={[(rightFiller - leftFiller) / 2 * S, (baseElevationY + 2) * S, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+          >
+            <planeGeometry args={[(totalSpanW + 24) * S, (D + 24) * S]} />
+            <meshBasicMaterial
+              color={isColliding ? '#dc2626' : '#18181b'}
+              transparent
+              opacity={isColliding ? 0.25 : 0.1}
+            />
+          </mesh>
+        )}
+
+        {/* 3D Left Wall / Scribe Filler Strip (with return backing) */}
+        {leftFiller > 0 && (
+          <group>
+            <BoxPart
+              id={`${cabinet.id}-filler-left`}
+              pos={[
+                -W / 2 - leftFiller / 2 - ex * 0.65,
+                boxCenterY,
+                D / 2 + (hideDoors ? -specs.shakerThickness / 2 : specs.shakerThickness / 2),
+              ]}
+              size={[leftFiller, boxH, specs.shakerThickness]}
+              color={fillerColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-filler-left`}
+              onClick={makeClick(
+                `${cabinet.id}-filler-left`,
+                'Left Wall/Scribe Filler',
+                boxH,
+                leftFiller,
+                specs.shakerThickness,
+              )}
+            />
+            {/* Recessed filler return cleat */}
+            <BoxPart
+              id={`${cabinet.id}-filler-left-return`}
+              pos={[-W / 2 - leftFiller / 2 - ex * 0.65, boxCenterY, D / 2 - 42]}
+              size={[Math.max(4, leftFiller - 2), boxH - 4, 65]}
+              color={plyColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-filler-left`}
+              onClick={makeClick(
+                `${cabinet.id}-filler-left`,
+                'Left Wall/Scribe Filler',
+                boxH,
+                leftFiller,
+                specs.shakerThickness,
+              )}
+            />
+            {!isWall && (
+              <BoxPart
+                id={`${cabinet.id}-filler-left-tk`}
+                pos={[-W / 2 - leftFiller / 2, tkH / 2, D / 2 - specs.toeKickDepth - T / 2]}
+                size={[leftFiller, tkH, T]}
+                color={toeKickColor}
+                selected={false}
+                onClick={makeClick(
+                  `${cabinet.id}-filler-left`,
+                  'Left Wall/Scribe Filler',
+                  boxH,
+                  leftFiller,
+                  specs.shakerThickness,
+                )}
+              />
+            )}
+          </group>
+        )}
+
+        {/* 3D Right Wall / Scribe Filler Strip (with return backing) */}
+        {rightFiller > 0 && (
+          <group>
+            <BoxPart
+              id={`${cabinet.id}-filler-right`}
+              pos={[
+                W / 2 + rightFiller / 2 + ex * 0.65,
+                boxCenterY,
+                D / 2 + (hideDoors ? -specs.shakerThickness / 2 : specs.shakerThickness / 2),
+              ]}
+              size={[rightFiller, boxH, specs.shakerThickness]}
+              color={fillerColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-filler-right`}
+              onClick={makeClick(
+                `${cabinet.id}-filler-right`,
+                'Right Wall/Scribe Filler',
+                boxH,
+                rightFiller,
+                specs.shakerThickness,
+              )}
+            />
+            <BoxPart
+              id={`${cabinet.id}-filler-right-return`}
+              pos={[W / 2 + rightFiller / 2 + ex * 0.65, boxCenterY, D / 2 - 42]}
+              size={[Math.max(4, rightFiller - 2), boxH - 4, 65]}
+              color={plyColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-filler-right`}
+              onClick={makeClick(
+                `${cabinet.id}-filler-right`,
+                'Right Wall/Scribe Filler',
+                boxH,
+                rightFiller,
+                specs.shakerThickness,
+              )}
+            />
+            {!isWall && (
+              <BoxPart
+                id={`${cabinet.id}-filler-right-tk`}
+                pos={[W / 2 + rightFiller / 2, tkH / 2, D / 2 - specs.toeKickDepth - T / 2]}
+                size={[rightFiller, tkH, T]}
+                color={toeKickColor}
+                selected={false}
+                onClick={makeClick(
+                  `${cabinet.id}-filler-right`,
+                  'Right Wall/Scribe Filler',
+                  boxH,
+                  rightFiller,
+                  specs.shakerThickness,
+                )}
+              />
+            )}
+          </group>
+        )}
 
       {/* Toe-Kick Ladder Base */}
       {!isWall && (
@@ -811,6 +1014,7 @@ export function Cabinet3DModel({
           })()}
         </group>
       )}
+      </group>
     </group>
   );
 }

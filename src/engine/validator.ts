@@ -1,9 +1,10 @@
 import type { CabinetBuildResult, Room, ValidationIssue } from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
 import { roundMm } from '../utils/units';
+import { detectWallCollisions } from './layoutEngine';
 
 /**
- * Runs room-level validation (wall run lengths, ledgestone walls) and aggregates all cabinet issues.
+ * Runs room-level validation (wall run lengths, ledgestone walls, 3D collisions) and aggregates all cabinet issues.
  */
 export function validateRoomBuild(
   room: Room,
@@ -16,9 +17,23 @@ export function validateRoomBuild(
     issues.push(...res.issues);
   }
 
-  // Check wall run lengths separately for floor cabinets vs wall (upper) cabinets
+  // Check wall run lengths and 3D physical collisions per wall
   for (const wall of room.walls) {
     const onWall = results.filter((r) => r.cabinet.wallId === wall.id);
+    const collisions = detectWallCollisions(onWall.map((r) => r.cabinet));
+    for (const col of collisions) {
+      issues.push({
+        id: `collision-${col.cabinetAId}-${col.cabinetBId}`,
+        severity: 'error',
+        code: 'CABINET_COLLISION',
+        cabinetId: col.cabinetAId,
+        cabinetLabel: col.cabinetALabel,
+        message: `${wall.name}: ${col.message}`,
+        suggestion:
+          'Move one of the cabinets along the wall or run "Optimize Wall & Fillers" in the 3D Model tab.',
+      });
+    }
+
     const floorRun = onWall.filter((r) => r.cabinet.type !== 'wall');
     const upperRun = onWall.filter((r) => r.cabinet.type === 'wall');
 

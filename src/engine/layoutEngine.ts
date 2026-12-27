@@ -1,0 +1,374 @@
+import type { Cabinet, Room, RoomWall } from '../types/cabinet';
+import type { ShopSpecs } from '../types/specs';
+import { roundMm } from '../utils/units';
+
+export interface CabinetBox3D {
+  cabinetId: string;
+  label: string;
+  wallId: string;
+  /** Span along the wall including left & right fillers (mm) */
+  minX: number;
+  maxX: number;
+  /** Vertical elevation from finished floor (mm) */
+  minY: number;
+  maxY: number;
+  /** Depth protruding out from the wall (mm) */
+  minZ: number;
+  maxZ: number;
+}
+
+export interface CabinetCollision {
+  cabinetAId: string;
+  cabinetALabel: string;
+  cabinetBId: string;
+  cabinetBLabel: string;
+  wallId: string;
+  overlapXMm: number;
+  overlapYMm: number;
+  message: string;
+}
+
+export interface WallRunMetrics {
+  wall: RoomWall;
+  floorUsedMm: number;
+  upperUsedMm: number;
+  floorRemainingMm: number;
+  upperRemainingMm: number;
+  backsplashMarginMm: number;
+  collisions: CabinetCollision[];
+}
+
+export const DEFAULT_WALL_CABINET_ELEVATION_MM = 1372; // 54" from finished floor
+
+/**
+ * Total horizontal footprint of a cabinet including its left & right fillers/scribes.
+ */
+export function getCabinetTotalWidthMm(cab: Cabinet): number {
+  return roundMm(
+    cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0),
+  );
+}
+
+/**
+ * Computes the exact 3D Axis-Aligned Bounding Box of a cabinet in its wall's local coordinate frame:
+ * - X: distance from left end of wall (includes left & right filler/scribe widths)
+ * - Y: elevation from finished floor (0..height for floor/tall; position.y or 1372..+height for wall uppers)
+ * - Z: projection out from wall (0..depth)
+ */
+export function getCabinetLocalBox(cab: Cabinet): CabinetBox3D {
+  const minX = roundMm(cab.position?.x ?? 0);
+  const maxX = roundMm(minX + getCabinetTotalWidthMm(cab));
+  const minY =
+    cab.type === 'wall'
+      ? roundMm(cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM)
+      : roundMm(Math.max(0, cab.position?.y ?? 0));
+  const maxY = roundMm(minY + cab.height);
+  return {
+    cabinetId: cab.id,
+    label: cab.label,
+    wallId: cab.wallId ?? 'unassigned',
+    minX,
+    maxX,
+    minY,
+    maxY,
+    minZ: 0,
+    maxZ: cab.depth,
+  };
+}
+
+/**
+ * Checks whether two 3D cabinet boxes on the same wall physically intersect
+ * (allowing 0.5mm floating point tolerance).
+ */
+export function boxesCollide(a: CabinetBox3D, b: CabinetBox3D): {
+  collides: boolean;
+  overlapXMm: number;
+  overlapYMm: number;
+} {
+  if (a.wallId !== b.wallId) {
+    return { collides: false, overlapXMm: 0, overlapYMm: 0 };
+  }
+  const eps = 0.5;
+  const overlapX = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+  const overlapY = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
+  const overlapZ = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
+  const collides = overlapX > eps && overlapY > eps && overlapZ > eps;
+  return {
+    collides,
+    overlapXMm: collides ? roundMm(overlapX) : 0,
+    overlapYMm: collides ? roundMm(overlapY) : 0,
+  };
+}
+
+/**
+ * Finds all 3D intersections between cabinets sharing the same wall
+ * (e.g., wall upper colliding with a tall coffee-machine cabinet, or two base cabinets overlapping).
+ */
+export function detectWallCollisions(cabinets: Cabinet[]): CabinetCollision[] {
+  const boxes = cabinets.map(getCabinetLocalBox);
+  const collisions: CabinetCollision[] = [];
+
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      const check = boxesCollide(a, b);
+      if (check.collides) {
+        collisions.push({
+          cabinetAId: a.cabinetId,
+          cabinetALabel: a.label,
+          cabinetBId: b.cabinetId,
+          cabinetBLabel: b.label,
+          wallId: a.wallId,
+          overlapXMm: check.overlapXMm,
+          overlapYMm: check.overlapYMm,
+          message: `${a.label} overlaps ${b.label} by ${check.overlapXMm}mm horizontally × ${check.overlapYMm}mm vertically.`,
+        });
+      }
+    }
+  }
+
+  return collisions;
+}
+
+/**
+ * Validates whether moving `cabinet` to `candidateX` (and optional `candidateY`) causes any 3D collision
+ * with other cabinets on the same wall or exceeds wall bounds.
+ */
+export function findNearestValidX(
+  cabinet: Cabinet,
+  desiredX: number,
+  peersOnWall: Cabinet[],
+  wallLengthMm?: number,
+): { x: number; blocked: boolean; blockedBy?: string } {
+  const totalW = getCabinetTotalWidthMm(cabinet);
+  const maxAllowedX =
+    wallLengthMm !== undefined ? Math.max(0, roundMm(wallLengthMm - totalW)) : Number.POSITIVE_INFINITY;
+  const clampedX = roundMm(Math.max(0, Math.min(maxAllowedX, desiredX)));
+
+  const otherBoxes = peersOnWall
+    .filter((p) => p.id !== cabinet.id)
+    .map(getCabinetLocalBox);
+
+  const testX = (xVal: number): CabinetBox3D | null => {
+    const testBox = getCabinetLocalBox({
+      ...cabinet,
+      position: { ...cabinet.position, x: xVal },
+    });
+    for (const ob of otherBoxes) {
+      if (boxesCollide(testBox, ob).collides) return ob;
+    }
+    return null;
+  };
+
+  const directHit = testX(clampedX);
+  if (!directHit) {
+    return { x: clampedX, blocked: false };
+  }
+
+  // Try snapping cleanly to the nearest non-overlapping side of the blocking cabinet
+  const snapCandidates = [
+    roundMm(directHit.maxX),
+    roundMm(directHit.minX - totalW),
+  ]
+    .filter((x) => x >= 0 && x <= maxAllowedX)
+    .sort((a, b) => Math.abs(a - clampedX) - Math.abs(b - clampedX));
+
+  for (const cand of snapCandidates) {
+    if (!testX(cand)) {
+      return { x: cand, blocked: true, blockedBy: directHit.label };
+    }
+  }
+
+  // If both immediate snaps are blocked, keep original X
+  return {
+    x: roundMm(cabinet.position?.x ?? 0),
+    blocked: true,
+    blockedBy: directHit.label,
+  };
+}
+
+export interface OptimizeWallOptions {
+  /** Minimum wall scribe filler at wall start/end (default 38mm / 1.5") */
+  minWallScribeMm?: number;
+  /** Whether to distribute leftover wall space evenly into end scribe fillers (capped at maxEndFillerMm) */
+  balanceEndFillers?: boolean;
+  /** Maximum end filler width before leaving open counter/wall space (default 90mm) */
+  maxEndFillerMm?: number;
+}
+
+/**
+ * Deterministically packs & optimizes a single wall run so:
+ * 1. Floor & tall cabinets sit flush edge-to-edge with zero collisions, starting with wall scribe/ledgestone clearance.
+ * 2. Wall (upper) cabinets pack strictly into open vertical corridors above base cabinets — NEVER colliding with tall/appliance cabinets!
+ * 3. Left/Right fillers & scribe strips are accounted for accurately.
+ */
+export function optimizeWallRun(
+  wall: RoomWall,
+  wallCabinets: Cabinet[],
+  specs: ShopSpecs,
+  options: OptimizeWallOptions = {},
+): {
+  updatedCabinets: Cabinet[];
+  floorUsedMm: number;
+  upperUsedMm: number;
+  collisions: CabinetCollision[];
+  notes: string[];
+} {
+  const minScribe = options.minWallScribeMm ?? 38;
+  const maxEndFiller = options.maxEndFillerMm ?? 90;
+  const balanceEndFillers = options.balanceEndFillers ?? true;
+  const ledgestoneExtra = wall.hasLedgestoneBacksplash ? specs.backsplashAllowance : 0;
+  const notes: string[] = [];
+
+  const floorCabs = wallCabinets
+    .filter((c) => c.type !== 'wall')
+    .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
+
+  const upperCabs = wallCabinets
+    .filter((c) => c.type === 'wall')
+    .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
+
+  // 1. Pack Floor & Tall Cabinets flush left-to-right
+  const updatedFloor: Cabinet[] = floorCabs.map((c) => ({ ...c }));
+
+  // Ensure first floor cabinet has at least minScribe filler if against a wall (not an island)
+  const isIsland = wall.name.toLowerCase().includes('island');
+  if (!isIsland && updatedFloor.length > 0) {
+    const first = updatedFloor[0];
+    if (first.type !== 'undercounter_appliance_opening') {
+      const targetLeft = Math.max(first.leftFillerWidth ?? 0, minScribe);
+      first.leftFillerWidth = targetLeft;
+      first.againstWallSide = 'left';
+    }
+  }
+
+  let floorCursor = 0;
+  for (const cab of updatedFloor) {
+    cab.position = { ...cab.position, x: roundMm(floorCursor), y: 0 };
+    floorCursor = roundMm(floorCursor + getCabinetTotalWidthMm(cab));
+  }
+
+  // Optionally balance remaining small wall gap (<= 2 * maxEndFiller) across left & right scribe fillers
+  const remainingFloor = roundMm(wall.lengthMm - floorCursor);
+  if (
+    !isIsland &&
+    balanceEndFillers &&
+    updatedFloor.length > 0 &&
+    remainingFloor > 0 &&
+    remainingFloor <= maxEndFiller * 2
+  ) {
+    const last = updatedFloor[updatedFloor.length - 1];
+    if (last.type !== 'undercounter_appliance_opening') {
+      const addRight = Math.min(maxEndFiller, remainingFloor);
+      last.rightFillerWidth = roundMm((last.rightFillerWidth ?? 0) + addRight);
+      last.againstWallSide =
+        updatedFloor.length === 1 ? 'both' : 'right';
+      floorCursor = roundMm(floorCursor + addRight);
+      notes.push(
+        `Added ${addRight}mm right scribe filler on ${last.label} for tight wall-to-wall fit.`,
+      );
+    }
+  } else if (remainingFloor < 0) {
+    notes.push(
+      `Warning: Floor run (${floorCursor}mm) exceeds ${wall.name} (${wall.lengthMm}mm) by ${Math.abs(remainingFloor)}mm.`,
+    );
+  }
+
+  // 2. Pack Wall (Upper) Cabinets into NON-COLLIDING corridors (skipping tall/appliance cabinets!)
+  const tallBlockers = updatedFloor
+    .filter((c) => c.height > DEFAULT_WALL_CABINET_ELEVATION_MM - 50)
+    .map(getCabinetLocalBox)
+    .sort((a, b) => a.minX - b.minX);
+
+  const updatedUppers: Cabinet[] = [];
+  let upperCursor = 0;
+
+  for (let i = 0; i < upperCabs.length; i++) {
+    const cab = { ...upperCabs[i] };
+    const mountY =
+      cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+
+    // Account for ledgestone backsplash scribe on first wall cabinet if wall has stone backsplash
+    if (i === 0 && !isIsland) {
+      const neededLeft = Math.max(
+        cab.leftFillerWidth ?? 0,
+        ledgestoneExtra > 0 ? Math.max(minScribe, ledgestoneExtra) : minScribe,
+      );
+      cab.leftFillerWidth = neededLeft;
+      cab.adjacentToBacksplash = Boolean(wall.hasLedgestoneBacksplash);
+    }
+
+    const totalW = getCabinetTotalWidthMm(cab);
+
+    // Advance upperCursor past any tall cabinet that overlaps [upperCursor, upperCursor + totalW]
+    let placedX = upperCursor;
+    let shifted = true;
+    while (shifted) {
+      shifted = false;
+      for (const blocker of tallBlockers) {
+        const overlapsX =
+          placedX < blocker.maxX - 0.5 && placedX + totalW > blocker.minX + 0.5;
+        const overlapsY =
+          mountY < blocker.maxY - 0.5 && mountY + cab.height > blocker.minY + 0.5;
+        if (overlapsX && overlapsY) {
+          placedX = roundMm(blocker.maxX);
+          shifted = true;
+          notes.push(
+            `Shifted upper ${cab.label} past tall cabinet ${blocker.label} to prevent 3D collision.`,
+          );
+        }
+      }
+    }
+
+    cab.position = { ...cab.position, x: roundMm(placedX), y: mountY };
+    updatedUppers.push(cab);
+    upperCursor = roundMm(placedX + totalW);
+  }
+
+  const allUpdated = [...updatedFloor, ...updatedUppers];
+  const collisions = detectWallCollisions(allUpdated);
+
+  return {
+    updatedCabinets: allUpdated,
+    floorUsedMm: floorCursor,
+    upperUsedMm: upperCursor,
+    collisions,
+    notes,
+  };
+}
+
+/**
+ * Computes metrics & collisions for every wall in a Room.
+ */
+export function analyzeRoomWalls(
+  room: Room | undefined,
+  cabinets: Cabinet[],
+  specs: ShopSpecs,
+): WallRunMetrics[] {
+  if (!room) return [];
+
+  return room.walls.map((wall) => {
+    const onWall = cabinets.filter((c) => c.wallId === wall.id);
+    const floorCabs = onWall.filter((c) => c.type !== 'wall');
+    const upperCabs = onWall.filter((c) => c.type === 'wall');
+
+    const floorUsedMm = roundMm(
+      floorCabs.reduce((s, c) => s + getCabinetTotalWidthMm(c), 0),
+    );
+    const upperUsedMm = roundMm(
+      upperCabs.reduce((s, c) => s + getCabinetTotalWidthMm(c), 0),
+    );
+    const backsplashMarginMm = wall.hasLedgestoneBacksplash ? specs.backsplashAllowance : 0;
+
+    return {
+      wall,
+      floorUsedMm,
+      upperUsedMm,
+      floorRemainingMm: roundMm(wall.lengthMm - floorUsedMm),
+      upperRemainingMm: roundMm(wall.lengthMm - backsplashMarginMm - upperUsedMm),
+      backsplashMarginMm,
+      collisions: detectWallCollisions(onWall),
+    };
+  });
+}

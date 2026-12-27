@@ -303,6 +303,7 @@ export interface ValidationIssue {
     | 'BACKSPLASH_CLEARANCE_NOTE'
     | 'MISSING_WALL_FILLER'
     | 'WALL_RUN_EXCEEDED'
+    | 'CABINET_COLLISION'
     | 'NARROW_DRAWER_BOX';
   cabinetId?: string;
   cabinetLabel?: string;

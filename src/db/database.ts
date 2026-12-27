@@ -161,6 +161,8 @@ export function buildSeedData(): {
       drawerStack: [],
       shelfCount: 2,
       joineryMethod: 'zeta_p2',
+      leftFillerWidth: 38,
+      againstWallSide: 'left',
       adjacentToBacksplash: true,
     },
     {
@@ -181,6 +183,8 @@ export function buildSeedData(): {
       ],
       shelfCount: 2,
       joineryMethod: 'domino',
+      leftFillerWidth: 38,
+      againstWallSide: 'left',
       adjacentToBacksplash: true,
       applianceConfig: {
         applianceName: 'Built-In Espresso / Coffee Machine',
