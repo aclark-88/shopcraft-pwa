@@ -216,9 +216,9 @@ export function App() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-3 py-2 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 sm:px-5 print:hidden">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* Top Bar (Safe-area aware for iPadOS standalone full-screen status bar) */}
+      <header className="safe-top z-30 shrink-0 border-b border-slate-200 bg-white/95 pb-2.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 print:hidden">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
           {/* Brand + Active Room Switcher */}
           <div className="flex items-center gap-3">
@@ -337,7 +337,7 @@ export function App() {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto px-3 py-5 sm:px-5">
+      <main className="safe-x min-h-0 flex-1 overflow-y-auto overscroll-contain py-4 sm:py-5">
         <div className="mx-auto max-w-7xl">
           {activeTab === 'sketchpad' && (
             <FieldSketchpadTab
@@ -394,8 +394,8 @@ export function App() {
         </div>
       </main>
 
-      {/* Bottom iPad-First 5-Tab Navigation Bar */}
-      <nav className="sticky bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 py-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 print:hidden">
+      {/* Bottom iPad-First 5-Tab Navigation Bar (Safe-area aware for iPad Home Indicator) */}
+      <nav className="safe-bottom z-30 shrink-0 border-t border-slate-200 bg-white/95 pt-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 print:hidden">
         <div className="mx-auto grid max-w-4xl grid-cols-5 gap-1">
           {TABS.map((tab) => {
             const Icon = tab.icon;

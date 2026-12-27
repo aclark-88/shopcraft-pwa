@@ -7,7 +7,10 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
+    overflow: hidden;
     overscroll-behavior: none;
+    background-color: #020617;
   }
 
   /* Ensure crisp touch feedback on iPad Safari */
@@ -17,6 +20,24 @@
   select {
     -webkit-tap-highlight-color: transparent;
   }
+}
+
+/* iPadOS standalone PWA safe-area utilities (status bar, camera notch, home indicator) */
+.safe-top {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 0.625rem);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 0.75rem);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 0.75rem);
+}
+
+.safe-bottom {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.5rem);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 0.5rem);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 0.5rem);
+}
+
+.safe-x {
+  padding-left: calc(env(safe-area-inset-left, 0px) + 0.75rem);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 0.75rem);
 }
 
 /* Touch-safe canvas utilities for Phase 2 (3D) & Phase 4 (Apple Pencil sketchpad) */

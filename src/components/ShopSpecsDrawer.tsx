@@ -189,8 +189,8 @@ export function ShopSpecsDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs">
       <div className="flex h-full w-full max-w-2xl flex-col bg-slate-50 shadow-2xl dark:bg-slate-900">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        {/* Header (Safe-area aware for iPadOS standalone top status bar) */}
+        <div className="safe-top flex shrink-0 items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
               <SlidersHorizontal className="h-5 w-5" />
@@ -216,7 +216,7 @@ export function ShopSpecsDrawer({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 space-y-6 overflow-y-auto p-4 pb-10">
+        <div className="safe-bottom flex-1 space-y-6 overflow-y-auto p-4 pb-12">
           {/* Live Hinge Overlay Guard Banner */}
           <div
             className={`flex items-start gap-3 rounded-xl border p-3.5 ${
