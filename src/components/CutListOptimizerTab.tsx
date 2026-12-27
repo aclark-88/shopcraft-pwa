@@ -1,0 +1,888 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Calculator,
+  Download,
+  ExternalLink,
+  Info,
+  Layers,
+  Lock,
+  Scissors,
+  Store,
+  Unlock,
+  Wrench,
+} from 'lucide-react';
+import type {
+  Cabinet,
+  CabinetBuildResult,
+  MaterialGroup,
+  Room,
+} from '../types/cabinet';
+import type {
+  MaterialPricing,
+  ShopSpecs,
+  StandardSheetSize,
+} from '../types/specs';
+import { buildCabinet } from '../engine/cabinetEngine';
+import { validateRoomBuild } from '../engine/validator';
+import { calculateProjectMaterials } from '../engine/materialCalculator';
+import { exportCutListToCsv } from '../engine/csvExport';
+import { formatDimension } from '../utils/units';
+import { SheetDiagram } from './SheetDiagram';
+
+interface CutListOptimizerTabProps {
+  rooms: Room[];
+  activeRoomId: string | undefined;
+  allCabinets: Cabinet[];
+  specs: ShopSpecs;
+  onUpdateSpecs: (patch: Partial<ShopSpecs>) => void;
+}
+
+type SubView = 'optimizer' | 'calculator' | 'cutlist';
+
+const SUPPLIER_PRICING_PRESETS: {
+  id: string;
+  label: string;
+  subtitle: string;
+  pricing: Partial<MaterialPricing>;
+}[] = [
+  {
+    id: 'homedepot',
+    label: 'Home Depot (PureBond)',
+    subtitle: '3/4" Birch $79 · 1/2" Birch $65 · 1/4" MDF $29',
+    pricing: {
+      carcassPlySheetUsd: 79,
+      thinBackSheetUsd: 42,
+      drawerMapleSheetUsd: 65,
+      drawerBottomSheetUsd: 42,
+      shakerPanelSheetUsd: 29,
+      shakerHardwoodPerBdFtUsd: 7.5,
+      edgeBandingPerMeterUsd: 0.45,
+      blumSlidePairUsd: 36,
+      blumHingeWithPlateUsd: 6.5,
+    },
+  },
+  {
+    id: 'lowes',
+    label: "Lowe's (Cabinet Birch/MDF)",
+    subtitle: '3/4" Birch $74 · 1/2" Birch $62 · 1/4" MDF $28',
+    pricing: {
+      carcassPlySheetUsd: 74,
+      thinBackSheetUsd: 40,
+      drawerMapleSheetUsd: 62,
+      drawerBottomSheetUsd: 40,
+      shakerPanelSheetUsd: 28,
+      shakerHardwoodPerBdFtUsd: 7.0,
+      edgeBandingPerMeterUsd: 0.45,
+      blumSlidePairUsd: 36,
+      blumHingeWithPlateUsd: 6.5,
+    },
+  },
+  {
+    id: 'lumberyard',
+    label: 'Hardwood Dealer (UV Maple / 5×5 Baltic)',
+    subtitle: '3/4" UV Maple $105 · 1/2" Baltic $78 · 4/4 Maple $8.50/bf',
+    pricing: {
+      carcassPlySheetUsd: 105,
+      thinBackSheetUsd: 48,
+      drawerMapleSheetUsd: 78,
+      drawerBottomSheetUsd: 45,
+      shakerPanelSheetUsd: 42,
+      shakerHardwoodPerBdFtUsd: 8.5,
+      edgeBandingPerMeterUsd: 0.65,
+      blumSlidePairUsd: 42,
+      blumHingeWithPlateUsd: 6.5,
+    },
+  },
+];
+
+function getRetailLookupUrls(group: MaterialGroup): { hd: string; lowes: string } {
+  const queries: Record<MaterialGroup, string> = {
+    carcass_ply: '3/4 in x 4 ft x 8 ft birch plywood purebond',
+    carcass_back_thin: '1/4 in x 4 ft x 8 ft birch plywood',
+    drawer_box_maple: '1/2 in x 4 ft x 8 ft maple birch plywood',
+    drawer_bottom_ply: '1/4 in x 4 ft x 8 ft birch plywood',
+    shaker_panel: '1/4 in x 4 ft x 8 ft mdf panel',
+    shaker_frame_hardwood: '1x4 maple hardwood board',
+  };
+  const q = encodeURIComponent(queries[group]);
+  return {
+    hd: `https://www.homedepot.com/s/${q}`,
+    lowes: `https://www.lowes.com/search?searchTerm=${q}`,
+  };
+}
+
+export function CutListOptimizerTab({
+  rooms,
+  activeRoomId,
+  allCabinets,
+  specs,
+  onUpdateSpecs,
+}: CutListOptimizerTabProps) {
+  const [subView, setSubView] = useState<SubView>('optimizer');
+  const [selectedRoomIds, setSelectedRoomIds] = useState<string[]>(() =>
+    rooms.map((r) => r.id),
+  );
+  const [sheetSizeByGroup, setSheetSizeByGroup] = useState<
+    Partial<Record<MaterialGroup, StandardSheetSize>>
+  >({
+    drawer_box_maple: '5x5',
+  });
+  const [selectedGroupTab, setSelectedGroupTab] = useState<MaterialGroup | 'all'>('all');
+  const [sawMode, setSawMode] = useState<'track_saw' | 'table_saw'>('track_saw');
+
+  // Keep room selection valid if rooms load after initial render
+  const effectiveRoomIds = useMemo(() => {
+    const valid = selectedRoomIds.filter((id) => rooms.some((r) => r.id === id));
+    if (valid.length > 0) return valid;
+    if (rooms.length > 0) return rooms.map((r) => r.id);
+    return activeRoomId ? [activeRoomId] : [];
+  }, [selectedRoomIds, rooms, activeRoomId]);
+
+  const toggleRoom = (roomId: string) => {
+    setSelectedRoomIds((prev) => {
+      const base = prev.length > 0 ? prev : rooms.map((r) => r.id);
+      if (base.includes(roomId)) {
+        if (base.length === 1) return base; // keep at least 1 room selected
+        return base.filter((id) => id !== roomId);
+      }
+      return [...base, roomId];
+    });
+  };
+
+  const scopedCabinets = useMemo(
+    () => allCabinets.filter((c) => effectiveRoomIds.includes(c.roomId)),
+    [allCabinets, effectiveRoomIds],
+  );
+
+  const buildResults = useMemo<CabinetBuildResult[]>(
+    () => scopedCabinets.map((c) => buildCabinet(c, specs)),
+    [scopedCabinets, specs],
+  );
+
+  const activeKerf = sawMode === 'track_saw' ? specs.bladeKerf : specs.tableSawKerf;
+
+  const materialCalc = useMemo(
+    () =>
+      calculateProjectMaterials(buildResults, specs, {
+        sheetSizeByGroup,
+        kerfMm: activeKerf,
+        lockGrainDirection: specs.lockGrainDirection,
+      }),
+    [buildResults, specs, sheetSizeByGroup, activeKerf],
+  );
+
+  const allIssues = useMemo(() => {
+    return rooms
+      .filter((r) => effectiveRoomIds.includes(r.id))
+      .flatMap((room) =>
+        validateRoomBuild(
+          room,
+          buildResults.filter((b) => b.cabinet.roomId === room.id),
+          specs,
+        ),
+      );
+  }, [rooms, effectiveRoomIds, buildResults, specs]);
+
+  const handleExportCsv = () => {
+    const csv = exportCutListToCsv(buildResults, specs);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `shopcraft-cutlist-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const updatePricing = (patch: Partial<MaterialPricing>) => {
+    onUpdateSpecs({ pricing: { ...specs.pricing, ...patch } });
+  };
+
+  const totalSheetsExact = materialCalc.sheetOrderLines.reduce(
+    (s, l) => s + l.exactSheetsNeeded,
+    0,
+  );
+  const visibleOptimizations =
+    selectedGroupTab === 'all'
+      ? materialCalc.sheetOptimizations
+      : materialCalc.sheetOptimizations.filter((o) => o.materialGroup === selectedGroupTab);
+
+  return (
+    <div className="space-y-5">
+      {/* Multi-Room Scope Bar + Sub-View Switcher */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+            Multi-Room Optimization Scope (Combine Rooms to Minimize Waste)
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {rooms.map((room) => {
+              const checked = effectiveRoomIds.includes(room.id);
+              const count = allCabinets.filter((c) => c.roomId === room.id).length;
+              return (
+                <button
+                  key={room.id}
+                  type="button"
+                  onClick={() => toggleRoom(room.id)}
+                  className={`min-h-11 rounded-xl border px-3.5 text-sm font-semibold transition ${
+                    checked
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {checked ? '✓ ' : ''}
+                  {room.name} ({count})
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-950">
+            {(
+              [
+                ['optimizer', 'Sheet Optimizer', Scissors],
+                ['calculator', 'Material Calculator', Calculator],
+                ['cutlist', 'Cut List & Blum', Layers],
+              ] as const
+            ).map(([key, label, Icon]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSubView(key)}
+                className={`flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition ${
+                  subView === key
+                    ? 'bg-amber-500 text-slate-950 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          >
+            <Download className="h-4 w-4" />
+            CSV
+          </button>
+        </div>
+      </div>
+
+      {/* Top KPI Summary Strip */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Total Sheet Goods
+          </div>
+          <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white">
+            {totalSheetsExact} sheets
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {materialCalc.totalPartsCount} total cut pieces · {activeKerf}mm kerf
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Shaker Hardwood ({materialCalc.hardwood.nominalStock.split(' ')[0]})
+          </div>
+          <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white">
+            {materialCalc.hardwood.grossBoardFeetToOrder} bd ft
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {materialCalc.hardwood.netBoardFeet} net + {materialCalc.hardwood.millingWasteFactorPercent}% milling ·{' '}
+            {materialCalc.hardwood.totalLinearFeet} lin ft
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Hardware &amp; Banding
+          </div>
+          <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white">
+            {materialCalc.hardware.totalSlidePairs} slides · {materialCalc.hardware.hingesCount} hinges
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {materialCalc.edgeBanding.withWasteLinearMeters}m banding ({materialCalc.edgeBanding.rolls50FtNeeded}×50ft)
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
+          <div className="text-xs font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+            Est. Project Material Cost
+          </div>
+          <div className="mt-1 text-2xl font-black text-amber-900 dark:text-amber-200">
+            ${materialCalc.subtotals.grandTotalUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </div>
+          <div className="text-xs text-amber-800/80 dark:text-amber-300/80">
+            Includes {specs.pricing.wasteContingencyPercent}% sheet contingency
+          </div>
+        </div>
+      </div>
+
+      {/* SUB-VIEW 1: SHEET BREAKDOWN OPTIMIZER */}
+      {subView === 'optimizer' && (
+        <div className="space-y-4">
+          {/* Optimizer Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSawMode('track_saw')}
+                className={`min-h-10 rounded-xl border px-3 text-xs font-semibold ${
+                  sawMode === 'track_saw'
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                Festool Track Saw ({specs.bladeKerf}mm kerf)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSawMode('table_saw')}
+                className={`min-h-10 rounded-xl border px-3 text-xs font-semibold ${
+                  sawMode === 'table_saw'
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                DeWalt 10&quot; Table Saw ({specs.tableSawKerf}mm kerf)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSpecs({ lockGrainDirection: !specs.lockGrainDirection })
+                }
+                className={`flex min-h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold ${
+                  specs.lockGrainDirection
+                    ? 'border-sky-500/50 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {specs.lockGrainDirection ? (
+                  <Lock className="h-3.5 w-3.5" />
+                ) : (
+                  <Unlock className="h-3.5 w-3.5" />
+                )}
+                Grain Lock: {specs.lockGrainDirection ? 'ON' : 'OFF (Max Yield)'}
+              </button>
+            </div>
+
+            {/* Material Group Tabs */}
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedGroupTab('all')}
+                className={`min-h-9 rounded-lg px-2.5 text-xs font-bold ${
+                  selectedGroupTab === 'all'
+                    ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                All Materials
+              </button>
+              {materialCalc.sheetOptimizations.map((opt) => (
+                <button
+                  key={opt.materialGroup}
+                  type="button"
+                  onClick={() => setSelectedGroupTab(opt.materialGroup)}
+                  className={`min-h-9 rounded-lg px-2.5 text-xs font-bold ${
+                    selectedGroupTab === opt.materialGroup
+                      ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
+                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {opt.materialLabel.split('(')[0].trim()} ({opt.sheets.length})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Per-Material Sheet Diagrams */}
+          {visibleOptimizations.map((group) => (
+            <div key={group.materialGroup} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {group.materialLabel} — {group.sheets.length} Sheet
+                    {group.sheets.length === 1 ? '' : 's'} ({group.overallYieldPercent}% yield ·{' '}
+                    {group.overallWastePercent}% waste)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {group.totalPartInstances} pieces nested using rip-first guillotine strips
+                  </p>
+                </div>
+
+                {/* Per-material sheet size toggle (4x8 vs 5x5 Baltic Birch) */}
+                <div className="flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
+                  {(['4x8', '5x5'] as const).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() =>
+                        setSheetSizeByGroup((prev) => ({
+                          ...prev,
+                          [group.materialGroup]: sz,
+                        }))
+                      }
+                      className={`min-h-9 rounded-lg px-3 text-xs font-bold ${
+                        group.sheetSize === sz
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {sz === '4x8' ? '4×8 Sheet' : '5×5 Baltic'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {group.unplacedParts.length > 0 && (
+                <div className="rounded-xl border border-rose-500/50 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200">
+                  <strong>Oversized parts couldn&apos;t fit on {group.sheetSize}:</strong>{' '}
+                  {group.unplacedParts
+                    .map((u) => `[${u.cabinetLabel}] ${u.partName} (${u.length}×${u.width}mm)`)
+                    .join(', ')}
+                  . Switch to 4×8 sheet or disable Grain Lock.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4">
+                {group.sheets.map((sheet) => (
+                  <SheetDiagram
+                    key={`${group.materialGroup}-${sheet.sheetIndex}`}
+                    sheet={sheet}
+                    unit={specs.unit}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* SUB-VIEW 2: MATERIAL & COST CALCULATOR */}
+      {subView === 'calculator' && (
+        <div className="space-y-5">
+          {/* Live Retail Supplier Pricing Presets (Home Depot / Lowe's / Hardwood Dealer) */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+              <Store className="h-4 w-4 text-amber-500" />
+              Supplier Price Presets (One-Tap Load + Live Store Lookup Links)
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {SUPPLIER_PRICING_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => updatePricing(preset.pricing)}
+                  className="min-h-14 rounded-xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-amber-500 hover:bg-amber-500/10 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    {preset.label}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                    {preset.subtitle}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Sheet Goods Shopping List */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  1. Sheet Goods Order Sheet
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Directly driven by the rip-first sheet optimizer · Edit $/sheet to update total budget
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="text-slate-500">Contingency %:</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  value={specs.pricing.wasteContingencyPercent}
+                  onChange={(e) =>
+                    updatePricing({
+                      wasteContingencyPercent: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="h-9 w-16 rounded-lg border border-slate-300 bg-slate-50 px-2 font-mono font-bold dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                    <th className="py-2 pr-3 font-semibold">Material</th>
+                    <th className="py-2 pr-3 font-semibold">Sheet Size</th>
+                    <th className="py-2 pr-3 font-semibold">Exact Sheets</th>
+                    <th className="py-2 pr-3 font-semibold">Order Qty</th>
+                    <th className="py-2 pr-3 font-semibold">Net Sq Ft / Waste</th>
+                    <th className="py-2 pr-3 font-semibold">Live Store Check</th>
+                    <th className="py-2 pr-3 font-semibold">Unit Price ($)</th>
+                    <th className="py-2 text-right font-semibold">Est. Cost</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono dark:divide-slate-800/80">
+                  {materialCalc.sheetOrderLines.map((line) => {
+                    const links = getRetailLookupUrls(line.materialGroup);
+                    return (
+                    <tr key={line.materialGroup}>
+                      <td className="py-2.5 pr-3 font-sans font-semibold text-slate-900 dark:text-white">
+                        {line.materialLabel}
+                      </td>
+                      <td className="py-2.5 pr-3">{line.sheetSize}</td>
+                      <td className="py-2.5 pr-3">{line.exactSheetsNeeded}</td>
+                      <td className="py-2.5 pr-3 font-bold text-amber-600 dark:text-amber-400">
+                        {line.recommendedSheetsToBuy} sheets
+                      </td>
+                      <td className="py-2.5 pr-3 text-slate-500">
+                        {line.netAreaSqFt} sq ft · {line.wastePercent}% waste
+                      </td>
+                      <td className="py-2.5 pr-3 font-sans">
+                        <div className="flex items-center gap-1.5">
+                          <a
+                            href={links.hd}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-orange-500/40 bg-orange-500/10 px-2 py-1 text-[10px] font-bold text-orange-700 hover:bg-orange-500/20 dark:text-orange-300"
+                          >
+                            HD <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                          <a
+                            href={links.lowes}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
+                          >
+                            Lowe&apos;s <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={line.unitPriceUsd}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value) || 0);
+                            if (line.materialGroup === 'carcass_ply')
+                              updatePricing({ carcassPlySheetUsd: val });
+                            else if (line.materialGroup === 'carcass_back_thin')
+                              updatePricing({ thinBackSheetUsd: val });
+                            else if (line.materialGroup === 'drawer_box_maple')
+                              updatePricing({ drawerMapleSheetUsd: val });
+                            else if (line.materialGroup === 'drawer_bottom_ply')
+                              updatePricing({ drawerBottomSheetUsd: val });
+                            else if (line.materialGroup === 'shaker_panel')
+                              updatePricing({ shakerPanelSheetUsd: val });
+                          }}
+                          className="h-9 w-20 rounded-lg border border-slate-300 bg-slate-50 px-2 font-mono font-semibold dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </td>
+                      <td className="py-2.5 text-right font-bold text-slate-900 dark:text-white">
+                        ${line.estimatedCostUsd.toFixed(2)}
+                      </td>
+                    </tr>
+                  );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Solid Hardwood Board-Foot Calculator */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    2. Solid Hardwood ({materialCalc.hardwood.nominalStock})
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Shaker stiles, rails &amp; scribe fillers · Includes {materialCalc.hardwood.millingWasteFactorPercent}% rough milling waste
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="text-slate-500">$/bf:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    value={specs.pricing.shakerHardwoodPerBdFtUsd}
+                    onChange={(e) =>
+                      updatePricing({
+                        shakerHardwoodPerBdFtUsd: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="h-9 w-20 rounded-lg border border-slate-300 bg-slate-50 px-2 font-mono font-semibold dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+
+              <div className="mb-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center dark:bg-slate-950">
+                <div>
+                  <div className="text-[11px] text-slate-500">Net Bd Ft</div>
+                  <div className="font-mono text-lg font-bold">{materialCalc.hardwood.netBoardFeet}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">Order Gross</div>
+                  <div className="font-mono text-lg font-black text-amber-600 dark:text-amber-400">
+                    {materialCalc.hardwood.grossBoardFeetToOrder} bf
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">Est. Cost</div>
+                  <div className="font-mono text-lg font-bold">
+                    ${materialCalc.hardwood.estimatedCostUsd.toFixed(0)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 text-xs">
+                {materialCalc.hardwood.byWidth.map((row) => (
+                  <div
+                    key={row.widthMm}
+                    className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 font-mono dark:bg-slate-800/60"
+                  >
+                    <span>
+                      Width {formatDimension(row.widthMm, specs.unit)} ({row.pieceCount} pcs)
+                    </span>
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {row.linearFeet} lin ft ({row.linearMeters}m) · {row.netBoardFeet} bf
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Hardware BOM & Edge Banding */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                <Wrench className="h-4 w-4 text-amber-500" />
+                3. Hardware BOM, Edge Banding &amp; Finish
+              </h3>
+
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                  <div>
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      {materialCalc.hardware.blumSlideSeriesLabel}
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500">
+                      21&quot; (533mm): {materialCalc.hardware.slidesByLength[533]} · 18&quot; (457mm):{' '}
+                      {materialCalc.hardware.slidesByLength[457]} · 15&quot; (381mm):{' '}
+                      {materialCalc.hardware.slidesByLength[381]}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="font-bold text-amber-600 dark:text-amber-400">
+                      {materialCalc.hardware.totalSlidePairs} pairs
+                    </div>
+                    <div className="text-slate-500">${materialCalc.hardware.slidesCostUsd.toFixed(2)}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                  <div>
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      Blum Clip Top Blumotion 110° Hinges + Plates
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Plus {materialCalc.hardware.shelfPinsCount}× 5mm shelf pins
+                    </div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="font-bold">{materialCalc.hardware.hingesCount} sets</div>
+                    <div className="text-slate-500">${materialCalc.hardware.hingesCostUsd.toFixed(2)}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                  <div>
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      Joinery Connectors (Domino / Lamello Zeta P2)
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500">
+                      Domino tenons: ~{materialCalc.hardware.dominoConnectorsCount} · Zeta P2 P-System: ~
+                      {materialCalc.hardware.zetaP2ConnectorsCount}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="font-bold">{materialCalc.hardware.totalJoineryConnectors} pcs</div>
+                    <div className="text-slate-500">${materialCalc.hardware.connectorsCostUsd.toFixed(2)}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                  <div>
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      Edge Banding ({materialCalc.edgeBanding.thicknessMm}mm)
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500">
+                      {materialCalc.edgeBanding.netLinearMeters}m net → {materialCalc.edgeBanding.withWasteLinearMeters}m w/ 15% trim
+                    </div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="font-bold">
+                      {materialCalc.edgeBanding.rolls50FtNeeded}×50ft (or {materialCalc.edgeBanding.rolls250FtNeeded}×250ft)
+                    </div>
+                    <div className="text-slate-500">${materialCalc.edgeBanding.estimatedCostUsd.toFixed(2)}</div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2.5 text-sky-900 dark:text-sky-200">
+                  <div className="font-semibold">Finish &amp; Glue Estimate</div>
+                  <div className="mt-0.5 text-[11px]">
+                    Shaker fronts ({materialCalc.finishEstimate.shakerFrontSurfaceSqFt} sq ft):{' '}
+                    <strong>{materialCalc.finishEstimate.recommendedPrimerQuarts} qt primer</strong>,{' '}
+                    <strong>{materialCalc.finishEstimate.recommendedTopcoatQuarts} qt topcoat</strong> · Maple drawer clear coat:{' '}
+                    <strong>{materialCalc.finishEstimate.recommendedDrawerClearQuarts} qt</strong> · Wood glue:{' '}
+                    <strong>~{materialCalc.finishEstimate.estimatedWoodGlueOz} oz</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-VIEW 3: FULL CUT LIST, BLUM SPEC SHEET & VALIDATION */}
+      {subView === 'cutlist' && (
+        <div className="space-y-4">
+          {allIssues.length > 0 && (
+            <div className="space-y-2">
+              {allIssues.map((issue) => (
+                <div
+                  key={issue.id}
+                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs ${
+                    issue.severity === 'error'
+                      ? 'border-rose-500/50 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                      : issue.severity === 'warning'
+                        ? 'border-amber-500/50 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                        : 'border-sky-500/40 bg-sky-500/10 text-sky-900 dark:text-sky-200'
+                  }`}
+                >
+                  {issue.severity === 'info' ? (
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-500" />
+                  ) : (
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+                  )}
+                  <div>
+                    <div className="font-bold">
+                      {issue.cabinetLabel ? `[${issue.cabinetLabel}] ` : ''}
+                      {issue.message}
+                    </div>
+                    <div className="opacity-80">{issue.suggestion}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Blum Drawer Box Spec Table */}
+          {buildResults.some((r) => r.drawers.length > 0) && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="mb-2.5 text-sm font-bold text-slate-900 dark:text-white">
+                Blum Undermount Drawer Box Spec Sheet ({materialCalc.hardware.blumSlideSeriesLabel})
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[680px] text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                      <th className="py-2 pr-3 font-semibold">Cab / Drawer</th>
+                      <th className="py-2 pr-3 font-semibold">32mm Front H</th>
+                      <th className="py-2 pr-3 font-semibold">Inside W (−42)</th>
+                      <th className="py-2 pr-3 font-semibold">Outside W</th>
+                      <th className="py-2 pr-3 font-semibold">Max Box H</th>
+                      <th className="py-2 pr-3 font-semibold">Slide / Depth</th>
+                      <th className="py-2 font-semibold">Rear Notch &amp; Hook Bore</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono dark:divide-slate-800/80">
+                    {buildResults.flatMap((r) =>
+                      r.drawers.map((d) => (
+                        <tr key={`${r.cabinet.id}-${d.slotId}`}>
+                          <td className="py-2 pr-3 font-sans font-semibold">
+                            [{r.cabinet.label}] {d.label}
+                          </td>
+                          <td className="py-2 pr-3">{formatDimension(d.frontHeight, specs.unit)}</td>
+                          <td className="py-2 pr-3 font-bold text-amber-600 dark:text-amber-400">
+                            {formatDimension(d.insideWidth, specs.unit)}
+                          </td>
+                          <td className="py-2 pr-3">{formatDimension(d.outsideWidth, specs.unit)}</td>
+                          <td className="py-2 pr-3">{formatDimension(d.maxBoxHeight, specs.unit)}</td>
+                          <td className="py-2 pr-3">{formatDimension(d.slideLength, specs.unit)}</td>
+                          <td className="py-2 text-[11px] text-slate-500">
+                            {d.rearNotchWidth}×{d.rearNotchHeight}mm · Ø6×10mm @ 11mm up / 7mm in
+                          </td>
+                        </tr>
+                      )),
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Full Parts Table */}
+          <div className="rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60">
+                    <th className="px-4 py-2.5 font-semibold">Cab</th>
+                    <th className="px-3 py-2.5 font-semibold">Part</th>
+                    <th className="px-3 py-2.5 font-semibold">Material</th>
+                    <th className="px-3 py-2.5 font-semibold">Qty</th>
+                    <th className="px-3 py-2.5 font-semibold">Length × Width × Thick</th>
+                    <th className="px-3 py-2.5 font-semibold">Milling &amp; Finish Notes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {buildResults.flatMap((r) =>
+                    r.parts.map((part) => (
+                      <tr key={part.id}>
+                        <td className="px-4 py-2.5 font-mono font-bold text-amber-600 dark:text-amber-400">
+                          {part.cabinetLabel}
+                        </td>
+                        <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-white">
+                          {part.name}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-500">{part.materialLabel}</td>
+                        <td className="px-3 py-2.5 font-mono font-bold">×{part.quantity}</td>
+                        <td className="px-3 py-2.5 font-mono">
+                          {formatDimension(part.length, specs.unit)} ×{' '}
+                          {formatDimension(part.width, specs.unit)} ×{' '}
+                          {formatDimension(part.thickness, specs.unit, 2)}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-500">
+                          {part.millingNotes[0] ?? '—'}
+                        </td>
+                      </tr>
+                    )),
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

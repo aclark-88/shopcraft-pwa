@@ -1,0 +1,328 @@
+import type { BlumSlideSeries, ShopSpecs, StandardBlumSlideLength } from './specs';
+
+export type CabinetType =
+  | 'base_door'
+  | 'base_drawer_bank'
+  | 'sink_base'
+  | 'wall'
+  | 'tall'
+  | 'induction_cooktop_base'
+  | 'appliance_cabinet'
+  | 'island_feeding_niche'
+  | 'undercounter_appliance_opening';
+
+export type JoineryMethod = 'domino' | 'zeta_p2';
+
+export interface DrawerSlotConfig {
+  id: string;
+  /** Number of 32mm vertical module units (Front Height = moduleUnits32mm * 32 - reveal) */
+  moduleUnits32mm: number;
+  /** Active drawer with Blum box or fixed false front */
+  slotType: 'drawer' | 'false_front';
+  /** Optional explicit Blum slide length; otherwise longest fitting standard slide is chosen */
+  slideLengthOverride?: StandardBlumSlideLength;
+  label?: string;
+}
+
+export interface DoorConfig {
+  count: 0 | 1 | 2;
+  swing?: 'left' | 'right' | 'pair';
+  /** Optional explicit height in mm (defaults to remaining carcass front height) */
+  heightOverride?: number;
+}
+
+export interface InductionCooktopConfig {
+  /** Top zone behind induction cooktop: fixed false drawer front or shallow top drawer */
+  topZoneType: 'false_front' | 'shallow_drawer';
+  /** Vertical clearance reserved from underside of countertop for induction airflow (mm) */
+  airflowClearanceHeight: number;
+}
+
+export interface ApplianceCabinetConfig {
+  applianceName: string;
+  cutoutWidth: number;
+  cutoutHeight: number;
+  /** Distance from interior bottom deck (or cabinet box bottom) to support shelf top (mm) */
+  cutoutElevationFromBottom: number;
+  /** Open/ventilated rear panel for power and water access */
+  ventilatedBack: boolean;
+  /** Reinforced 3/4" (carcassThickness) support shelf under appliance */
+  reinforcedShelf: boolean;
+}
+
+export interface FeedingNicheConfig {
+  /** Open lower cubby height for dog food/water bowls (mm) */
+  nicheHeight: number;
+  /** Whether toe-kick is recessed under the feeding niche */
+  recessedToeKick: boolean;
+  /** Tag parts in the niche for moisture-resistant finish */
+  moistureResistantFinish: boolean;
+  /** Optional upper drawer module count (32mm units) above the niche */
+  topDrawerUnits32mm?: number;
+}
+
+export interface UndercounterApplianceConfig {
+  applianceName: string;
+  /** Include full-height 3/4" flanking left end panel */
+  leftEndPanel: boolean;
+  /** Include full-height 3/4" flanking right end panel */
+  rightEndPanel: boolean;
+  /** Optional depth override for end panels (defaults to cabinet depth) */
+  endPanelDepth?: number;
+}
+
+export interface CabinetPosition {
+  x: number;
+  y: number;
+  z: number;
+  rotationY: number;
+}
+
+export interface Cabinet {
+  id: string;
+  roomId: string;
+  /** Short shop code, e.g., B1, DB1, W1, IC1, APP1, FN1, FR1 */
+  label: string;
+  name: string;
+  type: CabinetType;
+  /** Overall exterior width in mm (or opening width for undercounter appliance opening) */
+  width: number;
+  /** Total height in mm (includes toe-kick for floor cabinets; box height only for wall cabinets) */
+  height: number;
+  /** Carcass exterior depth in mm */
+  depth: number;
+  position: CabinetPosition;
+  wallId?: string;
+  doorConfig: DoorConfig;
+  drawerStack: DrawerSlotConfig[];
+  shelfCount: number;
+  joineryMethod: JoineryMethod;
+  leftFillerWidth?: number;
+  rightFillerWidth?: number;
+  /** True when adjacent to thick natural stone ledgestone backsplash */
+  adjacentToBacksplash?: boolean;
+  /** True when directly next to a wall without filler (used for clearance checks) */
+  againstWallSide?: 'left' | 'right' | 'both' | 'none';
+  inductionConfig?: InductionCooktopConfig;
+  applianceConfig?: ApplianceCabinetConfig;
+  feedingNicheConfig?: FeedingNicheConfig;
+  undercounterConfig?: UndercounterApplianceConfig;
+  notes?: string;
+}
+
+export interface RoomWall {
+  id: string;
+  name: string;
+  lengthMm: number;
+  hasLedgestoneBacksplash?: boolean;
+}
+
+export interface Room {
+  id: string;
+  projectId: string;
+  name: string;
+  ceilingHeightMm: number;
+  walls: RoomWall[];
+  notes?: string;
+  updatedAt: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SketchData {
+  id: string;
+  roomId: string;
+  strokesJson: string;
+  wallsJson: string;
+  calloutsJson: string;
+  photosJson: string;
+  updatedAt: number;
+}
+
+export interface ChecklistPartState {
+  id: string;
+  cabinetId: string;
+  partId: string;
+  cut: boolean;
+  milled: boolean;
+  assembled: boolean;
+  updatedAt: number;
+}
+
+export interface AppSettingsRecord {
+  id: 'singleton';
+  shopSpecs: ShopSpecs;
+  theme: 'dark' | 'light';
+  geminiApiKey: string;
+  githubGistToken?: string;
+  githubGistId?: string;
+  lastGistSyncAt?: number;
+  activeProjectId?: string;
+  activeRoomId?: string;
+  updatedAt: number;
+}
+
+// --- Deterministic Cut-List & Engine Output Types ---
+
+export type MaterialGroup =
+  | 'carcass_ply'
+  | 'carcass_back_thin'
+  | 'drawer_box_maple'
+  | 'drawer_bottom_ply'
+  | 'shaker_frame_hardwood'
+  | 'shaker_panel';
+
+export type PartCategory =
+  | 'carcass'
+  | 'toe_kick'
+  | 'drawer_box'
+  | 'shaker_front'
+  | 'filler_panel';
+
+export interface EdgeBandingSides {
+  /** Edge along length #1 (front edge for sides/shelves/decks) */
+  length1: boolean;
+  /** Edge along length #2 (back edge) */
+  length2: boolean;
+  /** Edge along width #1 (top/left end) */
+  width1: boolean;
+  /** Edge along width #2 (bottom/right end) */
+  width2: boolean;
+}
+
+export interface CutPart {
+  id: string;
+  cabinetId: string;
+  cabinetLabel: string;
+  name: string;
+  category: PartCategory;
+  materialGroup: MaterialGroup;
+  materialLabel: string;
+  /** Finished cut length (grain direction if grainLocked) in mm */
+  length: number;
+  /** Finished cut width (cross-grain) in mm */
+  width: number;
+  /** Calipered thickness in mm */
+  thickness: number;
+  quantity: number;
+  grainLocked: boolean;
+  edgeBanding: EdgeBandingSides;
+  /** Linear mm of edge banding per single piece */
+  edgeBandingLinearMm: number;
+  millingNotes: string[];
+  finishTags: string[];
+}
+
+export interface BlumDrawerCalculation {
+  slotId: string;
+  slotIndex: number;
+  label: string;
+  moduleUnits32mm: number;
+  frontHeight: number;
+  openingWidth: number;
+  openingHeight: number;
+  insideWidth: number;
+  outsideWidth: number;
+  maxBoxHeight: number;
+  boxDepth: number;
+  slideLength: StandardBlumSlideLength;
+  slideSeries: BlumSlideSeries;
+  slideLabel: string;
+  bottomRecess: number;
+  bottomWidth: number;
+  bottomDepth: number;
+  rearNotchWidth: number;
+  rearNotchHeight: number;
+  rearHookBore: {
+    diameter: number;
+    depth: number;
+    heightFromBottomUnderside: number;
+    insetFromInsideSide: number;
+  };
+  depthExceedsCarcass: boolean;
+}
+
+export interface ShakerFrontCalculation {
+  id: string;
+  label: string;
+  kind: 'door' | 'drawer_front' | 'false_front';
+  frontWidth: number;
+  frontHeight: number;
+  stileLength: number;
+  stileWidth: number;
+  railLength: number;
+  railWidth: number;
+  usedNarrowRail: boolean;
+  centerPanelWidth: number;
+  centerPanelHeight: number;
+  visiblePanelWidth: number;
+  visiblePanelHeight: number;
+  frameThickness: number;
+  panelThickness: number;
+  hasRailConflict: boolean;
+}
+
+export interface SystemHoleLayout {
+  holeDiameter: number;
+  frontSetback: number;
+  rearSetback: number;
+  pitch: number;
+  verticalOffsetsFromBottomInside: number[];
+}
+
+export interface HardwareSummary {
+  hingesCount: number;
+  hingePlatesCount: number;
+  blumSlidesByLength: Record<StandardBlumSlideLength, number>;
+  blumSlideSeries: BlumSlideSeries;
+  shelfPinsCount: number;
+  estimatedJoineryConnectors: number;
+  joineryMethod: JoineryMethod;
+  totalEdgeBandingLinearMm: number;
+}
+
+export type ValidationSeverity = 'error' | 'warning' | 'info';
+
+export interface ValidationIssue {
+  id: string;
+  severity: ValidationSeverity;
+  code:
+    | 'HINGE_OVERLAY_EXCEEDED'
+    | 'SLIDE_DEPTH_EXCEEDED'
+    | 'SHALLOW_DRAWER_RAIL_CONFLICT'
+    | 'APPLIANCE_CUTOUT_TOO_WIDE'
+    | 'APPLIANCE_CUTOUT_TOO_TALL'
+    | 'DRAWER_STACK_HEIGHT_MISMATCH'
+    | 'INDUCTION_CLEARANCE_LOW'
+    | 'BACKSPLASH_CLEARANCE_NOTE'
+    | 'MISSING_WALL_FILLER'
+    | 'WALL_RUN_EXCEEDED'
+    | 'NARROW_DRAWER_BOX';
+  cabinetId?: string;
+  cabinetLabel?: string;
+  message: string;
+  suggestion: string;
+}
+
+export interface CabinetBuildResult {
+  cabinet: Cabinet;
+  hasCarcassBox: boolean;
+  boxHeight: number;
+  openingWidth: number;
+  interiorHeight: number;
+  interiorDepth: number;
+  calculatedDoorOverlay: number;
+  hingeOverlayExceeded: boolean;
+  parts: CutPart[];
+  drawers: BlumDrawerCalculation[];
+  shakerFronts: ShakerFrontCalculation[];
+  systemHoles: SystemHoleLayout | null;
+  hardware: HardwareSummary;
+  issues: ValidationIssue[];
+}

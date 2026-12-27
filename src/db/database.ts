@@ -1,0 +1,414 @@
+import Dexie, { type Table } from 'dexie';
+import type {
+  AppSettingsRecord,
+  Cabinet,
+  ChecklistPartState,
+  Project,
+  Room,
+  SketchData,
+} from '../types/cabinet';
+import { DEFAULT_SHOP_SPECS, type ShopSpecs } from '../types/specs';
+
+export class ShopCraftDatabase extends Dexie {
+  projects!: Table<Project, string>;
+  rooms!: Table<Room, string>;
+  cabinets!: Table<Cabinet, string>;
+  sketches!: Table<SketchData, string>;
+  checklistItems!: Table<ChecklistPartState, string>;
+  settings!: Table<AppSettingsRecord, 'singleton'>;
+
+  constructor() {
+    super('ShopCraftDB');
+    this.version(1).stores({
+      projects: 'id, name, updatedAt',
+      rooms: 'id, projectId, name, updatedAt',
+      cabinets: 'id, roomId, label, type',
+      sketches: 'id, roomId, updatedAt',
+      checklistItems: 'id, cabinetId, partId, cut, milled, assembled',
+      settings: 'id',
+    });
+  }
+}
+
+export const db = new ShopCraftDatabase();
+
+const SEED_PROJECT_ID = 'proj-lakehouse-main';
+const SEED_KITCHEN_ROOM_ID = 'room-lakehouse-kitchen';
+const SEED_BAR_ROOM_ID = 'room-living-bar';
+
+export function buildSeedData(): {
+  project: Project;
+  rooms: Room[];
+  cabinets: Cabinet[];
+} {
+  const now = Date.now();
+
+  const project: Project = {
+    id: SEED_PROJECT_ID,
+    name: 'Lakehouse Kitchen & Living Room Bar',
+    description:
+      'Custom 32mm European frameless cabinetry — 3/4" ply carcasses, Blum undermount slides, 1/2" maple boxes, 5-piece Shaker fronts.',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const rooms: Room[] = [
+    {
+      id: SEED_KITCHEN_ROOM_ID,
+      projectId: SEED_PROJECT_ID,
+      name: 'Lakehouse Kitchen',
+      ceilingHeightMm: 2743,
+      walls: [
+        { id: 'wall-north', name: 'Range & Cooktop Wall', lengthMm: 4200, hasLedgestoneBacksplash: true },
+        { id: 'wall-east', name: 'Coffee & Tall Appliance Wall', lengthMm: 2600, hasLedgestoneBacksplash: true },
+        { id: 'wall-island', name: 'Center Island Run', lengthMm: 2700, hasLedgestoneBacksplash: false },
+      ],
+      notes: 'Natural stone ledgestone backsplash on perimeter walls (allow 20mm scribe clearance).',
+      updatedAt: now,
+    },
+    {
+      id: SEED_BAR_ROOM_ID,
+      projectId: SEED_PROJECT_ID,
+      name: 'Living Room Bar',
+      ceilingHeightMm: 2743,
+      walls: [
+        { id: 'wall-bar', name: 'Bar Credenza Wall', lengthMm: 2400, hasLedgestoneBacksplash: true },
+      ],
+      notes: 'Includes 24" wine/beer fridge opening and matching Shaker glassware uppers.',
+      updatedAt: now,
+    },
+  ];
+
+  const cabinets: Cabinet[] = [
+    {
+      id: 'cab-db1',
+      roomId: SEED_KITCHEN_ROOM_ID,
+      label: 'DB1',
+      name: '30" 3-Drawer Base Bank',
+      type: 'base_drawer_bank',
+      width: 762,
+      height: 868, // 100mm toe kick + 768mm (24 x 32mm) box
+      depth: 610,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      wallId: 'wall-north',
+      doorConfig: { count: 0 },
+      drawerStack: [
+        { id: 'slot-db1-1', moduleUnits32mm: 5, slotType: 'drawer', label: 'Top Utensil Drawer' },
+        { id: 'slot-db1-2', moduleUnits32mm: 9, slotType: 'drawer', label: 'Middle Prep Drawer' },
+        { id: 'slot-db1-3', moduleUnits32mm: 10, slotType: 'drawer', label: 'Deep Pot Drawer' },
+      ],
+      shelfCount: 0,
+      joineryMethod: 'domino',
+      leftFillerWidth: 38,
+      againstWallSide: 'left',
+      adjacentToBacksplash: true,
+    },
+    {
+      id: 'cab-ic1',
+      roomId: SEED_KITCHEN_ROOM_ID,
+      label: 'IC1',
+      name: '36" Induction Cooktop Base',
+      type: 'induction_cooktop_base',
+      width: 914,
+      height: 868,
+      depth: 610,
+      position: { x: 800, y: 0, z: 0, rotationY: 0 },
+      wallId: 'wall-north',
+      doorConfig: { count: 0 },
+      drawerStack: [
+        { id: 'slot-ic1-1', moduleUnits32mm: 5, slotType: 'false_front', label: 'Induction Airflow Zone' },
+        { id: 'slot-ic1-2', moduleUnits32mm: 9, slotType: 'drawer', label: 'Skillet Drawer' },
+        { id: 'slot-ic1-3', moduleUnits32mm: 10, slotType: 'drawer', label: 'Dutch Oven Drawer' },
+      ],
+      shelfCount: 0,
+      joineryMethod: 'domino',
+      inductionConfig: {
+        topZoneType: 'false_front',
+        airflowClearanceHeight: 140,
+      },
+      notes: 'Reserve top zone for 36" induction chassis & underside ventilation.',
+    },
+    {
+      id: 'cab-sb1',
+      roomId: SEED_KITCHEN_ROOM_ID,
+      label: 'SB1',
+      name: '36" Farm Sink Base',
+      type: 'sink_base',
+      width: 914,
+      height: 868,
+      depth: 610,
+      position: { x: 1714, y: 0, z: 0, rotationY: 0 },
+      wallId: 'wall-north',
+      doorConfig: { count: 2, swing: 'pair' },
+      drawerStack: [
+        { id: 'slot-sb1-1', moduleUnits32mm: 5, slotType: 'false_front', label: 'Sink Apron False Front' },
+      ],
+      shelfCount: 0,
+      joineryMethod: 'zeta_p2',
+    },
+    {
+      id: 'cab-w1',
+      roomId: SEED_KITCHEN_ROOM_ID,
+      label: 'W1',
+      name: '30" Shaker Wall Cabinet',
+      type: 'wall',
+      width: 762,
+      height: 928, // 29 x 32mm
+      depth: 330,
+      position: { x: 0, y: 1372, z: 0, rotationY: 0 },
+      wallId: 'wall-north',
+      doorConfig: { count: 2, swing: 'pair' },
+      drawerStack: [],
+      shelfCount: 2,
+      joineryMethod: 'zeta_p2',
+      adjacentToBacksplash: true,
+    },
+    {
+      id: 'cab-app1',
+      roomId: SEED_KITCHEN_ROOM_ID,
+      label: 'APP1',
+      name: 'Built-In Coffee Machine Tall',
+      type: 'appliance_cabinet',
+      width: 660,
+      height: 2148, // 100mm toe kick + 2048mm (64 x 32mm) box
+      depth: 610,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      wallId: 'wall-east',
+      doorConfig: { count: 2, swing: 'pair' },
+      drawerStack: [
+        { id: 'slot-app1-1', moduleUnits32mm: 10, slotType: 'drawer', label: 'Lower Coffee Supplies' },
+        { id: 'slot-app1-2', moduleUnits32mm: 10, slotType: 'drawer', label: 'Lower Mugs & Beans' },
+      ],
+      shelfCount: 2,
+      joineryMethod: 'domino',
+      adjacentToBacksplash: true,
+      applianceConfig: {
+        applianceName: 'Built-In Espresso / Coffee Machine',
+        cutoutWidth: 560,
+        cutoutHeight: 450,
+        cutoutElevationFromBottom: 640,
+        ventilatedBack: true,
+        reinforcedShelf: true,
+      },
+    },
+    {
+      id: 'cab-fn1',
+      roomId: SEED_KITCHEN_ROOM_ID,
+      label: 'FN1',
+      name: 'Island Dog Feeding Station Niche',
+      type: 'island_feeding_niche',
+      width: 610,
+      height: 868,
+      depth: 610,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      wallId: 'wall-island',
+      doorConfig: { count: 0 },
+      drawerStack: [
+        { id: 'slot-fn1-1', moduleUnits32mm: 6, slotType: 'drawer', label: 'Leash & Treat Drawer' },
+      ],
+      shelfCount: 0,
+      joineryMethod: 'domino',
+      feedingNicheConfig: {
+        nicheHeight: 460,
+        recessedToeKick: true,
+        moistureResistantFinish: true,
+        topDrawerUnits32mm: 6,
+      },
+    },
+    {
+      id: 'cab-bar-b1',
+      roomId: SEED_BAR_ROOM_ID,
+      label: 'BAR1',
+      name: '24" Bar Base with Top Drawer',
+      type: 'base_door',
+      width: 610,
+      height: 868,
+      depth: 610,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      wallId: 'wall-bar',
+      doorConfig: { count: 1, swing: 'left' },
+      drawerStack: [
+        { id: 'slot-bar1-1', moduleUnits32mm: 5, slotType: 'drawer', label: 'Bar Tools Drawer' },
+      ],
+      shelfCount: 1,
+      joineryMethod: 'zeta_p2',
+      leftFillerWidth: 30,
+      againstWallSide: 'left',
+      adjacentToBacksplash: true,
+    },
+    {
+      id: 'cab-bar-fr1',
+      roomId: SEED_BAR_ROOM_ID,
+      label: 'FR1',
+      name: '24" Beverage / Wine Fridge Opening',
+      type: 'undercounter_appliance_opening',
+      width: 616,
+      height: 868,
+      depth: 610,
+      position: { x: 640, y: 0, z: 0, rotationY: 0 },
+      wallId: 'wall-bar',
+      doorConfig: { count: 0 },
+      drawerStack: [],
+      shelfCount: 0,
+      joineryMethod: 'domino',
+      undercounterConfig: {
+        applianceName: '24" Beverage / Wine Fridge',
+        leftEndPanel: true,
+        rightEndPanel: true,
+      },
+    },
+  ];
+
+  return { project, rooms, cabinets };
+}
+
+export async function ensureInitialData(): Promise<AppSettingsRecord> {
+  const existingSettings = await db.settings.get('singleton');
+  const projectCount = await db.projects.count();
+
+  if (projectCount === 0) {
+    const seed = buildSeedData();
+    await db.transaction('rw', [db.projects, db.rooms, db.cabinets], async () => {
+      await db.projects.put(seed.project);
+      await db.rooms.bulkPut(seed.rooms);
+      await db.cabinets.bulkPut(seed.cabinets);
+    });
+  }
+
+  if (!existingSettings) {
+    const fresh: AppSettingsRecord = {
+      id: 'singleton',
+      shopSpecs: { ...DEFAULT_SHOP_SPECS },
+      theme: 'dark',
+      geminiApiKey: '',
+      activeProjectId: SEED_PROJECT_ID,
+      activeRoomId: SEED_KITCHEN_ROOM_ID,
+      updatedAt: Date.now(),
+    };
+    await db.settings.put(fresh);
+    return fresh;
+  }
+
+  // Merge with DEFAULT_SHOP_SPECS so newly added spec fields always have defaults
+  const mergedSpecs: ShopSpecs = {
+    ...DEFAULT_SHOP_SPECS,
+    ...existingSettings.shopSpecs,
+    shopTools:
+      existingSettings.shopSpecs?.shopTools && existingSettings.shopSpecs.shopTools.length > 0
+        ? existingSettings.shopSpecs.shopTools
+        : DEFAULT_SHOP_SPECS.shopTools,
+    pricing: {
+      ...DEFAULT_SHOP_SPECS.pricing,
+      ...(existingSettings.shopSpecs?.pricing ?? {}),
+    },
+  };
+  if (JSON.stringify(mergedSpecs) !== JSON.stringify(existingSettings.shopSpecs)) {
+    const updated = { ...existingSettings, shopSpecs: mergedSpecs, updatedAt: Date.now() };
+    await db.settings.put(updated);
+    return updated;
+  }
+
+  return existingSettings;
+}
+
+export async function updateShopSpecs(patch: Partial<ShopSpecs>): Promise<ShopSpecs> {
+  const current = await ensureInitialData();
+  const nextSpecs: ShopSpecs = { ...current.shopSpecs, ...patch };
+  await db.settings.put({
+    ...current,
+    shopSpecs: nextSpecs,
+    updatedAt: Date.now(),
+  });
+  return nextSpecs;
+}
+
+export async function resetShopSpecs(): Promise<ShopSpecs> {
+  const current = await ensureInitialData();
+  const nextSpecs: ShopSpecs = { ...DEFAULT_SHOP_SPECS };
+  await db.settings.put({
+    ...current,
+    shopSpecs: nextSpecs,
+    updatedAt: Date.now(),
+  });
+  return nextSpecs;
+}
+
+export interface ShopCraftBackupPayload {
+  schemaVersion: 1;
+  exportedAt: string;
+  settings: Omit<AppSettingsRecord, 'geminiApiKey' | 'githubGistToken'>;
+  projects: Project[];
+  rooms: Room[];
+  cabinets: Cabinet[];
+  sketches: SketchData[];
+  checklistItems: ChecklistPartState[];
+}
+
+export async function exportDatabaseToJson(): Promise<string> {
+  const settings = await ensureInitialData();
+  const {
+    geminiApiKey: _omitKey,
+    githubGistToken: _omitGistToken,
+    ...safeSettings
+  } = settings;
+  const payload: ShopCraftBackupPayload = {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    settings: safeSettings,
+    projects: await db.projects.toArray(),
+    rooms: await db.rooms.toArray(),
+    cabinets: await db.cabinets.toArray(),
+    sketches: await db.sketches.toArray(),
+    checklistItems: await db.checklistItems.toArray(),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export async function importDatabaseFromJson(jsonText: string): Promise<{
+  projects: number;
+  rooms: number;
+  cabinets: number;
+}> {
+  const parsed = JSON.parse(jsonText) as Partial<ShopCraftBackupPayload>;
+  if (parsed.schemaVersion !== 1 || !Array.isArray(parsed.projects) || !Array.isArray(parsed.rooms) || !Array.isArray(parsed.cabinets)) {
+    throw new Error('Invalid ShopCraft backup JSON format.');
+  }
+
+  const existing = await ensureInitialData();
+
+  await db.transaction(
+    'rw',
+    [db.projects, db.rooms, db.cabinets, db.sketches, db.checklistItems, db.settings],
+    async () => {
+      await db.projects.clear();
+      await db.rooms.clear();
+      await db.cabinets.clear();
+      await db.sketches.clear();
+      await db.checklistItems.clear();
+
+      await db.projects.bulkPut(parsed.projects!);
+      await db.rooms.bulkPut(parsed.rooms!);
+      await db.cabinets.bulkPut(parsed.cabinets!);
+      if (Array.isArray(parsed.sketches)) await db.sketches.bulkPut(parsed.sketches);
+      if (Array.isArray(parsed.checklistItems)) await db.checklistItems.bulkPut(parsed.checklistItems);
+
+      if (parsed.settings?.shopSpecs) {
+        await db.settings.put({
+          ...existing,
+          ...parsed.settings,
+          id: 'singleton',
+          geminiApiKey: existing.geminiApiKey,
+          githubGistToken: existing.githubGistToken,
+          shopSpecs: { ...DEFAULT_SHOP_SPECS, ...parsed.settings.shopSpecs },
+          updatedAt: Date.now(),
+        });
+      }
+    },
+  );
+
+  return {
+    projects: parsed.projects.length,
+    rooms: parsed.rooms.length,
+    cabinets: parsed.cabinets.length,
+  };
+}

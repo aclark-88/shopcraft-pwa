@@ -1,0 +1,1113 @@
+import type {
+  BlumDrawerCalculation,
+  Cabinet,
+  CabinetBuildResult,
+  CutPart,
+  EdgeBandingSides,
+  HardwareSummary,
+  ShakerFrontCalculation,
+  ValidationIssue,
+} from '../types/cabinet';
+import type { ShopSpecs, StandardBlumSlideLength } from '../types/specs';
+import { roundMm } from '../utils/units';
+import {
+  calculate32mmFrontHeight,
+  calculateBlumDrawerBox,
+  calculateDoorOverlay,
+  calculateDoorWidth,
+  calculateShakerFront,
+  calculateSystemHoleLayout,
+} from './math';
+
+const NO_EDGE: EdgeBandingSides = {
+  length1: false,
+  length2: false,
+  width1: false,
+  width2: false,
+};
+
+function computeEdgeBandingLinearMm(
+  length: number,
+  width: number,
+  sides: EdgeBandingSides,
+): number {
+  let total = 0;
+  if (sides.length1) total += length;
+  if (sides.length2) total += length;
+  if (sides.width1) total += width;
+  if (sides.width2) total += width;
+  return roundMm(total);
+}
+
+function makePart(
+  params: Omit<CutPart, 'edgeBandingLinearMm' | 'edgeBanding'> & { edgeBanding?: EdgeBandingSides },
+): CutPart {
+  const edgeBanding = params.edgeBanding ?? NO_EDGE;
+  return {
+    ...params,
+    length: roundMm(params.length),
+    width: roundMm(params.width),
+    thickness: roundMm(params.thickness),
+    edgeBanding,
+    edgeBandingLinearMm: computeEdgeBandingLinearMm(params.length, params.width, edgeBanding),
+  };
+}
+
+function hingesPerDoor(doorHeightMm: number): number {
+  if (doorHeightMm > 1600) return 4;
+  if (doorHeightMm > 900) return 3;
+  return 2;
+}
+
+function appendShakerParts(
+  parts: CutPart[],
+  cabinet: Cabinet,
+  calc: ShakerFrontCalculation,
+  specs: ShopSpecs,
+  quantity: number,
+): void {
+  const grooveNote = `Router table cope-and-stick: ${specs.shakerGrooveDepth}mm groove/tenon`;
+  const narrowNote = calc.usedNarrowRail
+    ? `Shallow drawer narrow rail (${calc.railWidth}mm)`
+    : `Standard Shaker rail (${calc.railWidth}mm)`;
+
+  parts.push(
+    makePart({
+      id: `${cabinet.id}-${calc.id}-stiles`,
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      name: `${calc.label} — Stiles`,
+      category: 'shaker_front',
+      materialGroup: 'shaker_frame_hardwood',
+      materialLabel: `Shaker Hardwood (${specs.shakerThickness}mm)`,
+      length: calc.stileLength,
+      width: calc.stileWidth,
+      thickness: calc.frameThickness,
+      quantity: 2 * quantity,
+      grainLocked: true,
+      millingNotes: [grooveNote],
+      finishTags: [],
+    }),
+  );
+
+  parts.push(
+    makePart({
+      id: `${cabinet.id}-${calc.id}-rails`,
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      name: `${calc.label} — Rails`,
+      category: 'shaker_front',
+      materialGroup: 'shaker_frame_hardwood',
+      materialLabel: `Shaker Hardwood (${specs.shakerThickness}mm)`,
+      length: calc.railLength,
+      width: calc.railWidth,
+      thickness: calc.frameThickness,
+      quantity: 2 * quantity,
+      grainLocked: true,
+      millingNotes: [grooveNote, narrowNote],
+      finishTags: [],
+    }),
+  );
+
+  parts.push(
+    makePart({
+      id: `${cabinet.id}-${calc.id}-panel`,
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      name: `${calc.label} — Center Panel`,
+      category: 'shaker_front',
+      materialGroup: 'shaker_panel',
+      materialLabel: `Shaker Center Panel (${specs.shakerPanelThickness}mm)`,
+      length: Math.max(0, calc.centerPanelHeight),
+      width: Math.max(0, calc.centerPanelWidth),
+      thickness: calc.panelThickness,
+      quantity,
+      grainLocked: true,
+      millingNotes: [
+        `Expansion clearance: ${specs.shakerPanelClearance}mm total (${roundMm(specs.shakerPanelClearance / 2)}mm/side)`,
+      ],
+      finishTags: [],
+    }),
+  );
+}
+
+function appendBlumDrawerBoxParts(
+  parts: CutPart[],
+  cabinet: Cabinet,
+  drawer: BlumDrawerCalculation,
+  specs: ShopSpecs,
+): void {
+  const bore = drawer.rearHookBore;
+  const grooveDepth = roundMm(Math.min(6, specs.drawerBoxThickness / 2));
+
+  // Drawer Sides (2x)
+  parts.push(
+    makePart({
+      id: `${cabinet.id}-${drawer.slotId}-box-sides`,
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      name: `${drawer.label} — Drawer Sides`,
+      category: 'drawer_box',
+      materialGroup: 'drawer_box_maple',
+      materialLabel: `1/2" Maple Drawer Stock (${specs.drawerBoxThickness}mm)`,
+      length: drawer.boxDepth,
+      width: drawer.maxBoxHeight,
+      thickness: specs.drawerBoxThickness,
+      quantity: 2,
+      grainLocked: true,
+      millingNotes: [
+        `${drawer.slideLabel} (${drawer.slideLength}mm)`,
+        `Bottom groove: ${specs.drawerBottomThickness}mm W × ${grooveDepth}mm D, ${drawer.bottomRecess}mm up from bottom`,
+      ],
+      finishTags: ['Clear Topcoat'],
+    }),
+  );
+
+  // Drawer Front (1x — fits between sides, width = insideWidth)
+  parts.push(
+    makePart({
+      id: `${cabinet.id}-${drawer.slotId}-box-front`,
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      name: `${drawer.label} — Drawer Sub-Front`,
+      category: 'drawer_box',
+      materialGroup: 'drawer_box_maple',
+      materialLabel: `1/2" Maple Drawer Stock (${specs.drawerBoxThickness}mm)`,
+      length: drawer.insideWidth,
+      width: drawer.maxBoxHeight,
+      thickness: specs.drawerBoxThickness,
+      quantity: 1,
+      grainLocked: true,
+      millingNotes: [
+        `Inside drawer width: ${drawer.insideWidth}mm (Opening − 42mm)`,
+        `Outside drawer width: ${drawer.outsideWidth}mm`,
+        `Bottom groove: ${drawer.bottomRecess}mm recess`,
+      ],
+      finishTags: ['Clear Topcoat'],
+    }),
+  );
+
+  // Drawer Back (1x — fits between sides, notched & bored for Blum undermount hooks)
+  parts.push(
+    makePart({
+      id: `${cabinet.id}-${drawer.slotId}-box-back`,
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      name: `${drawer.label} — Drawer Back`,
+      category: 'drawer_box',
+      materialGroup: 'drawer_box_maple',
+      materialLabel: `1/2" Maple Drawer Stock (${specs.drawerBoxThickness}mm)`,
+      length: drawer.insideWidth,
+      width: drawer.maxBoxHeight,
+      thickness: specs.drawerBoxThickness,
+      quantity: 1,
+      grainLocked: true,
+      millingNotes: [
+        `Rear Notch (each side): ${drawer.rearNotchWidth}mm W × ${drawer.rearNotchHeight}mm H`,
+        `Rear Hook Bore (each side): Ø${bore.diameter}mm × ${bore.depth}mm deep, ${bore.heightFromBottomUnderside}mm up from underside of bottom, ${bore.insetFromInsideSide}mm in from inside of side`,
+      ],
+      finishTags: ['Clear Topcoat'],
+    }),
+  );
+
+  // Drawer Bottom (1x — 1/4" plywood)
+  parts.push(
+    makePart({
+      id: `${cabinet.id}-${drawer.slotId}-box-bottom`,
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      name: `${drawer.label} — Drawer Bottom`,
+      category: 'drawer_box',
+      materialGroup: 'drawer_bottom_ply',
+      materialLabel: `1/4" Drawer Bottom Ply (${specs.drawerBottomThickness}mm)`,
+      length: drawer.bottomDepth,
+      width: drawer.bottomWidth,
+      thickness: specs.drawerBottomThickness,
+      quantity: 1,
+      grainLocked: false,
+      millingNotes: [`Recessed ${drawer.bottomRecess}mm from bottom edge of drawer sides`],
+      finishTags: ['Clear Topcoat'],
+    }),
+  );
+}
+
+/**
+ * Deterministic Cabinet-to-Parts Engine.
+ * Computes every carcass panel, back, nailer, toe-kick, Blum drawer box, 5-piece Shaker front,
+ * 32mm system hole layout, hardware count, and conflict warning directly from Cabinet + ShopSpecs.
+ */
+export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildResult {
+  const parts: CutPart[] = [];
+  const drawers: BlumDrawerCalculation[] = [];
+  const shakerFronts: ShakerFrontCalculation[] = [];
+  const issues: ValidationIssue[] = [];
+
+  const T = specs.carcassThickness;
+  const joineryLabel =
+    cabinet.joineryMethod === 'domino' ? 'Festool Domino' : 'Lamello Zeta P2';
+
+  const overlayCalc = calculateDoorOverlay(specs);
+  const slidesByLength: Record<StandardBlumSlideLength, number> = {
+    381: 0,
+    457: 0,
+    533: 0,
+  };
+  let hingesCount = 0;
+  let shelfPinsCount = 0;
+  let joineryJoints = 0;
+
+  // --- Shared Filler Strips (if configured on any cabinet type) ---
+  const addFillers = (fillerHeight: number) => {
+    if (cabinet.leftFillerWidth && cabinet.leftFillerWidth > 0) {
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-filler-left`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Left Wall/Scribe Filler',
+          category: 'filler_panel',
+          materialGroup: 'shaker_frame_hardwood',
+          materialLabel: `Filler / Scribe Stock (${specs.shakerThickness}mm)`,
+          length: fillerHeight,
+          width: cabinet.leftFillerWidth,
+          thickness: specs.shakerThickness,
+          quantity: 1,
+          grainLocked: true,
+          millingNotes: ['Scribe to wall on site'],
+          finishTags: [],
+        }),
+      );
+    }
+    if (cabinet.rightFillerWidth && cabinet.rightFillerWidth > 0) {
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-filler-right`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Right Wall/Scribe Filler',
+          category: 'filler_panel',
+          materialGroup: 'shaker_frame_hardwood',
+          materialLabel: `Filler / Scribe Stock (${specs.shakerThickness}mm)`,
+          length: fillerHeight,
+          width: cabinet.rightFillerWidth,
+          thickness: specs.shakerThickness,
+          quantity: 1,
+          grainLocked: true,
+          millingNotes: ['Scribe to wall on site'],
+          finishTags: [],
+        }),
+      );
+    }
+  };
+
+  // --- Special Case: Undercounter Appliance Opening (Zero Carcass Box) ---
+  if (cabinet.type === 'undercounter_appliance_opening') {
+    const cfg = cabinet.undercounterConfig ?? {
+      applianceName: 'Undercounter Beverage Fridge',
+      leftEndPanel: true,
+      rightEndPanel: true,
+    };
+    const panelDepth = cfg.endPanelDepth ?? cabinet.depth;
+
+    if (cfg.leftEndPanel) {
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-end-panel-left`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: `Left Flanking End Panel (${cfg.applianceName})`,
+          category: 'filler_panel',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${T}mm)`,
+          length: cabinet.height,
+          width: panelDepth,
+          thickness: T,
+          quantity: 1,
+          grainLocked: true,
+          edgeBanding: { length1: true, length2: false, width1: false, width2: true },
+          millingNotes: ['Zero carcass box — appliance opening spacing panel'],
+          finishTags: ['Finished End'],
+        }),
+      );
+    }
+    if (cfg.rightEndPanel) {
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-end-panel-right`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: `Right Flanking End Panel (${cfg.applianceName})`,
+          category: 'filler_panel',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${T}mm)`,
+          length: cabinet.height,
+          width: panelDepth,
+          thickness: T,
+          quantity: 1,
+          grainLocked: true,
+          edgeBanding: { length1: true, length2: false, width1: false, width2: true },
+          millingNotes: ['Zero carcass box — appliance opening spacing panel'],
+          finishTags: ['Finished End'],
+        }),
+      );
+    }
+
+    addFillers(cabinet.height);
+
+    const totalEdgeBandingLinearMm = roundMm(
+      parts.reduce((sum, p) => sum + p.edgeBandingLinearMm * p.quantity, 0),
+    );
+
+    return {
+      cabinet,
+      hasCarcassBox: false,
+      boxHeight: cabinet.height,
+      openingWidth: cabinet.width,
+      interiorHeight: cabinet.height,
+      interiorDepth: cabinet.depth,
+      calculatedDoorOverlay: overlayCalc.overlayMm,
+      hingeOverlayExceeded: false,
+      parts,
+      drawers: [],
+      shakerFronts: [],
+      systemHoles: null,
+      hardware: {
+        hingesCount: 0,
+        hingePlatesCount: 0,
+        blumSlidesByLength: slidesByLength,
+        blumSlideSeries: specs.blumSlideSeries,
+        shelfPinsCount: 0,
+        estimatedJoineryConnectors: 0,
+        joineryMethod: cabinet.joineryMethod,
+        totalEdgeBandingLinearMm,
+      },
+      issues,
+    };
+  }
+
+  // --- Standard & Specialized Carcass Cabinets ---
+  const isWall = cabinet.type === 'wall';
+  const hasToeKick = !isWall;
+  const toeKickH = hasToeKick ? specs.toeKickHeight : 0;
+  const boxHeight = roundMm(cabinet.height - toeKickH);
+  const openingWidth = roundMm(cabinet.width - 2 * T);
+  const interiorHeight = roundMm(boxHeight - 2 * T);
+
+  // Available interior depth depends on back panel construction
+  const backThicknessUsed =
+    specs.backStyle === 'full_inset' ? specs.fullBackThickness : specs.thinBackThickness;
+  const interiorDepth = roundMm(
+    specs.backStyle === 'full_inset'
+      ? cabinet.depth - specs.fullBackThickness
+      : cabinet.depth - specs.thinBackThickness - T,
+  );
+
+  // Side panels (2x)
+  const isIntegratedToeKick = hasToeKick && specs.toeKickStyle === 'integrated_notched';
+  const sideHeight = isIntegratedToeKick ? cabinet.height : boxHeight;
+  const sideMillingNotes: string[] = [
+    `Butt-jointed carcass (${joineryLabel}, zero dadoes/rabbets)`,
+    `32mm system holes: Ø${specs.systemHoleDiameter}mm, ${specs.systemHoleSetback}mm front setback`,
+  ];
+  if (isIntegratedToeKick) {
+    sideMillingNotes.push(
+      `Integrated toe-kick notch: ${specs.toeKickHeight}mm H × ${specs.toeKickDepth}mm D at front bottom`,
+    );
+  }
+  const isMoistureNiche =
+    cabinet.type === 'island_feeding_niche' &&
+    (cabinet.feedingNicheConfig?.moistureResistantFinish ?? true);
+
+  parts.push(
+    makePart({
+      id: `${cabinet.id}-sides`,
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      name: 'Carcass Sides (Left & Right)',
+      category: 'carcass',
+      materialGroup: 'carcass_ply',
+      materialLabel: `3/4" Carcass Ply (${T}mm)`,
+      length: sideHeight,
+      width: cabinet.depth,
+      thickness: T,
+      quantity: 2,
+      grainLocked: true,
+      edgeBanding: { length1: true, length2: false, width1: isWall, width2: isWall },
+      millingNotes: sideMillingNotes,
+      finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Lower Niche)'] : [],
+    }),
+  );
+
+  // Bottom Deck (1x — butt-jointed between sides)
+  parts.push(
+    makePart({
+      id: `${cabinet.id}-bottom`,
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      name:
+        cabinet.type === 'island_feeding_niche'
+          ? 'Feeding Niche Floor Deck'
+          : 'Carcass Bottom Deck',
+      category: 'carcass',
+      materialGroup: 'carcass_ply',
+      materialLabel: `3/4" Carcass Ply (${T}mm)`,
+      length: openingWidth,
+      width: cabinet.depth,
+      thickness: T,
+      quantity: 1,
+      grainLocked: false,
+      edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+      millingNotes: [`Butt-joint between sides (${joineryLabel})`],
+      finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Dog Bowl Niche)'] : [],
+    }),
+  );
+  joineryJoints += 2;
+
+  // Top Deck or Top Stretchers
+  const usesFullTop = isWall || cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet';
+  if (usesFullTop) {
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-top`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: 'Carcass Top Deck',
+        category: 'carcass',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: openingWidth,
+        width: cabinet.depth,
+        thickness: T,
+        quantity: 1,
+        grainLocked: false,
+        edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+        millingNotes: [`Butt-joint between sides (${joineryLabel})`],
+        finishTags: [],
+      }),
+    );
+    joineryJoints += 2;
+  } else {
+    // Base cabinets use 2x top stretchers (front & rear)
+    const stretcherNote =
+      cabinet.type === 'induction_cooktop_base'
+        ? `Mount flat/set back for induction chassis & ${cabinet.inductionConfig?.airflowClearanceHeight ?? 140}mm airflow zone`
+        : cabinet.type === 'sink_base'
+          ? 'Orient vertically at front/rear for farm sink bowl clearance'
+          : `Butt-joint between sides (${joineryLabel})`;
+
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-top-stretchers`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: 'Top Stretchers (Front & Rear)',
+        category: 'carcass',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: openingWidth,
+        width: specs.topStretcherWidth,
+        thickness: T,
+        quantity: 2,
+        grainLocked: false,
+        edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+        millingNotes: [stretcherNote],
+        finishTags: [],
+      }),
+    );
+    joineryJoints += 4;
+  }
+
+  // Back Panel (Full-Thickness Inset vs 1/4" Captured + Nailer Strips)
+  const isVentilatedApplianceBack =
+    cabinet.type === 'appliance_cabinet' &&
+    (cabinet.applianceConfig?.ventilatedBack ?? true);
+
+  if (specs.backStyle === 'full_inset') {
+    if (isVentilatedApplianceBack && cabinet.applianceConfig) {
+      // Split back above & below appliance cutout for power/water ventilation
+      const lowerBackH = roundMm(
+        Math.max(0, cabinet.applianceConfig.cutoutElevationFromBottom - T),
+      );
+      const upperBackH = roundMm(
+        Math.max(
+          0,
+          interiorHeight -
+            cabinet.applianceConfig.cutoutElevationFromBottom -
+            cabinet.applianceConfig.cutoutHeight,
+        ),
+      );
+      if (lowerBackH > 40) {
+        parts.push(
+          makePart({
+            id: `${cabinet.id}-back-lower`,
+            cabinetId: cabinet.id,
+            cabinetLabel: cabinet.label,
+            name: 'Inset Back Panel — Lower (Below Appliance)',
+            category: 'carcass',
+            materialGroup: 'carcass_ply',
+            materialLabel: `3/4" Carcass Ply (${specs.fullBackThickness}mm)`,
+            length: lowerBackH,
+            width: openingWidth,
+            thickness: specs.fullBackThickness,
+            quantity: 1,
+            grainLocked: true,
+            millingNotes: [
+              `Full-thickness inset back (${joineryLabel})`,
+              'Open/Ventilated rear behind appliance for power & water access',
+            ],
+            finishTags: [],
+          }),
+        );
+        joineryJoints += 3;
+      }
+      if (upperBackH > 40) {
+        parts.push(
+          makePart({
+            id: `${cabinet.id}-back-upper`,
+            cabinetId: cabinet.id,
+            cabinetLabel: cabinet.label,
+            name: 'Inset Back Panel — Upper (Above Appliance)',
+            category: 'carcass',
+            materialGroup: 'carcass_ply',
+            materialLabel: `3/4" Carcass Ply (${specs.fullBackThickness}mm)`,
+            length: upperBackH,
+            width: openingWidth,
+            thickness: specs.fullBackThickness,
+            quantity: 1,
+            grainLocked: true,
+            millingNotes: [`Full-thickness inset back (${joineryLabel})`],
+            finishTags: [],
+          }),
+        );
+        joineryJoints += 3;
+      }
+    } else {
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-back-full`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Full-Thickness Inset Back Panel',
+          category: 'carcass',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${specs.fullBackThickness}mm)`,
+          length: interiorHeight,
+          width: openingWidth,
+          thickness: specs.fullBackThickness,
+          quantity: 1,
+          grainLocked: true,
+          millingNotes: [`Full-thickness inset back held with ${joineryLabel}`],
+          finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Dog Bowl Niche)'] : [],
+        }),
+      );
+      joineryJoints += 4;
+    }
+  } else {
+    // 1/4" captured back + 3/4" nailer strips
+    const backLabel = isVentilatedApplianceBack
+      ? '1/4" Captured Back (Cut Open Behind Appliance)'
+      : '1/4" Captured Back Panel';
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-back-thin`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: backLabel,
+        category: 'carcass',
+        materialGroup: 'carcass_back_thin',
+        materialLabel: `1/4" Back Panel Ply (${backThicknessUsed}mm)`,
+        length: interiorHeight,
+        width: openingWidth,
+        thickness: specs.thinBackThickness,
+        quantity: 1,
+        grainLocked: true,
+        millingNotes: isVentilatedApplianceBack
+          ? ['Cut out rear opening behind appliance for power & water ventilation']
+          : ['Captured behind 3/4" rear nailer strips'],
+        finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Dog Bowl Niche)'] : [],
+      }),
+    );
+
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-rear-nailers`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: 'Rear Nailer Strips (Top & Bottom)',
+        category: 'carcass',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: openingWidth,
+        width: specs.nailerStripWidth,
+        thickness: T,
+        quantity: 2,
+        grainLocked: false,
+        millingNotes: [`Butt-joint between sides (${joineryLabel}) — wall mounting strips`],
+        finishTags: [],
+      }),
+    );
+    joineryJoints += 4;
+  }
+
+  // Toe-Kick Ladder Base (when floor cabinet & separate_ladder)
+  if (hasToeKick && specs.toeKickStyle === 'separate_ladder') {
+    const ladderDepth = roundMm(Math.max(100, cabinet.depth - specs.toeKickDepth));
+    const sleeperCount = Math.max(2, Math.ceil(cabinet.width / 450) + 1);
+    const sleeperLength = roundMm(Math.max(50, ladderDepth - 2 * T));
+
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-tk-rails`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: 'Toe-Kick Ladder Rails (Front & Rear)',
+        category: 'toe_kick',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: cabinet.width,
+        width: specs.toeKickHeight,
+        thickness: T,
+        quantity: 2,
+        grainLocked: false,
+        millingNotes: [
+          cabinet.type === 'island_feeding_niche' && cabinet.feedingNicheConfig?.recessedToeKick
+            ? `Recessed toe-kick (${specs.toeKickDepth}mm setback) under feeding niche`
+            : `Separate ladder base (${specs.toeKickHeight}mm H × ${specs.toeKickDepth}mm setback)`,
+        ],
+        finishTags: [],
+      }),
+    );
+
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-tk-sleepers`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: 'Toe-Kick Ladder Cross Sleepers',
+        category: 'toe_kick',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: sleeperLength,
+        width: specs.toeKickHeight,
+        thickness: T,
+        quantity: sleeperCount,
+        grainLocked: false,
+        millingNotes: ['Butt-joint between front & rear ladder rails'],
+        finishTags: [],
+      }),
+    );
+  }
+
+  // --- Specialized Interior Shelves & Dividers ---
+  if (cabinet.type === 'appliance_cabinet' && cabinet.applianceConfig) {
+    const appCfg = cabinet.applianceConfig;
+
+    // Validate cutout width & height
+    if (appCfg.cutoutWidth > openingWidth) {
+      issues.push({
+        id: `${cabinet.id}-appliance-width`,
+        severity: 'error',
+        code: 'APPLIANCE_CUTOUT_TOO_WIDE',
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        message: `${appCfg.applianceName} cutout width (${appCfg.cutoutWidth}mm) exceeds carcass interior opening (${openingWidth}mm).`,
+        suggestion: `Widen cabinet ${cabinet.label} to at least ${roundMm(appCfg.cutoutWidth + 2 * T)}mm.`,
+      });
+    }
+    if (appCfg.cutoutHeight > interiorHeight) {
+      issues.push({
+        id: `${cabinet.id}-appliance-height`,
+        severity: 'error',
+        code: 'APPLIANCE_CUTOUT_TOO_TALL',
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        message: `${appCfg.applianceName} cutout height (${appCfg.cutoutHeight}mm) exceeds carcass interior height (${interiorHeight}mm).`,
+        suggestion: `Increase cabinet ${cabinet.label} height or reduce cutout height.`,
+      });
+    }
+
+    if (appCfg.reinforcedShelf) {
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-appliance-shelf`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: `Reinforced Support Shelf (${appCfg.applianceName})`,
+          category: 'carcass',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${T}mm)`,
+          length: openingWidth,
+          width: interiorDepth,
+          thickness: T,
+          quantity: 1,
+          grainLocked: false,
+          edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+          millingNotes: [
+            `Fixed load-bearing shelf at ${appCfg.cutoutElevationFromBottom}mm elevation (${joineryLabel} + cleats)`,
+            `Appliance cutout: ${appCfg.cutoutWidth}mm W × ${appCfg.cutoutHeight}mm H`,
+          ],
+          finishTags: [],
+        }),
+      );
+      joineryJoints += 2;
+    }
+
+    // Fixed upper shelf forming top of appliance cutout
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-appliance-header-shelf`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: `Appliance Cutout Top Divider Shelf`,
+        category: 'carcass',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: openingWidth,
+        width: interiorDepth,
+        thickness: T,
+        quantity: 1,
+        grainLocked: false,
+        edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+        millingNotes: [
+          `Mounts ${appCfg.cutoutHeight}mm above reinforced support shelf (${joineryLabel})`,
+        ],
+        finishTags: [],
+      }),
+    );
+    joineryJoints += 2;
+  }
+
+  if (cabinet.type === 'island_feeding_niche') {
+    const nicheCfg = cabinet.feedingNicheConfig ?? {
+      nicheHeight: 460,
+      recessedToeKick: true,
+      moistureResistantFinish: true,
+      topDrawerUnits32mm: 6,
+    };
+
+    // Fixed horizontal divider separating open dog bowl niche from upper drawer compartment
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-niche-top-deck`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: 'Feeding Niche Ceiling / Divider Shelf',
+        category: 'carcass',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: openingWidth,
+        width: interiorDepth,
+        thickness: T,
+        quantity: 1,
+        grainLocked: false,
+        edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+        millingNotes: [
+          `Fixed divider at ${nicheCfg.nicheHeight}mm niche height (${joineryLabel})`,
+        ],
+        finishTags: nicheCfg.moistureResistantFinish
+          ? ['Moisture-Resistant Finish (Dog Bowl Niche)']
+          : [],
+      }),
+    );
+    joineryJoints += 2;
+  }
+
+  // Adjustable Shelves (32mm shelf pin holes)
+  if (cabinet.shelfCount > 0) {
+    const shelfWidth = roundMm(Math.max(0, openingWidth - 2));
+    const shelfDepth = roundMm(Math.max(100, interiorDepth - 20));
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-adjustable-shelves`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: 'Adjustable Shelves',
+        category: 'carcass',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: shelfWidth,
+        width: shelfDepth,
+        thickness: T,
+        quantity: cabinet.shelfCount,
+        grainLocked: false,
+        edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+        millingNotes: ['2mm width clearance for 5mm shelf pins; 20mm front setback'],
+        finishTags: [],
+      }),
+    );
+    shelfPinsCount += cabinet.shelfCount * 4;
+  }
+
+  // --- Drawer Stack, False Fronts & Blum Undermount Boxes ---
+  const totalDrawerModulesHeight = cabinet.drawerStack.reduce(
+    (sum, slot) => sum + slot.moduleUnits32mm * specs.systemGrid,
+    0,
+  );
+
+  // For full drawer banks / induction bases, verify stack matches boxHeight
+  if (
+    (cabinet.type === 'base_drawer_bank' || cabinet.type === 'induction_cooktop_base') &&
+    cabinet.drawerStack.length > 0 &&
+    Math.abs(totalDrawerModulesHeight - boxHeight) > 2
+  ) {
+    issues.push({
+      id: `${cabinet.id}-drawer-stack-mismatch`,
+      severity: 'warning',
+      code: 'DRAWER_STACK_HEIGHT_MISMATCH',
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      message: `32mm drawer stack modules sum to ${totalDrawerModulesHeight}mm, but carcass box height is ${boxHeight}mm.`,
+      suggestion: `Adjust drawer 32mm module counts or cabinet height so sum(N × ${specs.systemGrid}mm) equals ${boxHeight}mm.`,
+    });
+  }
+
+  // Induction cooktop clearance check
+  if (cabinet.type === 'induction_cooktop_base' && cabinet.inductionConfig) {
+    if (cabinet.inductionConfig.airflowClearanceHeight < 100) {
+      issues.push({
+        id: `${cabinet.id}-induction-clearance`,
+        severity: 'warning',
+        code: 'INDUCTION_CLEARANCE_LOW',
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        message: `Induction airflow clearance (${cabinet.inductionConfig.airflowClearanceHeight}mm) is below typical 100–140mm underside spec.`,
+        suggestion: `Verify induction cooktop manual and increase top zone clearance if needed.`,
+      });
+    }
+  }
+
+  const drawerFrontWidth = roundMm(cabinet.width - specs.revealGap);
+
+  cabinet.drawerStack.forEach((slot, index) => {
+    const slotLabel = slot.label ?? `Drawer ${index + 1}`;
+    const frontHeight = calculate32mmFrontHeight(slot.moduleUnits32mm, specs);
+    const isTopSlot = index === 0;
+    const isBottomSlot =
+      index === cabinet.drawerStack.length - 1 &&
+      cabinet.doorConfig.count === 0 &&
+      cabinet.type !== 'island_feeding_niche';
+
+    // Induction cooktop top slot respects topZoneType
+    const effectiveSlotType =
+      cabinet.type === 'induction_cooktop_base' && isTopSlot && cabinet.inductionConfig
+        ? cabinet.inductionConfig.topZoneType === 'false_front'
+          ? 'false_front'
+          : 'drawer'
+        : slot.slotType;
+
+    // 5-Piece Shaker Front for every drawer & false front
+    const shakerFront = calculateShakerFront({
+      id: `${slot.id}-front`,
+      label: `${slotLabel} Front`,
+      kind: effectiveSlotType === 'false_front' ? 'false_front' : 'drawer_front',
+      frontWidth: drawerFrontWidth,
+      frontHeight,
+      specs,
+    });
+    shakerFronts.push(shakerFront);
+    appendShakerParts(parts, cabinet, shakerFront, specs, 1);
+
+    if (shakerFront.hasRailConflict) {
+      issues.push({
+        id: `${cabinet.id}-${slot.id}-rail-conflict`,
+        severity: 'warning',
+        code: 'SHALLOW_DRAWER_RAIL_CONFLICT',
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        message: `${slotLabel} front (${frontHeight}mm H) with ${shakerFront.railWidth}mm rails leaves only ${shakerFront.visiblePanelHeight}mm visible center panel.`,
+        suggestion:
+          'Enable narrow top drawer rails in My Shop Specs, increase 32mm module height, or use a slab front.',
+      });
+    }
+
+    // Active Blum Undermount Drawer Box
+    if (effectiveSlotType === 'drawer') {
+      let slotOpeningHeight = slot.moduleUnits32mm * specs.systemGrid;
+      if (isTopSlot) slotOpeningHeight -= T;
+      if (isBottomSlot) slotOpeningHeight -= T;
+
+      // For shallow induction top drawer, reduce opening by airflow clearance if applicable
+      if (
+        cabinet.type === 'induction_cooktop_base' &&
+        isTopSlot &&
+        cabinet.inductionConfig?.topZoneType === 'shallow_drawer'
+      ) {
+        const reduced = slotOpeningHeight - Math.max(0, cabinet.inductionConfig.airflowClearanceHeight - 50);
+        slotOpeningHeight = Math.max(60, reduced);
+      }
+
+      const drawerCalc = calculateBlumDrawerBox({
+        slotId: slot.id,
+        slotIndex: index,
+        label: slotLabel,
+        moduleUnits32mm: slot.moduleUnits32mm,
+        openingWidth,
+        openingHeight: slotOpeningHeight,
+        availableInteriorDepth: interiorDepth,
+        specs,
+        slideLengthOverride: slot.slideLengthOverride,
+        frontHeightOverride: frontHeight,
+      });
+
+      drawers.push(drawerCalc);
+      slidesByLength[drawerCalc.slideLength] += 1;
+      appendBlumDrawerBoxParts(parts, cabinet, drawerCalc, specs);
+
+      if (drawerCalc.depthExceedsCarcass) {
+        issues.push({
+          id: `${cabinet.id}-${slot.id}-slide-depth`,
+          severity: 'error',
+          code: 'SLIDE_DEPTH_EXCEEDED',
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          message: `${slotLabel}: ${drawerCalc.slideLength}mm Blum slide + ${specs.slideRearClearance}mm clearance exceeds available carcass interior depth (${interiorDepth}mm).`,
+          suggestion: `Increase cabinet depth or select a shorter standard Blum slide (381/457/533mm).`,
+        });
+      }
+
+      if (drawerCalc.insideWidth < 100) {
+        issues.push({
+          id: `${cabinet.id}-${slot.id}-narrow-box`,
+          severity: 'warning',
+          code: 'NARROW_DRAWER_BOX',
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          message: `${slotLabel}: inside drawer width is very narrow (${drawerCalc.insideWidth}mm).`,
+          suggestion: 'Verify minimum locking device width for Blum undermount slides.',
+        });
+      }
+    }
+  });
+
+  // --- Shaker Doors (1 or 2 doors) ---
+  if (cabinet.doorConfig.count === 1 || cabinet.doorConfig.count === 2) {
+    const doorCount: 1 | 2 = cabinet.doorConfig.count;
+    const doorWidth = calculateDoorWidth(cabinet.width, doorCount, specs);
+
+    let doorHeight: number;
+    if (cabinet.doorConfig.heightOverride !== undefined) {
+      doorHeight = roundMm(cabinet.doorConfig.heightOverride);
+    } else if (cabinet.type === 'appliance_cabinet' && cabinet.applianceConfig) {
+      // Doors cover the upper cabinet zone above the built-in appliance cutout
+      const upperSpan = Math.max(
+        160,
+        boxHeight -
+          cabinet.applianceConfig.cutoutElevationFromBottom -
+          cabinet.applianceConfig.cutoutHeight -
+          T,
+      );
+      doorHeight = roundMm(upperSpan - specs.revealGap);
+    } else {
+      const remainingHeight = Math.max(160, boxHeight - totalDrawerModulesHeight);
+      doorHeight = roundMm(remainingHeight - specs.revealGap);
+    }
+
+    const doorFront = calculateShakerFront({
+      id: 'doors',
+      label: doorCount === 2 ? 'Shaker Door Pair' : 'Shaker Door',
+      kind: 'door',
+      frontWidth: doorWidth,
+      frontHeight: doorHeight,
+      specs,
+    });
+    shakerFronts.push(doorFront);
+    appendShakerParts(parts, cabinet, doorFront, specs, doorCount);
+
+    hingesCount += doorCount * hingesPerDoor(doorHeight);
+
+    if (overlayCalc.exceeded) {
+      issues.push({
+        id: `${cabinet.id}-hinge-overlay`,
+        severity: 'warning',
+        code: 'HINGE_OVERLAY_EXCEEDED',
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        message: `Calculated door overlay is ${overlayCalc.overlayMm}mm (${T}mm side − ${overlayCalc.edgeRevealPerSide}mm reveal), exceeding ${overlayCalc.maxAllowedMm}mm max for standard Blum Clip Top Blumotion 110° full-overlay hinges.`,
+        suggestion: `Increase reveal gap (e.g., to ${roundMm((T - overlayCalc.maxAllowedMm) * 2 + 0.5)}mm) or verify actual carcass plywood thickness.`,
+      });
+    }
+  }
+
+  // --- Fillers & Clearance / Backsplash Validation ---
+  addFillers(boxHeight);
+
+  if (
+    (cabinet.againstWallSide === 'left' || cabinet.againstWallSide === 'both') &&
+    (!cabinet.leftFillerWidth || cabinet.leftFillerWidth < 20)
+  ) {
+    issues.push({
+      id: `${cabinet.id}-missing-left-filler`,
+      severity: 'warning',
+      code: 'MISSING_WALL_FILLER',
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      message: `Cabinet ${cabinet.label} sits against a left wall without a ≥20mm filler strip.`,
+      suggestion: 'Add a 25–38mm left filler so doors/drawers clear wall trim and out-of-plumb drywall.',
+    });
+  }
+  if (
+    (cabinet.againstWallSide === 'right' || cabinet.againstWallSide === 'both') &&
+    (!cabinet.rightFillerWidth || cabinet.rightFillerWidth < 20)
+  ) {
+    issues.push({
+      id: `${cabinet.id}-missing-right-filler`,
+      severity: 'warning',
+      code: 'MISSING_WALL_FILLER',
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      message: `Cabinet ${cabinet.label} sits against a right wall without a ≥20mm filler strip.`,
+      suggestion: 'Add a 25–38mm right filler so doors/drawers clear wall trim and out-of-plumb drywall.',
+    });
+  }
+
+  if (cabinet.adjacentToBacksplash) {
+    issues.push({
+      id: `${cabinet.id}-backsplash-note`,
+      severity: 'info',
+      code: 'BACKSPLASH_CLEARANCE_NOTE',
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      message: `Ledgestone backsplash clearance: reserve ${specs.backsplashAllowance}mm wall-offset/scribe allowance next to stone tile.`,
+      suggestion: 'Confirm stone ledgestone thickness before scribing adjacent uppers or coffee-station panels.',
+    });
+  }
+
+  // 32mm System Hole Layout
+  const systemHoles = calculateSystemHoleLayout(interiorHeight, interiorDepth, specs);
+
+  // Estimate Domino / Zeta P2 connectors (~3 connectors per butt joint edge, scaled by depth)
+  const connectorsPerJoint = cabinet.depth >= 500 ? 4 : 3;
+  const estimatedJoineryConnectors = joineryJoints * connectorsPerJoint;
+
+  const totalEdgeBandingLinearMm = roundMm(
+    parts.reduce((sum, p) => sum + p.edgeBandingLinearMm * p.quantity, 0),
+  );
+
+  const hardware: HardwareSummary = {
+    hingesCount,
+    hingePlatesCount: hingesCount,
+    blumSlidesByLength: slidesByLength,
+    blumSlideSeries: specs.blumSlideSeries,
+    shelfPinsCount,
+    estimatedJoineryConnectors,
+    joineryMethod: cabinet.joineryMethod,
+    totalEdgeBandingLinearMm,
+  };
+
+  return {
+    cabinet,
+    hasCarcassBox: true,
+    boxHeight,
+    openingWidth,
+    interiorHeight,
+    interiorDepth,
+    calculatedDoorOverlay: overlayCalc.overlayMm,
+    hingeOverlayExceeded: overlayCalc.exceeded,
+    parts,
+    drawers,
+    shakerFronts,
+    systemHoles,
+    hardware,
+    issues,
+  };
+}

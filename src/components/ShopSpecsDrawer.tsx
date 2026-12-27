@@ -1,0 +1,881 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CloudDownload,
+  CloudUpload,
+  Download,
+  Hammer,
+  HardDrive,
+  KeyRound,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { getBlumSlideSpec, type ShopSpecs } from '../types/specs';
+import { calculateDoorOverlay } from '../engine/math';
+import { formatDimension } from '../utils/units';
+import {
+  exportDatabaseToJson,
+  importDatabaseFromJson,
+  resetShopSpecs,
+} from '../db/database';
+import {
+  pullBackupFromPrivateGist,
+  pushBackupToPrivateGist,
+} from '../db/gistSync';
+import { DimensionInput } from './DimensionInput';
+
+interface ShopSpecsDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  specs: ShopSpecs;
+  geminiApiKey: string;
+  githubGistToken: string;
+  githubGistId: string;
+  lastGistSyncAt?: number;
+  onUpdateSpecs: (patch: Partial<ShopSpecs>) => void;
+  onUpdateGeminiKey: (key: string) => void;
+  onUpdateGistConfig: (patch: { githubGistToken?: string; githubGistId?: string }) => void;
+}
+
+export function ShopSpecsDrawer({
+  open,
+  onClose,
+  specs,
+  geminiApiKey,
+  githubGistToken,
+  githubGistId,
+  lastGistSyncAt,
+  onUpdateSpecs,
+  onUpdateGeminiKey,
+  onUpdateGistConfig,
+}: ShopSpecsDrawerProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [gistBusy, setGistBusy] = useState(false);
+  const [newToolName, setNewToolName] = useState('');
+  const [storageInfo, setStorageInfo] = useState<{
+    persisted: boolean;
+    usageMb: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!open || !navigator.storage) return;
+    let active = true;
+    Promise.all([
+      navigator.storage.persisted?.().catch(() => false) ?? Promise.resolve(false),
+      navigator.storage.estimate?.().catch(() => ({ usage: 0 })) ?? Promise.resolve({ usage: 0 }),
+    ]).then(([persisted, est]) => {
+      if (!active) return;
+      setStorageInfo({
+        persisted: Boolean(persisted),
+        usageMb: Math.round(((est.usage ?? 0) / (1024 * 1024)) * 10) / 10,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleGistPush = async () => {
+    if (!githubGistToken.trim()) {
+      setBackupStatus('Enter a GitHub Personal Access Token (with "gist" scope) first.');
+      return;
+    }
+    setGistBusy(true);
+    try {
+      const res = await pushBackupToPrivateGist(githubGistToken, githubGistId);
+      setBackupStatus(`Synced to private Gist ${res.gistId} (${new Date(res.syncedAt).toLocaleTimeString()}).`);
+    } catch (err) {
+      setBackupStatus(err instanceof Error ? err.message : 'Gist push failed.');
+    } finally {
+      setGistBusy(false);
+    }
+  };
+
+  const handleGistPull = async () => {
+    if (!githubGistToken.trim() || !githubGistId.trim()) {
+      setBackupStatus('Enter both your GitHub token and Gist ID to pull from another device.');
+      return;
+    }
+    setGistBusy(true);
+    try {
+      const sum = await pullBackupFromPrivateGist(githubGistToken, githubGistId);
+      setBackupStatus(
+        `Pulled backup from Gist: ${sum.projects} project(s), ${sum.rooms} room(s), ${sum.cabinets} cabinet(s).`,
+      );
+    } catch (err) {
+      setBackupStatus(err instanceof Error ? err.message : 'Gist pull failed.');
+    } finally {
+      setGistBusy(false);
+    }
+  };
+
+  const toggleTool = (toolId: string) => {
+    const next = specs.shopTools.map((t) =>
+      t.id === toolId ? { ...t, enabled: !t.enabled } : t,
+    );
+    onUpdateSpecs({ shopTools: next });
+  };
+
+  const addCustomTool = () => {
+    const trimmed = newToolName.trim();
+    if (!trimmed) return;
+    onUpdateSpecs({
+      shopTools: [
+        ...specs.shopTools,
+        {
+          id: `custom-${Date.now()}`,
+          name: trimmed,
+          category: 'saws',
+          enabled: true,
+          notes: 'Custom shop tool',
+        },
+      ],
+    });
+    setNewToolName('');
+  };
+
+  const removeCustomTool = (toolId: string) => {
+    onUpdateSpecs({
+      shopTools: specs.shopTools.filter((t) => t.id !== toolId),
+    });
+  };
+
+  const overlay = calculateDoorOverlay(specs);
+  const blum = getBlumSlideSpec(specs);
+
+  const handleExport = async () => {
+    const json = await exportDatabaseToJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `shopcraft-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupStatus('Exported full offline backup JSON.');
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const summary = await importDatabaseFromJson(text);
+      setBackupStatus(
+        `Restored ${summary.projects} project(s), ${summary.rooms} room(s), ${summary.cabinets} cabinet(s).`,
+      );
+    } catch (err) {
+      setBackupStatus(
+        err instanceof Error ? `Import failed: ${err.message}` : 'Import failed.',
+      );
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleReset = async () => {
+    await resetShopSpecs();
+    setBackupStatus('Reset My Shop Specs to default 32mm frameless calipered values.');
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs">
+      <div className="flex h-full w-full max-w-2xl flex-col bg-slate-50 shadow-2xl dark:bg-slate-900">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              <SlidersHorizontal className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                My Shop Specs
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Calipered materials, 32mm rules &amp; Blum undermount engine
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close My Shop Specs"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 space-y-6 overflow-y-auto p-4 pb-10">
+          {/* Live Hinge Overlay Guard Banner */}
+          <div
+            className={`flex items-start gap-3 rounded-xl border p-3.5 ${
+              overlay.exceeded
+                ? 'border-amber-500/60 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+            }`}
+          >
+            {overlay.exceeded ? (
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-500" />
+            )}
+            <div className="text-sm">
+              <div className="font-semibold">
+                Calculated Door Overlay:{' '}
+                <span className="font-mono">
+                  {formatDimension(overlay.overlayMm, specs.unit, 2)}
+                </span>{' '}
+                (Limit: {formatDimension(overlay.maxAllowedMm, specs.unit, 1)})
+              </div>
+              <p className="mt-0.5 text-xs opacity-85">
+                {overlay.exceeded
+                  ? 'Exceeds standard Blum Clip Top Blumotion 110° full-overlay limit (17.5mm). Increase reveal gap or verify carcass plywood thickness.'
+                  : `Carcass (${specs.carcassThickness}mm) − Edge Reveal (${overlay.edgeRevealPerSide}mm/side) is within Blum 110° full-overlay hinge capacity.`}
+              </p>
+            </div>
+          </div>
+
+          {/* Section 1: Material Thicknesses */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              1. Actual Calipered Material Thicknesses
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <DimensionInput
+                label='Carcass Plywood (3/4" Nom.)'
+                helper="Typical actuals: 18.0, 18.25, 18.5, 19.0mm"
+                valueMm={specs.carcassThickness}
+                unit={specs.unit}
+                minMm={12}
+                maxMm={25}
+                stepMm={0.25}
+                onChangeMm={(v) => onUpdateSpecs({ carcassThickness: v })}
+              />
+              <DimensionInput
+                label="Edge Banding Thickness"
+                helper="Standard 0.5mm or 1.0mm PVC/wood tape"
+                valueMm={specs.edgeBandingThickness}
+                unit={specs.unit}
+                minMm={0}
+                maxMm={3}
+                stepMm={0.5}
+                onChangeMm={(v) => onUpdateSpecs({ edgeBandingThickness: v })}
+              />
+            </div>
+
+            {/* Carcass Back Panel Style Toggle */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="mb-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                Carcass Back Construction
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ backStyle: 'full_inset' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.backStyle === 'full_inset'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>Full-Thickness Inset</div>
+                  <div className="font-normal opacity-80">Domino / Zeta P2 flush</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ backStyle: 'captured_nailers' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.backStyle === 'captured_nailers'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>1/4&quot; Captured + Nailers</div>
+                  <div className="font-normal opacity-80">6mm back + 3/4&quot; strips</div>
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {specs.backStyle === 'full_inset' ? (
+                  <DimensionInput
+                    label="Full Inset Back Thickness"
+                    valueMm={specs.fullBackThickness}
+                    unit={specs.unit}
+                    minMm={12}
+                    maxMm={25}
+                    stepMm={0.25}
+                    onChangeMm={(v) => onUpdateSpecs({ fullBackThickness: v })}
+                  />
+                ) : (
+                  <>
+                    <DimensionInput
+                      label='1/4" Back Thickness'
+                      valueMm={specs.thinBackThickness}
+                      unit={specs.unit}
+                      minMm={3}
+                      maxMm={12}
+                      stepMm={0.5}
+                      onChangeMm={(v) => onUpdateSpecs({ thinBackThickness: v })}
+                    />
+                    <DimensionInput
+                      label='3/4" Nailer Strip Width'
+                      valueMm={specs.nailerStripWidth}
+                      unit={specs.unit}
+                      minMm={50}
+                      maxMm={150}
+                      stepMm={5}
+                      onChangeMm={(v) => onUpdateSpecs({ nailerStripWidth: v })}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <DimensionInput
+                label='Drawer Box Stock (1/2" Maple)'
+                helper="Used for Blum outside drawer width math"
+                valueMm={specs.drawerBoxThickness}
+                unit={specs.unit}
+                minMm={9}
+                maxMm={16}
+                stepMm={0.1}
+                onChangeMm={(v) => onUpdateSpecs({ drawerBoxThickness: v })}
+              />
+              <DimensionInput
+                label='Drawer Box Bottom (1/4")'
+                valueMm={specs.drawerBottomThickness}
+                unit={specs.unit}
+                minMm={4}
+                maxMm={10}
+                stepMm={0.5}
+                onChangeMm={(v) => onUpdateSpecs({ drawerBottomThickness: v })}
+              />
+            </div>
+          </section>
+
+          {/* Section 2: Blum Undermount Slide Engine */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              2. Blum Undermount Slide Engine
+            </h3>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSpecs({
+                      blumSlideSeries: 'tandem_563h',
+                      tipOnBlumotion: false,
+                    })
+                  }
+                  className={`min-h-12 rounded-xl border px-3 py-2.5 text-left transition ${
+                    specs.blumSlideSeries === 'tandem_563h'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="text-sm font-bold">Blum Tandem 563H</div>
+                  <div className="text-xs opacity-80">−21mm height · 35mm notch</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ blumSlideSeries: 'movento_763' })}
+                  className={`min-h-12 rounded-xl border px-3 py-2.5 text-left transition ${
+                    specs.blumSlideSeries === 'movento_763'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="text-sm font-bold">Blum Movento 763/769</div>
+                  <div className="text-xs opacity-80">−23mm height · 50mm notch</div>
+                </button>
+              </div>
+
+              {specs.blumSlideSeries === 'movento_763' && (
+                <label className="mt-3 flex min-h-11 cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                      TIP-ON BLUMOTION Enabled
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Expands rear notch width from 50mm to 125mm per side
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={specs.tipOnBlumotion}
+                    onChange={(e) => onUpdateSpecs({ tipOnBlumotion: e.target.checked })}
+                    className="h-5 w-5 accent-amber-500"
+                  />
+                </label>
+              )}
+
+              {/* Live Blum Constants Card */}
+              <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-3 font-mono text-xs text-slate-700 dark:bg-slate-900/90 dark:text-slate-300">
+                <div>
+                  <span className="text-slate-500">Inside Width:</span> Opening − 42mm
+                </div>
+                <div>
+                  <span className="text-slate-500">Bottom Recess:</span> {blum.bottomRecess}mm
+                </div>
+                <div>
+                  <span className="text-slate-500">Max Box H:</span> Opening −{' '}
+                  {blum.verticalClearance}mm
+                </div>
+                <div>
+                  <span className="text-slate-500">Rear Notch:</span> {blum.rearNotchWidth} ×{' '}
+                  {blum.rearNotchHeight}mm
+                </div>
+                <div className="col-span-2">
+                  <span className="text-slate-500">Rear Hook Bore:</span> Ø
+                  {blum.rearHookBore.diameter}mm × {blum.rearHookBore.depth}mm D,{' '}
+                  {blum.rearHookBore.heightFromBottomUnderside}mm up from underside of bottom,{' '}
+                  {blum.rearHookBore.insetFromInsideSide}mm in from inside of side
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 3: 5-Piece Shaker Doors & Fronts */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              3. 5-Piece Shaker Doors &amp; Drawer Fronts
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <DimensionInput
+                label="Stile & Rail Thickness"
+                valueMm={specs.shakerThickness}
+                unit={specs.unit}
+                minMm={15}
+                maxMm={25}
+                stepMm={0.5}
+                onChangeMm={(v) => onUpdateSpecs({ shakerThickness: v })}
+              />
+              <DimensionInput
+                label='Center Panel Thickness (1/4")'
+                valueMm={specs.shakerPanelThickness}
+                unit={specs.unit}
+                minMm={4}
+                maxMm={10}
+                stepMm={0.5}
+                onChangeMm={(v) => onUpdateSpecs({ shakerPanelThickness: v })}
+              />
+              <DimensionInput
+                label="Stile Width"
+                valueMm={specs.shakerStileWidth}
+                unit={specs.unit}
+                minMm={35}
+                maxMm={100}
+                stepMm={1}
+                onChangeMm={(v) => onUpdateSpecs({ shakerStileWidth: v })}
+              />
+              <DimensionInput
+                label="Standard Rail Width"
+                valueMm={specs.shakerRailWidth}
+                unit={specs.unit}
+                minMm={35}
+                maxMm={100}
+                stepMm={1}
+                onChangeMm={(v) => onUpdateSpecs({ shakerRailWidth: v })}
+              />
+              <DimensionInput
+                label='Router Groove / Tenon Depth (3/8")'
+                valueMm={specs.shakerGrooveDepth}
+                unit={specs.unit}
+                minMm={6}
+                maxMm={16}
+                stepMm={0.5}
+                onChangeMm={(v) => onUpdateSpecs({ shakerGrooveDepth: v })}
+              />
+              <DimensionInput
+                label="Panel Expansion Clearance (Total)"
+                helper="Split equally across left/right and top/bottom"
+                valueMm={specs.shakerPanelClearance}
+                unit={specs.unit}
+                minMm={0}
+                maxMm={6}
+                stepMm={0.5}
+                onChangeMm={(v) => onUpdateSpecs({ shakerPanelClearance: v })}
+              />
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    Narrow Rails on Shallow Top Drawers
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Automatically switch to narrower rails on drawer fronts shorter than threshold
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={specs.useNarrowTopDrawerRails}
+                  onChange={(e) =>
+                    onUpdateSpecs({ useNarrowTopDrawerRails: e.target.checked })
+                  }
+                  className="h-5 w-5 accent-amber-500"
+                />
+              </label>
+              {specs.useNarrowTopDrawerRails && (
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <DimensionInput
+                    label="Narrow Rail Width"
+                    valueMm={specs.narrowRailWidth}
+                    unit={specs.unit}
+                    minMm={25}
+                    maxMm={65}
+                    stepMm={1}
+                    onChangeMm={(v) => onUpdateSpecs({ narrowRailWidth: v })}
+                  />
+                  <DimensionInput
+                    label="Shallow Drawer Threshold"
+                    valueMm={specs.shallowDrawerThreshold}
+                    unit={specs.unit}
+                    minMm={100}
+                    maxMm={220}
+                    stepMm={5}
+                    onChangeMm={(v) => onUpdateSpecs({ shallowDrawerThreshold: v })}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Section 4: 32mm System, Reveals, Toe-Kick & Backsplash */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              4. 32mm System, Reveals, Toe-Kick &amp; Backsplash
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <DimensionInput
+                label="Door / Drawer Reveal Gap"
+                helper="1/2 reveal at cabinet outer edges"
+                valueMm={specs.revealGap}
+                unit={specs.unit}
+                minMm={1}
+                maxMm={6}
+                stepMm={0.5}
+                onChangeMm={(v) => onUpdateSpecs({ revealGap: v })}
+              />
+              <DimensionInput
+                label="Max Blum Hinge Overlay Warning"
+                helper="Blum 110° full-overlay limit = 17.5mm"
+                valueMm={specs.maxHingeOverlay}
+                unit={specs.unit}
+                minMm={14}
+                maxMm={20}
+                stepMm={0.5}
+                onChangeMm={(v) => onUpdateSpecs({ maxHingeOverlay: v })}
+              />
+              <DimensionInput
+                label="Toe-Kick Height"
+                valueMm={specs.toeKickHeight}
+                unit={specs.unit}
+                minMm={75}
+                maxMm={150}
+                stepMm={5}
+                onChangeMm={(v) => onUpdateSpecs({ toeKickHeight: v })}
+              />
+              <DimensionInput
+                label="Toe-Kick Setback Depth"
+                valueMm={specs.toeKickDepth}
+                unit={specs.unit}
+                minMm={50}
+                maxMm={120}
+                stepMm={5}
+                onChangeMm={(v) => onUpdateSpecs({ toeKickDepth: v })}
+              />
+              <DimensionInput
+                label="Ledgestone Backsplash Allowance"
+                helper="15–25mm wall-offset/scribe clearance"
+                valueMm={specs.backsplashAllowance}
+                unit={specs.unit}
+                minMm={0}
+                maxMm={40}
+                stepMm={1}
+                onChangeMm={(v) => onUpdateSpecs({ backsplashAllowance: v })}
+              />
+              <DimensionInput
+                label="Festool Track-Saw Blade Kerf"
+                valueMm={specs.bladeKerf}
+                unit={specs.unit}
+                minMm={1.5}
+                maxMm={4}
+                stepMm={0.1}
+                onChangeMm={(v) => onUpdateSpecs({ bladeKerf: v })}
+              />
+              <DimensionInput
+                label='DeWalt 10" Table Saw Blade Kerf'
+                helper="3.2mm full-kerf or 2.4mm thin-kerf"
+                valueMm={specs.tableSawKerf}
+                unit={specs.unit}
+                minMm={2.0}
+                maxMm={4.0}
+                stepMm={0.1}
+                onChangeMm={(v) => onUpdateSpecs({ tableSawKerf: v })}
+              />
+              <DimensionInput
+                label="Sheet Factory Edge Trim Margin"
+                helper="0mm default, or 5–10mm to square edges"
+                valueMm={specs.sheetTrimMargin}
+                unit={specs.unit}
+                minMm={0}
+                maxMm={20}
+                stepMm={1}
+                onChangeMm={(v) => onUpdateSpecs({ sheetTrimMargin: v })}
+              />
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="mb-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                Toe-Kick Base Style
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ toeKickStyle: 'separate_ladder' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.toeKickStyle === 'separate_ladder'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>Separate Ladder Base</div>
+                  <div className="font-normal opacity-80">Easier leveling on lakehouse floor</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ toeKickStyle: 'integrated_notched' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.toeKickStyle === 'integrated_notched'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>Integrated Notched Sides</div>
+                  <div className="font-normal opacity-80">Full-height sides w/ cutout</div>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 5: My Shop Tools (Full Cabinet Shop, No CNC) */}
+          <section className="space-y-3">
+            <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <Hammer className="h-3.5 w-3.5 text-amber-500" />
+              5. My Shop Tools (Full Cabinet Shop — No CNC)
+            </h3>
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Pre-loaded from your confirmed workshop setup. Fed into cut-sequence tool recommendations and the AI Cabinet Architect.
+              </p>
+              <div className="space-y-1.5">
+                {specs.shopTools.map((tool) => (
+                  <div
+                    key={tool.id}
+                    className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <label className="flex flex-1 cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={tool.enabled}
+                        onChange={() => toggleTool(tool.id)}
+                        className="mt-0.5 h-5 w-5 shrink-0 accent-amber-500"
+                      />
+                      <div>
+                        <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          {tool.name}
+                        </div>
+                        {tool.notes && (
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {tool.notes}
+                          </div>
+                        )}
+                      </div>
+                    </label>
+                    {tool.id.startsWith('custom-') && (
+                      <button
+                        type="button"
+                        onClick={() => removeCustomTool(tool.id)}
+                        aria-label={`Remove ${tool.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-2 pt-1">
+                <input
+                  type="text"
+                  value={newToolName}
+                  onChange={(e) => setNewToolName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') addCustomTool();
+                  }}
+                  placeholder="Add tool (e.g., DeWalt DW735 Planer, 8 in. Jointer, Bandsaw...)"
+                  className="h-11 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={addCustomTool}
+                  className="flex h-11 items-center gap-1 rounded-lg bg-amber-500 px-3.5 text-xs font-bold text-slate-950"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 6: Gemini API Key, Private GitHub Gist Sync & Offline Backups */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              6. Local AI Key, Private GitHub Gist Sync &amp; Backups
+            </h3>
+
+            {storageInfo && (
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-700/80 dark:bg-slate-800/70">
+                <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
+                  <HardDrive className="h-4 w-4 text-emerald-500" />
+                  Offline IndexedDB Storage
+                </div>
+                <div className="font-mono text-slate-500 dark:text-slate-400">
+                  {storageInfo.usageMb} MB used ·{' '}
+                  <span
+                    className={
+                      storageInfo.persisted
+                        ? 'font-bold text-emerald-600 dark:text-emerald-400'
+                        : 'font-bold text-amber-600 dark:text-amber-400'
+                    }
+                  >
+                    {storageInfo.persisted ? 'Persistent' : 'Standard (Install PWA)'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                1-Tap Private GitHub Gist Sync (iPad ↔ Desktop)
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Syncs your projects, rooms, sketches &amp; checklists to a private Gist. Token stays local on this device only.
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="password"
+                  value={githubGistToken}
+                  onChange={(e) => onUpdateGistConfig({ githubGistToken: e.target.value })}
+                  placeholder="GitHub PAT (gist scope)"
+                  className="h-11 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-xs text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={githubGistId}
+                  onChange={(e) => onUpdateGistConfig({ githubGistId: e.target.value })}
+                  placeholder="Gist ID (auto-filled on first Push)"
+                  className="h-11 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-xs text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={gistBusy}
+                  onClick={() => void handleGistPush()}
+                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 text-xs font-bold text-slate-950 disabled:opacity-50"
+                >
+                  <CloudUpload className="h-4 w-4" />
+                  Push to Private Gist
+                </button>
+                <button
+                  type="button"
+                  disabled={gistBusy}
+                  onClick={() => void handleGistPull()}
+                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-800 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  <CloudDownload className="h-4 w-4" />
+                  Pull from Gist
+                </button>
+              </div>
+              {lastGistSyncAt && (
+                <div className="font-mono text-[11px] text-slate-500">
+                  Last synced: {new Date(lastGistSyncAt).toLocaleString()}
+                </div>
+              )}
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <label className="mb-1.5 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                <KeyRound className="h-4 w-4 text-amber-500" />
+                Gemini API Key (Stored Locally Only)
+              </label>
+              <input
+                type="password"
+                value={geminiApiKey}
+                onChange={(e) => onUpdateGeminiKey(e.target.value)}
+                placeholder="AIza..."
+                className="h-11 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-sm text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+              />
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                Saved only in your iPad/browser IndexedDB. Never included in JSON exports.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleExport}
+                className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              >
+                <Download className="h-4 w-4" />
+                Export JSON Backup
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              >
+                <Upload className="h-4 w-4" />
+                Import JSON
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json"
+                className="hidden"
+                onChange={handleImportFile}
+              />
+              <button
+                type="button"
+                onClick={handleReset}
+                className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 text-sm font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Reset Defaults
+              </button>
+            </div>
+            {backupStatus && (
+              <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                {backupStatus}
+              </p>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

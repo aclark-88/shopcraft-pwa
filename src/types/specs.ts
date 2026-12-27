@@ -1,0 +1,340 @@
+export type UnitSystem = 'mm' | 'in';
+
+export type BackPanelStyle = 'full_inset' | 'captured_nailers';
+
+export type ToeKickStyle = 'separate_ladder' | 'integrated_notched';
+
+export type BlumSlideSeries = 'tandem_563h' | 'movento_763';
+
+export type StandardSheetSize = '4x8' | '5x5';
+
+export type StandardBlumSlideLength = 381 | 457 | 533;
+
+export const STANDARD_BLUM_SLIDE_LENGTHS: readonly StandardBlumSlideLength[] = [
+  381, // 15"
+  457, // 18"
+  533, // 21"
+] as const;
+
+export interface SheetDimensions {
+  id: StandardSheetSize;
+  label: string;
+  lengthMm: number;
+  widthMm: number;
+}
+
+export const SHEET_SIZES: Record<StandardSheetSize, SheetDimensions> = {
+  '4x8': {
+    id: '4x8',
+    label: '4×8 ft (1220 × 2440 mm)',
+    lengthMm: 2440,
+    widthMm: 1220,
+  },
+  '5x5': {
+    id: '5x5',
+    label: '5×5 ft Baltic Birch (1525 × 1525 mm)',
+    lengthMm: 1525,
+    widthMm: 1525,
+  },
+};
+
+export interface ShopToolItem {
+  id: string;
+  name: string;
+  category: 'saws' | 'joinery' | 'routing' | 'mft_layout' | 'drilling_sanding' | 'dust';
+  enabled: boolean;
+  notes?: string;
+}
+
+export interface MaterialPricing {
+  carcassPlySheetUsd: number;
+  thinBackSheetUsd: number;
+  drawerMapleSheetUsd: number;
+  drawerBottomSheetUsd: number;
+  shakerPanelSheetUsd: number;
+  shakerHardwoodPerBdFtUsd: number;
+  edgeBandingPerMeterUsd: number;
+  blumSlidePairUsd: number;
+  blumHingeWithPlateUsd: number;
+  joineryConnectorEachUsd: number;
+  wasteContingencyPercent: number;
+}
+
+export interface ShopSpecs {
+  /** Preferred display unit (canonical math is always mm) */
+  unit: UnitSystem;
+
+  // --- Editable Material Thicknesses (Actual Calipered Values in mm) ---
+  /** 3/4" nominal carcass plywood (default 18.5mm) */
+  carcassThickness: number;
+  /** Carcass back construction: full-thickness inset or 1/4" captured + nailers */
+  backStyle: BackPanelStyle;
+  /** Full-thickness inset back panel thickness (default 18.5mm) */
+  fullBackThickness: number;
+  /** 1/4" captured back panel thickness (default 6mm) */
+  thinBackThickness: number;
+  /** 3/4" rear nailer strip width when using captured back (default 80mm) */
+  nailerStripWidth: number;
+  /** 1/2" Maple drawer box sides/front/back thickness (default 12.7mm) */
+  drawerBoxThickness: number;
+  /** 1/4" drawer box bottom thickness (default 6mm) */
+  drawerBottomThickness: number;
+  /** 3/4" Shaker door/drawer front stile & rail thickness (default 19mm) */
+  shakerThickness: number;
+  /** Shaker door/drawer front stile width (default 63.5mm / 2.5") */
+  shakerStileWidth: number;
+  /** Shaker door/drawer front rail width (default 63.5mm / 2.5") */
+  shakerRailWidth: number;
+  /** 1/4" Shaker center panel thickness (default 6mm) */
+  shakerPanelThickness: number;
+  /** Router-table groove/tenon depth for Shaker cope-and-stick (default 9.5mm / 3/8") */
+  shakerGrooveDepth: number;
+  /** Total center panel expansion clearance per axis (default 1.5mm total = 0.75mm/side) */
+  shakerPanelClearance: number;
+  /** Use narrower rails on shallow top drawer fronts */
+  useNarrowTopDrawerRails: boolean;
+  /** Drawer fronts shorter than this threshold (mm) use narrowRailWidth (default 160mm) */
+  shallowDrawerThreshold: number;
+  /** Narrow rail width for shallow top drawer fronts (default 45mm) */
+  narrowRailWidth: number;
+  /** Edge banding thickness (default 1.0mm; editable to 0.5mm, etc.) */
+  edgeBandingThickness: number;
+
+  // --- 32mm System & Frameless Carcass Rules ---
+  /** 32mm system pitch (default 32mm) */
+  systemGrid: number;
+  /** System hole diameter (default 5mm) */
+  systemHoleDiameter: number;
+  /** System hole front edge setback (default 37mm) */
+  systemHoleSetback: number;
+  /** Door/drawer reveal gap (default 3mm total; 1.5mm per side at cabinet edges) */
+  revealGap: number;
+  /** Warning threshold for Blum Clip Top Blumotion 110° full-overlay hinge (default 17.5mm) */
+  maxHingeOverlay: number;
+  /** Base cabinet top front/rear stretcher width (default 100mm) */
+  topStretcherWidth: number;
+  /** Toe-kick height (default 100mm) */
+  toeKickHeight: number;
+  /** Toe-kick depth setback (default 75mm) */
+  toeKickDepth: number;
+  /** Separate ladder base vs integrated notched sides */
+  toeKickStyle: ToeKickStyle;
+  /** Configurable wall-offset/scribe allowance for natural stone ledgestone backsplash (15-25mm) */
+  backsplashAllowance: number;
+
+  // --- Blum Undermount Slide Engine ---
+  /** Active Blum slide series */
+  blumSlideSeries: BlumSlideSeries;
+  /** Enable TIP-ON BLUMOTION (expands Movento rear notch width from 50mm to 125mm) */
+  tipOnBlumotion: boolean;
+  /** Minimum rear clearance behind Blum slide to cabinet back (default 10mm) */
+  slideRearClearance: number;
+
+  // --- Track-Saw & Sheet Nesting ---
+  /** Festool track saw blade kerf (default 2.2mm) */
+  bladeKerf: number;
+  /** Table saw blade kerf (default 3.2mm for 10" full kerf or 2.4mm thin kerf) */
+  tableSawKerf: number;
+  /** Default plywood sheet size */
+  defaultSheetSize: StandardSheetSize;
+  /** Factory edge trim margin per sheet edge (mm) */
+  sheetTrimMargin: number;
+  /** Lock grain direction during guillotine sheet nesting */
+  lockGrainDirection: boolean;
+
+  // --- Full Cabinet Shop Tool Inventory (No CNC) ---
+  shopTools: ShopToolItem[];
+
+  // --- Material & Hardware Pricing for Material Calculator ---
+  pricing: MaterialPricing;
+}
+
+export interface BlumSlideSpecValues {
+  series: BlumSlideSeries;
+  label: string;
+  insideWidthDeduction: number;
+  bottomRecess: number;
+  verticalClearance: number;
+  rearNotchWidth: number;
+  rearNotchHeight: number;
+  rearHookBore: {
+    diameter: number;
+    depth: number;
+    heightFromBottomUnderside: number;
+    insetFromInsideSide: number;
+  };
+  standardLengths: readonly StandardBlumSlideLength[];
+}
+
+export function getBlumSlideSpec(
+  specs: Pick<ShopSpecs, 'blumSlideSeries' | 'tipOnBlumotion'>,
+): BlumSlideSpecValues {
+  const isMovento = specs.blumSlideSeries === 'movento_763';
+  const rearNotchWidth = isMovento ? (specs.tipOnBlumotion ? 125 : 50) : 35;
+
+  return {
+    series: specs.blumSlideSeries,
+    label: isMovento
+      ? specs.tipOnBlumotion
+        ? 'Blum Movento 763/769 + TIP-ON BLUMOTION'
+        : 'Blum Movento 763/769'
+      : 'Blum Tandem 563H',
+    insideWidthDeduction: 42,
+    bottomRecess: 13,
+    verticalClearance: isMovento ? 23 : 21,
+    rearNotchWidth,
+    rearNotchHeight: 13,
+    rearHookBore: {
+      diameter: 6,
+      depth: 10,
+      heightFromBottomUnderside: 11,
+      insetFromInsideSide: 7,
+    },
+    standardLengths: STANDARD_BLUM_SLIDE_LENGTHS,
+  };
+}
+
+export const DEFAULT_SHOP_TOOLS: ShopToolItem[] = [
+  {
+    id: 'festool-track-saw',
+    name: 'Festool Track Saw (TS 55 / TS 60) + Guide Rails',
+    category: 'saws',
+    enabled: true,
+    notes: '2.2mm kerf · Primary sheet breakdown & finish rip/crosscuts',
+  },
+  {
+    id: 'dewalt-table-saw',
+    name: '10" DeWalt Jobsite Table Saw + TSO Upgraded Rip Fence + JessEm Stock Guides',
+    category: 'saws',
+    enabled: true,
+    notes: 'Repeatable narrow rips, Shaker stiles/rails, drawer box grooves & stretchers',
+  },
+  {
+    id: 'dewalt-miter-saw',
+    name: 'DeWalt DWS779 / DWS780 12" Miter Saw + Rockler Micro-Adjust Flip-Stop Fence',
+    category: 'saws',
+    enabled: true,
+    notes: 'Precision crosscutting for Shaker frames, fillers, trim & toe-kick stock',
+  },
+  {
+    id: 'festool-domino',
+    name: 'Festool Domino DF 500 Q-Set + Pro Mount (4/5/6/8/10mm Tenons)',
+    category: 'joinery',
+    enabled: true,
+    notes: 'Butt-jointed carcasses, face-aligned frames & fixed appliance shelves',
+  },
+  {
+    id: 'lamello-zeta-p2',
+    name: 'Lamello Zeta P2 + P-System Connector Systainer',
+    category: 'joinery',
+    enabled: true,
+    notes: 'Clamex/Tenso knockdown & glue-assisted frameless carcass joinery',
+  },
+  {
+    id: 'thickness-planer',
+    name: 'Benchtop Thickness Planer (S4S Hardwood Milling)',
+    category: 'routing',
+    enabled: true,
+    notes: 'Milling 4/4 rough hardwood to exact calipered 19mm Shaker stile/rail stock',
+  },
+  {
+    id: 'dewalt-router-table',
+    name: 'DeWalt DW618 2-1/4 HP Router Table + POWERTEC Paddle Switch + JessEm/Amana 1/2" Bits',
+    category: 'routing',
+    enabled: true,
+    notes: '5-piece Shaker cope-and-stick rails/stiles, flush-trim & edge profiles',
+  },
+  {
+    id: 'mft3-benchdog-tso',
+    name: 'Festool MFT/3 + TSO Parallel Guides (w/ Narrow Stock Pro) + Benchdog 1150mm MK2 & UJK Parf Fences',
+    category: 'mft_layout',
+    enabled: true,
+    notes: 'Dead-square repeatable panel crosscuts and batch sheet breakdown',
+  },
+  {
+    id: 'rockler-blum-jigs',
+    name: 'Rockler Blum Undermount Slide & Drilling Jigs + MAX Hardware Jig + Bessey BES8511 Clamps',
+    category: 'joinery',
+    enabled: true,
+    notes: 'Repeatable Blum rear hook bores, slide alignment & cabinet installation',
+  },
+  {
+    id: 'dewalt-festool-drilling',
+    name: 'DeWalt 20V XR/ATOMIC Drills, Impact, 18GA Stapler + KM Tools Metric Brad Point & Forstner Bits',
+    category: 'drilling_sanding',
+    enabled: true,
+    notes: '5mm 32mm-system holes, 6mm Blum hook bores, drawer assembly & install',
+  },
+  {
+    id: 'festool-sanding-dust',
+    name: 'Festool Sanders (150mm & 80×133mm) + Festool CT & Rockler HEPA Dust Extractors',
+    category: 'dust',
+    enabled: true,
+    notes: 'Dust-free finish prep & tool-activated extraction across saws/routers',
+  },
+];
+
+export const DEFAULT_MATERIAL_PRICING: MaterialPricing = {
+  carcassPlySheetUsd: 95,
+  thinBackSheetUsd: 42,
+  drawerMapleSheetUsd: 78,
+  drawerBottomSheetUsd: 45,
+  shakerPanelSheetUsd: 42,
+  shakerHardwoodPerBdFtUsd: 8.5,
+  edgeBandingPerMeterUsd: 0.65,
+  blumSlidePairUsd: 38,
+  blumHingeWithPlateUsd: 6.5,
+  joineryConnectorEachUsd: 0.35,
+  wasteContingencyPercent: 10,
+};
+
+export const DEFAULT_SHOP_SPECS: ShopSpecs = {
+  unit: 'mm',
+
+  // Materials (calipered actuals)
+  carcassThickness: 18.5,
+  backStyle: 'full_inset',
+  fullBackThickness: 18.5,
+  thinBackThickness: 6,
+  nailerStripWidth: 80,
+  drawerBoxThickness: 12.7,
+  drawerBottomThickness: 6,
+  shakerThickness: 19,
+  shakerStileWidth: 63.5,
+  shakerRailWidth: 63.5,
+  shakerPanelThickness: 6,
+  shakerGrooveDepth: 9.5,
+  shakerPanelClearance: 1.5,
+  useNarrowTopDrawerRails: true,
+  shallowDrawerThreshold: 160,
+  narrowRailWidth: 45,
+  edgeBandingThickness: 1.0,
+
+  // 32mm & Frameless rules
+  systemGrid: 32,
+  systemHoleDiameter: 5,
+  systemHoleSetback: 37,
+  revealGap: 3,
+  maxHingeOverlay: 17.5,
+  topStretcherWidth: 100,
+  toeKickHeight: 100,
+  toeKickDepth: 75,
+  toeKickStyle: 'separate_ladder',
+  backsplashAllowance: 20,
+
+  // Blum slides
+  blumSlideSeries: 'tandem_563h',
+  tipOnBlumotion: false,
+  slideRearClearance: 10,
+
+  // Track saw & table saw
+  bladeKerf: 2.2,
+  tableSawKerf: 3.2,
+  defaultSheetSize: '4x8',
+  sheetTrimMargin: 0,
+  lockGrainDirection: true,
+
+  // Full shop tools & material calculator pricing
+  shopTools: DEFAULT_SHOP_TOOLS,
+  pricing: DEFAULT_MATERIAL_PRICING,
+};
