@@ -326,8 +326,230 @@ function isFixedWidthApplianceCabinet(cab: Cabinet): boolean {
   return (
     cab.type === 'undercounter_appliance_opening' ||
     cab.type === 'appliance_cabinet' ||
-    cab.type === 'induction_cooktop_base'
+    cab.type === 'induction_cooktop_base' ||
+    cab.type === 'range_hood' ||
+    cab.type === 'floating_shelf'
   );
+}
+
+function isRefrigeratorCabinet(cab: Cabinet): boolean {
+  return (
+    cab.type === 'undercounter_appliance_opening' &&
+    cab.undercounterConfig?.applianceCategory === 'refrigerator'
+  );
+}
+
+function isDeepHandleAppliance(cab: Cabinet): boolean {
+  if (cab.type === 'undercounter_appliance_opening') {
+    const cat = cab.undercounterConfig?.applianceCategory;
+    return cat === 'refrigerator' || cat === 'range';
+  }
+  return cab.type === 'appliance_cabinet';
+}
+
+/**
+ * Applies a cabinet patch (such as adding a 38mm/76mm hinge/handle/corner filler from Trim Advisor)
+ * WITHOUT ever creating a 3D overlap with adjacent cabinets on the same wall!
+ *
+ * Strategy:
+ * 1. Applies the patch to the target cabinet.
+ * 2. Detects any same-tier peers overlapping the updated target and ripples them outward cleanly.
+ * 3. If rippling pushes past the wall/corner boundary, shifts the run back into free slack or
+ *    gracefully shaves the overflow off resizable custom cabinets on that wall (never shrinking
+ *    fixed-width appliances) so the entire wall stays 100% collision-free and inside bounds.
+ */
+export function applyCabinetPatchCollisionFree(
+  wall: RoomWall,
+  wallCabinets: Cabinet[],
+  targetId: string,
+  patch: Partial<Cabinet>,
+  reserves?: { startBaseMm: number; startUpperMm: number; endBaseMm: number; endUpperMm: number },
+): { updatedCabinets: Cabinet[]; adjustedNeighborLabels: string[] } {
+  const originalTarget = wallCabinets.find((c) => c.id === targetId);
+  if (!originalTarget) return { updatedCabinets: [], adjustedNeighborLabels: [] };
+
+  const patchedTarget: Cabinet = {
+    ...originalTarget,
+    ...patch,
+    position: patch.position
+      ? { ...originalTarget.position, ...patch.position }
+      : { ...originalTarget.position },
+    doorConfig: patch.doorConfig
+      ? { ...originalTarget.doorConfig, ...patch.doorConfig }
+      : { ...originalTarget.doorConfig },
+  };
+
+  const isTargetElevated = isElevatedWallUnit(patchedTarget);
+  const targetBox = getCabinetLocalBox(patchedTarget);
+
+  // Only interact with same-tier peers that overlap vertically with the target!
+  const sameTier = wallCabinets
+    .map((c) =>
+      c.id === targetId
+        ? patchedTarget
+        : {
+            ...c,
+            position: { ...c.position },
+            doorConfig: { ...c.doorConfig },
+          },
+    )
+    .filter((c) => {
+      if (c.id === targetId) return true;
+      if (isElevatedWallUnit(c) !== isTargetElevated) return false;
+      const b = getCabinetLocalBox(c);
+      return b.minY < targetBox.maxY - 10 && b.maxY > targetBox.minY + 10;
+    });
+
+  // Quick check: if zero horizontal overlaps exist on this tier and target is in bounds, just return patchedTarget!
+  const wallStart = isTargetElevated
+    ? (reserves?.startUpperMm ?? 0) > 0
+      ? Math.max(0, (reserves?.startUpperMm ?? 0) - 50)
+      : 0
+    : (reserves?.startBaseMm ?? 0) > 0
+      ? Math.max(0, (reserves?.startBaseMm ?? 0) - 76)
+      : 0;
+  const wallEnd = isTargetElevated
+    ? (reserves?.endUpperMm ?? 0) > 0
+      ? Math.max(wallStart, wall.lengthMm - (reserves?.endUpperMm ?? 0) + 50)
+      : wall.lengthMm
+    : (reserves?.endBaseMm ?? 0) > 0
+      ? Math.max(wallStart, wall.lengthMm - (reserves?.endBaseMm ?? 0) + 76)
+      : wall.lengthMm;
+
+  const hasAnyOverlap = sameTier.some((a, i) =>
+    sameTier.some((b, j) => {
+      if (i >= j) return false;
+      const ba = getCabinetLocalBox(a);
+      const bb = getCabinetLocalBox(b);
+      return ba.minX < bb.maxX - 0.5 && ba.maxX > bb.minX + 0.5;
+    }),
+  );
+
+  if (!hasAnyOverlap && targetBox.minX >= wallStart - 1 && targetBox.maxX <= wallEnd + 1) {
+    return { updatedCabinets: [patchedTarget], adjustedNeighborLabels: [] };
+  }
+
+  // Sort tier left-to-right (preserving target's new X if patch explicitly moved it)
+  const sorted = [...sameTier].sort((a, b) => {
+    const ax = a.position?.x ?? 0;
+    const bx = b.position?.x ?? 0;
+    if (Math.abs(ax - bx) > 0.5) return ax - bx;
+    return a.id === targetId ? -1 : 1;
+  });
+
+  const targetIdx = sorted.findIndex((c) => c.id === targetId);
+  const origSnapshot = new Map(
+    wallCabinets.map((c) => [c.id, { x: c.position?.x ?? 0, w: c.width }]),
+  );
+
+  // If patch added right filler near the right wall/corner, pull target left first if it overflows wallEnd
+  const targetW = getCabinetTotalWidthMm(patchedTarget);
+  if (patchedTarget.position.x + targetW > wallEnd) {
+    patchedTarget.position.x = roundMm(Math.max(wallStart, wallEnd - targetW));
+  }
+  if (patchedTarget.position.x < wallStart) {
+    patchedTarget.position.x = roundMm(wallStart);
+  }
+
+  // 1. Ripple-push cabinets to the RIGHT of target so nothing overlaps target's right edge
+  for (let i = targetIdx + 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1];
+    const cur = sorted[i];
+    const prevEnd = roundMm((prev.position?.x ?? 0) + getCabinetTotalWidthMm(prev));
+    if ((cur.position?.x ?? 0) < prevEnd) {
+      cur.position.x = prevEnd;
+    }
+  }
+
+  // 2. Ripple-push cabinets to the LEFT of target so nothing overlaps target's left edge
+  for (let i = targetIdx - 1; i >= 0; i--) {
+    const next = sorted[i + 1];
+    const cur = sorted[i];
+    const curW = getCabinetTotalWidthMm(cur);
+    const nextStart = roundMm(next.position?.x ?? 0);
+    if ((cur.position?.x ?? 0) + curW > nextStart) {
+      cur.position.x = roundMm(nextStart - curW);
+    }
+  }
+
+  // 3. If leftmost unit was pushed below wallStart, shift the entire chain right to wallStart
+  if (sorted.length > 0 && sorted[0].position.x < wallStart) {
+    let cursor = roundMm(wallStart);
+    for (const c of sorted) {
+      c.position.x = Math.max(cursor, roundMm(c.position.x));
+      if (c.position.x < cursor) c.position.x = cursor;
+      cursor = roundMm(c.position.x + getCabinetTotalWidthMm(c));
+    }
+  }
+
+  // 4. If rightmost unit now overflows wallEnd, first push chain left into any free gaps;
+  //    if still overflowing, shave overflow cleanly off resizable custom cabinets (never fixed appliances or target!).
+  const lastCab = sorted[sorted.length - 1];
+  let overflow = lastCab
+    ? roundMm(lastCab.position.x + getCabinetTotalWidthMm(lastCab) - wallEnd)
+    : 0;
+
+  if (overflow > 0) {
+    // Pack tightly from wallStart to see true overflow after removing empty gaps
+    let packedCursor = roundMm(wallStart);
+    for (const c of sorted) {
+      c.position.x = packedCursor;
+      packedCursor = roundMm(packedCursor + getCabinetTotalWidthMm(c));
+    }
+    overflow = roundMm(packedCursor - wallEnd);
+  }
+
+  if (overflow > 0) {
+    // Prefer trimming resizable non-target cabinets first, then target if target itself is resizable
+    const trimCandidates = [
+      ...sorted.filter((c) => c.id !== targetId && !isFixedWidthApplianceCabinet(c)),
+      ...sorted.filter((c) => c.id === targetId && !isFixedWidthApplianceCabinet(c)),
+    ];
+    let remainingToTrim = overflow;
+    for (const cand of trimCandidates) {
+      if (remainingToTrim <= 0) break;
+      const minW = cand.type === 'wall' ? 250 : 305;
+      const maxTrimmable = Math.max(0, roundMm(cand.width - minW));
+      if (maxTrimmable <= 0) continue;
+      const take = Math.min(maxTrimmable, remainingToTrim);
+      cand.width = roundMm(cand.width - take);
+      if (cand.doorConfig.count > 0) {
+        const nextDoors: 1 | 2 = cand.width > 610 ? 2 : 1;
+        if (cand.doorConfig.count !== nextDoors) {
+          cand.doorConfig = {
+            ...cand.doorConfig,
+            count: nextDoors,
+            swing: nextDoors === 2 ? 'pair' : cand.doorConfig.swing === 'right' ? 'right' : 'left',
+          };
+        }
+      }
+      remainingToTrim = roundMm(remainingToTrim - take);
+    }
+
+    // Re-pack cleanly from wallStart after trimming
+    let cursor = roundMm(wallStart);
+    for (const c of sorted) {
+      c.position.x = cursor;
+      cursor = roundMm(cursor + getCabinetTotalWidthMm(c));
+    }
+  }
+
+  const changed: Cabinet[] = [];
+  const adjustedNeighborLabels: string[] = [];
+  for (const c of sorted) {
+    const prev = origSnapshot.get(c.id);
+    if (
+      c.id === targetId ||
+      !prev ||
+      Math.abs(c.position.x - prev.x) >= 1 ||
+      Math.abs(c.width - prev.w) >= 1
+    ) {
+      changed.push(c);
+      if (c.id !== targetId) adjustedNeighborLabels.push(c.label);
+    }
+  }
+
+  return { updatedCabinets: changed, adjustedNeighborLabels };
 }
 
 /**
@@ -580,43 +802,71 @@ export function optimizeWallRun(
   const floorEndX = endCornerBase > 0 ? Math.max(floorStartX, wall.lengthMm - endCornerBase + 76) : wall.lengthMm;
 
   if (!isIsland && updatedFloor.length > 0) {
-    // Clear interior bloat fillers when custom-fitting so boxes fill the space instead of fat filler strips
+    // Clear bloat interior fillers when custom-fitting, while PRESERVING real-world 38mm handle/hinge
+    // clearance fillers next to deep-handle appliances (Ranges, Refrigerators, Appliance Towers)
     if (customFitWidths) {
       updatedFloor.forEach((cab, idx) => {
+        const leftPeer = idx > 0 ? updatedFloor[idx - 1] : null;
+        const rightPeer = idx < updatedFloor.length - 1 ? updatedFloor[idx + 1] : null;
+        const needsLeftHandleGap =
+          Boolean(leftPeer) &&
+          isDeepHandleAppliance(leftPeer!) &&
+          (cab.drawerStack.length > 0 || cab.type === 'appliance_cabinet');
+        const needsRightHandleGap =
+          Boolean(rightPeer) &&
+          isDeepHandleAppliance(rightPeer!) &&
+          (cab.drawerStack.length > 0 || cab.type === 'appliance_cabinet');
+
         if (idx > 0 && cab.type !== 'undercounter_appliance_opening') {
-          cab.leftFillerWidth = 0;
+          cab.leftFillerWidth = needsLeftHandleGap ? Math.max(cab.leftFillerWidth ?? 0, 38) : 0;
         }
         if (idx < updatedFloor.length - 1 && cab.type !== 'undercounter_appliance_opening') {
-          cab.rightFillerWidth = 0;
+          cab.rightFillerWidth = needsRightHandleGap ? Math.max(cab.rightFillerWidth ?? 0, 38) : 0;
         }
       });
     }
 
     const first = updatedFloor[0];
-    if (first.type !== 'undercounter_appliance_opening') {
-      if (startCornerBase > 0) {
-        first.leftFillerWidth = Math.max(first.leftFillerWidth ?? 0, 76);
-        first.leftEndTreatment = 'raw';
-        notes.push(
-          `Reserved 90° inside corner + 3" corner clearance on ${first.name} (${first.label}).`,
-        );
-      } else {
-        const targetLeft = customFitWidths ? minScribe : Math.max(first.leftFillerWidth ?? 0, minScribe);
-        if ((first.leftFillerWidth ?? 0) < targetLeft) {
-          notes.push(`Added ${targetLeft}mm left wall scribe on ${first.name} (${first.label}).`);
-        }
-        first.leftFillerWidth = targetLeft;
-        first.leftEndTreatment = 'raw';
-        first.againstWallSide = 'left';
+    if (startCornerBase > 0) {
+      const neededCorner = isDeepHandleAppliance(first) ? 102 : 76;
+      first.leftFillerWidth = Math.max(first.leftFillerWidth ?? 0, neededCorner);
+      first.leftEndTreatment = 'raw';
+      notes.push(
+        `Reserved 90° inside corner + ${neededCorner >= 100 ? '4"' : '3"'} corner filler on ${first.name} (${first.label}).`,
+      );
+    } else if (isRefrigeratorCabinet(first)) {
+      // Refrigerators tight to a wall MUST have 3" (76mm) door-swing hinge clearance!
+      const targetLeft = Math.max(first.leftFillerWidth ?? 0, 76);
+      first.leftFillerWidth = targetLeft;
+      first.leftEndTreatment = 'raw';
+      first.againstWallSide = 'left';
+      notes.push(`Reserved 3" (${targetLeft}mm) wall hinge clearance for ${first.name} (${first.label}).`);
+    } else if (first.type !== 'undercounter_appliance_opening') {
+      const targetLeft = customFitWidths ? minScribe : Math.max(first.leftFillerWidth ?? 0, minScribe);
+      if ((first.leftFillerWidth ?? 0) < targetLeft) {
+        notes.push(`Added ${targetLeft}mm left wall scribe on ${first.name} (${first.label}).`);
       }
+      first.leftFillerWidth = targetLeft;
+      first.leftEndTreatment = 'raw';
+      first.againstWallSide = 'left';
     }
 
     const last = updatedFloor[updatedFloor.length - 1];
-    if (customFitWidths && last.type !== 'undercounter_appliance_opening') {
+    if (customFitWidths) {
       if (endCornerBase > 0) {
-        last.rightFillerWidth = 76;
+        const neededCorner = isDeepHandleAppliance(last) ? 102 : 76;
+        last.rightFillerWidth = Math.max(last.rightFillerWidth ?? 0, neededCorner);
         last.rightEndTreatment = 'raw';
-      } else {
+        notes.push(
+          `Reserved right 90° corner + ${neededCorner >= 100 ? '4"' : '3"'} corner filler on ${last.name} (${last.label}).`,
+        );
+      } else if (isRefrigeratorCabinet(last)) {
+        const targetRight = Math.max(last.rightFillerWidth ?? 0, 76);
+        last.rightFillerWidth = targetRight;
+        last.rightEndTreatment = 'raw';
+        last.againstWallSide = updatedFloor.length === 1 ? 'both' : 'right';
+        notes.push(`Reserved 3" (${targetRight}mm) wall hinge clearance for ${last.name} (${last.label}).`);
+      } else if (last.type !== 'undercounter_appliance_opening') {
         last.rightFillerWidth = minScribe;
         last.rightEndTreatment = 'raw';
         last.againstWallSide = updatedFloor.length === 1 ? 'both' : 'right';
@@ -730,23 +980,178 @@ export function optimizeWallRun(
     }
   }
 
-  // 2. Pack & Custom-Fit Wall (Upper) Cabinets & Floating Shelves into NON-COLLIDING corridors (wrapping around windows & tall towers!)
-  const tallBlockers = [
-    ...updatedFloor
-      .filter((c) => c.height > DEFAULT_WALL_CABINET_ELEVATION_MM - 50)
-      .map((c) => ({ ...getCabinetLocalBox(c), isWindow: false })),
-    ...wallWindows.map((w) => ({ ...getWindowOuterBox(w, wall.id), isWindow: true })),
-  ].sort((a, b) => a.minX - b.minX);
+  // 2. Pack & Custom-Fit Upper Units by Real-World Architectural Role:
+  //    - Range Hoods: center over cooktop/range below (NEVER resized!) and block flanking wall uppers
+  //    - Floating Shelves: preserve intentional user width & placement (NEVER scrambled!)
+  //    - Over-Fridge / Over-Tall Bridge Cabinets: align flush over their fridge/tall unit underneath
+  //    - Stacked Transom Uppers: stay locked directly above their matching primary wall upper
+  //    - Primary Wall Uppers: custom-fit cleanly into open corridors between walls, corners, tall towers, windows & hoods!
+  const updatedUppers: Cabinet[] = [];
+  let upperCursor = startCornerUpper > 0 ? Math.max(0, startCornerUpper - 50) : 0;
 
   const upperStartLimit = startCornerUpper > 0 ? Math.max(0, startCornerUpper - 50) : 0;
   const upperEndLimit =
     endCornerUpper > 0 ? Math.max(upperStartLimit, wall.lengthMm - endCornerUpper + 50) : wall.lengthMm;
 
-  const updatedUppers: Cabinet[] = [];
-  let upperCursor = upperStartLimit;
+  // Group A: Range Hoods — center directly over induction cooktop or range below
+  const rangeHoods: Cabinet[] = upperCabs
+    .filter((c) => c.type === 'range_hood')
+    .map((c) => ({
+      ...c,
+      position: { ...c.position, y: c.position?.y > 0 ? c.position.y : 1676 },
+      doorConfig: { ...c.doorConfig },
+    }));
 
-  if (customFitWidths && !isIsland && upperCabs.length > 0) {
-    // Build all contiguous open upper corridors between walls, 90° corners, tall cabinets, and windows!
+  const cooktops = updatedFloor.filter(
+    (c) =>
+      c.type === 'induction_cooktop_base' ||
+      (c.type === 'undercounter_appliance_opening' &&
+        c.undercounterConfig?.applianceCategory === 'range'),
+  );
+  rangeHoods.forEach((hood, idx) => {
+    const targetCook = cooktops[idx] ?? cooktops[0];
+    if (targetCook) {
+      const cookCenter =
+        (targetCook.position?.x ?? 0) +
+        (targetCook.leftFillerWidth ?? 0) +
+        targetCook.width / 2;
+      const hoodTotalW = getCabinetTotalWidthMm(hood);
+      const centeredX = roundMm(
+        Math.max(0, Math.min(wall.lengthMm - hoodTotalW, cookCenter - hoodTotalW / 2)),
+      );
+      hood.position.x = centeredX;
+    }
+    updatedUppers.push(hood);
+  });
+
+  // Group B: Floating Shelves — preserve deliberate placement & width (only clamp inside wall bounds)
+  const floatingShelves: Cabinet[] = upperCabs
+    .filter((c) => c.type === 'floating_shelf')
+    .map((c) => {
+      const cloned: Cabinet = {
+        ...c,
+        position: { ...c.position, y: c.position?.y > 0 ? c.position.y : 1473 },
+        doorConfig: { ...c.doorConfig },
+      };
+      const w = getCabinetTotalWidthMm(cloned);
+      cloned.position.x = roundMm(Math.max(0, Math.min(wall.lengthMm - w, cloned.position.x)));
+      return cloned;
+    });
+  updatedUppers.push(...floatingShelves);
+
+  // Separate remaining `type === 'wall'` cabinets into:
+  //   - Over-Fridge / Over-Tall Bridge Cabinets (short high boxes sitting above a fridge/tall unit)
+  //   - Stacked Transom Uppers (high boxes stacked on top of a primary wall upper)
+  //   - Primary Wall Uppers (standard uppers at ~1200..1850mm elevation)
+  const wallBoxUppers = upperCabs.filter(
+    (c) => c.type !== 'range_hood' && c.type !== 'floating_shelf',
+  );
+
+  const overTallBridges: { cab: Cabinet; hostFloorId: string }[] = [];
+  const stackedTransoms: { cab: Cabinet; parentUpperId: string }[] = [];
+  const primaryUppersRaw: Cabinet[] = [];
+
+  // Identify primary lower uppers first (not short over-appliance bridges and not stacked above another upper)
+  const sortedByY = [...wallBoxUppers].sort((a, b) => {
+    const ay = a.position?.y > 0 ? a.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+    const by = b.position?.y > 0 ? b.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+    return ay - by;
+  });
+
+  for (const raw of sortedByY) {
+    const mountY = raw.position?.y > 0 ? raw.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+    const rBox = getCabinetLocalBox(raw);
+
+    // Check if this is an Over-Fridge / Over-Tall Bridge cabinet (short box sitting on top of a tall/fridge unit)
+    const hostFloor = updatedFloor.find((fl) => {
+      const flOrig = floorCabs.find((o) => o.id === fl.id) ?? fl;
+      const flBox = getCabinetLocalBox(flOrig);
+      const overlapsHoriz =
+        Math.min(rBox.maxX, flBox.maxX) - Math.max(rBox.minX, flBox.minX) >
+        Math.min(raw.width, flOrig.width) * 0.45;
+      const sitsAboveHost = fl.height >= 1700 && mountY >= fl.height - 60;
+      return overlapsHoriz && sitsAboveHost;
+    });
+    if (hostFloor && raw.height <= 640) {
+      overTallBridges.push({
+        cab: {
+          ...raw,
+          position: { ...raw.position, y: roundMm(Math.max(mountY, hostFloor.height)) },
+          doorConfig: { ...raw.doorConfig },
+        },
+        hostFloorId: hostFloor.id,
+      });
+      continue;
+    }
+
+    // Check if this is a Stacked Transom sitting directly above a primary upper
+    const parentPrimary = primaryUppersRaw.find((pu) => {
+      const pY = pu.position?.y > 0 ? pu.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+      const pTop = pY + pu.height;
+      const pBox = getCabinetLocalBox(pu);
+      const overlapsHoriz =
+        Math.min(rBox.maxX, pBox.maxX) - Math.max(rBox.minX, pBox.minX) >
+        Math.min(raw.width, pu.width) * 0.45;
+      return overlapsHoriz && mountY >= pTop - 35;
+    });
+    if (parentPrimary) {
+      stackedTransoms.push({
+        cab: {
+          ...raw,
+          position: { ...raw.position, y: mountY },
+          doorConfig: { ...raw.doorConfig },
+        },
+        parentUpperId: parentPrimary.id,
+      });
+      continue;
+    }
+
+    primaryUppersRaw.push(raw);
+  }
+
+  // Sort primary wall uppers left-to-right
+  const primaryUppersSorted = [...primaryUppersRaw].sort(
+    (a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0),
+  );
+
+  // Align Over-Fridge / Over-Tall Bridge Cabinets dead-flush over their host Fridge/Tall unit!
+  for (const { cab, hostFloorId } of overTallBridges) {
+    const host = updatedFloor.find((f) => f.id === hostFloorId);
+    if (host) {
+      const hostBoxX = (host.position?.x ?? 0) + (host.leftFillerWidth ?? 0);
+      cab.leftFillerWidth = 0;
+      cab.rightFillerWidth = 0;
+      cab.width = roundMm(host.width);
+      cab.position = {
+        ...cab.position,
+        x: roundMm(hostBoxX),
+        y: roundMm(Math.max(host.height, cab.position.y)),
+      };
+      if (cab.doorConfig.count > 0) {
+        const nextDoors: 1 | 2 = cab.width > 610 ? 2 : 1;
+        cab.doorConfig = {
+          ...cab.doorConfig,
+          count: nextDoors,
+          swing: nextDoors === 2 ? 'pair' : cab.doorConfig.swing === 'right' ? 'right' : 'left',
+        };
+      }
+      notes.push(`Aligned over-appliance bridge ${cab.name} (${cab.label}) flush over ${host.name}.`);
+    }
+    updatedUppers.push(cab);
+  }
+
+  // Build blockers for primary wall uppers: tall floor towers + windows + centered range hoods!
+  const tallBlockers = [
+    ...updatedFloor
+      .filter((c) => c.height > DEFAULT_WALL_CABINET_ELEVATION_MM - 50)
+      .map((c) => ({ ...getCabinetLocalBox(c), isWindow: false })),
+    ...wallWindows.map((w) => ({ ...getWindowOuterBox(w, wall.id), isWindow: true })),
+    ...rangeHoods.map((h) => ({ ...getCabinetLocalBox(h), isWindow: false })),
+  ].sort((a, b) => a.minX - b.minX);
+
+  const fittedPrimaryById = new Map<string, Cabinet>();
+
+  if (customFitWidths && !isIsland && primaryUppersSorted.length > 0) {
     interface UpperCorridor {
       startX: number;
       endX: number;
@@ -801,7 +1206,7 @@ export function optimizeWallRun(
       });
     }
 
-    const clonedUppers = upperCabs.map((c) => ({
+    const clonedUppers = primaryUppersSorted.map((c) => ({
       ...c,
       position: {
         ...c.position,
@@ -811,9 +1216,28 @@ export function optimizeWallRun(
     }));
 
     if (corridors.length > 0) {
-      // Distribute upper cabinets cleanly across corridors (if a window creates 2 open corridors and all uppers were
-      // previously clumped on one side, balance them symmetrically left & right of the window!)
-      if (corridors.length >= 2 && clonedUppers.length >= corridors.length) {
+      // First assign each primary upper to its nearest open corridor by horizontal center
+      for (const cab of clonedUppers) {
+        const cx = (cab.position?.x ?? 0) + getCabinetTotalWidthMm(cab) / 2;
+        let best = corridors[0];
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const co of corridors) {
+          const clamped = Math.max(co.startX, Math.min(co.endX, cx));
+          const dist = Math.abs(cx - clamped);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = co;
+          }
+        }
+        best.cabs.push(cab);
+      }
+
+      // Only rebalance across window/hood corridors when uppers were clumped onto one side AND empty corridors exist
+      const hasEmptyCorridor = corridors.some((co) => co.cabs.length === 0);
+      if (hasEmptyCorridor && corridors.length >= 2 && clonedUppers.length >= corridors.length) {
+        corridors.forEach((co) => {
+          co.cabs = [];
+        });
         const totalOpenSpan = corridors.reduce((s, co) => s + (co.endX - co.startX), 0);
         let assigned = 0;
         const targetCounts = corridors.map((co, idx) => {
@@ -836,22 +1260,6 @@ export function optimizeWallRun(
           co.cabs = clonedUppers.slice(cursorIdx, cursorIdx + take);
           cursorIdx += take;
         });
-      } else {
-        // Assign each upper to its nearest open corridor by center X
-        for (const cab of clonedUppers) {
-          const cx = (cab.position?.x ?? 0) + getCabinetTotalWidthMm(cab) / 2;
-          let best = corridors[0];
-          let bestDist = Number.POSITIVE_INFINITY;
-          for (const co of corridors) {
-            const clamped = Math.max(co.startX, Math.min(co.endX, cx));
-            const dist = Math.abs(cx - clamped);
-            if (dist < bestDist) {
-              bestDist = dist;
-              best = co;
-            }
-          }
-          best.cabs.push(cab);
-        }
       }
 
       let upperResizedCount = 0;
@@ -883,10 +1291,14 @@ export function optimizeWallRun(
           }
         });
 
-        const fit = customFitCabinetsInZone(co.cabs, co.startX, co.endX, 250, 1219);
+        // Cap frameless upper box width to a realistic 1067mm (42") max so doors never sag or look stretched
+        const fit = customFitCabinetsInZone(co.cabs, co.startX, co.endX, 250, 1067);
         upperResizedCount += fit.resizedCount;
         upperCursor = Math.max(upperCursor, fit.usedEndMm);
-        updatedUppers.push(...co.cabs);
+        co.cabs.forEach((c) => {
+          fittedPrimaryById.set(c.id, c);
+          updatedUppers.push(c);
+        });
       }
 
       if (upperResizedCount > 0) {
@@ -898,8 +1310,8 @@ export function optimizeWallRun(
       }
     }
   } else {
-    for (let i = 0; i < upperCabs.length; i++) {
-      const cab = { ...upperCabs[i], position: { ...upperCabs[i].position } };
+    for (let i = 0; i < primaryUppersSorted.length; i++) {
+      const cab = { ...primaryUppersSorted[i], position: { ...primaryUppersSorted[i].position } };
       const mountY =
         cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
 
@@ -938,9 +1350,35 @@ export function optimizeWallRun(
       }
 
       cab.position = { ...cab.position, x: roundMm(placedX), y: mountY };
+      fittedPrimaryById.set(cab.id, cab);
       updatedUppers.push(cab);
       upperCursor = roundMm(placedX + totalW);
     }
+  }
+
+  // Re-lock Stacked Transom Uppers dead-flush over their parent primary wall upper!
+  for (const { cab, parentUpperId } of stackedTransoms) {
+    const parent = fittedPrimaryById.get(parentUpperId);
+    if (parent) {
+      const parentY = parent.position?.y > 0 ? parent.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+      cab.position = {
+        ...cab.position,
+        x: roundMm(parent.position.x),
+        y: roundMm(parentY + parent.height),
+      };
+      cab.width = roundMm(parent.width);
+      cab.leftFillerWidth = parent.leftFillerWidth ?? 0;
+      cab.rightFillerWidth = parent.rightFillerWidth ?? 0;
+      if (cab.doorConfig.count > 0) {
+        const nextDoors: 1 | 2 = cab.width > 610 ? 2 : 1;
+        cab.doorConfig = {
+          ...cab.doorConfig,
+          count: nextDoors,
+          swing: nextDoors === 2 ? 'pair' : cab.doorConfig.swing === 'right' ? 'right' : 'left',
+        };
+      }
+    }
+    updatedUppers.push(cab);
   }
 
   const allUpdated = [...updatedFloor, ...updatedUppers];

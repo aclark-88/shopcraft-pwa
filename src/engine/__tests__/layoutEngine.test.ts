@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SHOP_SPECS } from '../../types/specs';
 import type { Cabinet, Room, RoomWall } from '../../types/cabinet';
 import {
+  applyCabinetPatchCollisionFree,
   calculateDragDropX,
   calculateDragDropY,
   calculateWindowDragDrop,
@@ -473,5 +474,207 @@ describe('3D Cabinet Collision Engine & Wall Filler Optimizer', () => {
     expect(cornerX.mode).toBe('place');
     expect(cornerX.x).toBe(254);
     expect(cornerX.snapReason).toContain('Seamless corner butt');
+  });
+
+  it('applies hinge/handle filler quick-fixes collision-free (never overlapping APP into REF) and shaves resizable pantry cleanly', () => {
+    const wall: RoomWall = {
+      id: 'wall-1',
+      name: 'Appliance Wall',
+      lengthMm: 3000,
+      hasLedgestoneBacksplash: false,
+    };
+    const appCab = makeCab({
+      id: 'app1',
+      label: 'APP1',
+      name: '30" Built-In Coffee & Oven Tower',
+      type: 'appliance_cabinet',
+      width: 762,
+      height: 2134,
+      depth: 610,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 }, // 0..762
+    });
+    const refCab = makeCab({
+      id: 'ref1',
+      label: 'REF1',
+      name: '36" French-Door Fridge',
+      type: 'undercounter_appliance_opening',
+      width: 914,
+      height: 2134,
+      depth: 686,
+      position: { x: 762, y: 0, z: 0, rotationY: 0 }, // 762..1676
+      undercounterConfig: {
+        applianceName: '36" French-Door Fridge',
+        applianceCategory: 'refrigerator',
+        leftEndPanel: false,
+        rightEndPanel: false,
+      },
+    });
+    const pantry = makeCab({
+      id: 't1',
+      label: 'T1',
+      name: 'Tall Pantry',
+      type: 'tall',
+      width: 1286,
+      height: 2134,
+      depth: 610,
+      rightFillerWidth: 38,
+      position: { x: 1676, y: 0, z: 0, rotationY: 0 }, // 1676..3000 (exact wall length!)
+    });
+
+    // Apply +38mm left wall hinge filler on APP1 -> MUST shift REF1 & trim T1 by 38mm with ZERO collisions!
+    const solved = applyCabinetPatchCollisionFree(
+      wall,
+      [appCab, refCab, pantry],
+      'app1',
+      { leftFillerWidth: 38, leftEndTreatment: 'raw' },
+    );
+
+    const nextApp = solved.updatedCabinets.find((c) => c.id === 'app1')!;
+    const nextRef = solved.updatedCabinets.find((c) => c.id === 'ref1')!;
+    const nextT1 = solved.updatedCabinets.find((c) => c.id === 't1')!;
+
+    expect(nextApp.leftFillerWidth).toBe(38);
+    expect(nextApp.position.x).toBe(0);
+    expect(nextRef.position.x).toBe(800); // shifted 38mm clear of APP1!
+    expect(nextRef.width).toBe(914); // fixed-width fridge NEVER shrunk!
+    expect(nextT1.position.x).toBe(1714);
+    expect(nextT1.width).toBe(1248); // 1286 - 38mm shaved cleanly off resizable pantry!
+    expect(nextT1.position.x + getCabinetTotalWidthMm(nextT1)).toBe(3000);
+    expect(detectWallCollisions([nextApp, nextRef, nextT1])).toHaveLength(0);
+  });
+
+  it('keeps over-fridge bridges, range hoods, floating shelves & stacked transoms sensible during Optimize Wall', () => {
+    const wall: RoomWall = {
+      id: 'wall-1',
+      name: 'Main Wall',
+      lengthMm: 3600,
+      hasLedgestoneBacksplash: false,
+    };
+
+    const fridge = makeCab({
+      id: 'ref1',
+      label: 'REF1',
+      name: '36" Fridge',
+      type: 'undercounter_appliance_opening',
+      width: 914,
+      height: 1830,
+      depth: 686,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      undercounterConfig: {
+        applianceName: '36" Fridge',
+        applianceCategory: 'refrigerator',
+        leftEndPanel: false,
+        rightEndPanel: false,
+      },
+    });
+    const overFridge = makeCab({
+      id: 'w-ref',
+      label: 'WREF',
+      name: 'Over-Fridge Cabinet',
+      type: 'wall',
+      width: 914,
+      height: 457,
+      depth: 610,
+      position: { x: 0, y: 1830, z: 0, rotationY: 0 },
+    });
+    const baseL = makeCab({
+      id: 'b1',
+      label: 'B1',
+      name: 'Base Left',
+      type: 'base_door',
+      width: 610,
+      position: { x: 990, y: 0, z: 0, rotationY: 0 },
+    });
+    const cooktop = makeCab({
+      id: 'ic1',
+      label: 'IC1',
+      name: '36" Induction Cooktop',
+      type: 'induction_cooktop_base',
+      width: 914,
+      position: { x: 1600, y: 0, z: 0, rotationY: 0 },
+    });
+    const baseR = makeCab({
+      id: 'b2',
+      label: 'B2',
+      name: 'Base Right',
+      type: 'base_door',
+      width: 610,
+      position: { x: 2514, y: 0, z: 0, rotationY: 0 },
+    });
+    const hood = makeCab({
+      id: 'hd1',
+      label: 'HD1',
+      name: '36" Vent Hood',
+      type: 'range_hood',
+      width: 914,
+      height: 914,
+      depth: 533,
+      position: { x: 1550, y: 1676, z: 0, rotationY: 0 },
+    });
+    const upperL = makeCab({
+      id: 'w1',
+      label: 'W1',
+      name: 'Left Upper',
+      type: 'wall',
+      width: 610,
+      height: 928,
+      depth: 330,
+      position: { x: 1000, y: 1372, z: 0, rotationY: 0 },
+    });
+    const upperR = makeCab({
+      id: 'w2',
+      label: 'W2',
+      name: 'Right Upper',
+      type: 'wall',
+      width: 610,
+      height: 928,
+      depth: 330,
+      position: { x: 2600, y: 1372, z: 0, rotationY: 0 },
+    });
+    const shelf = makeCab({
+      id: 'fs1',
+      label: 'FS1',
+      name: 'Accent Shelf',
+      type: 'floating_shelf',
+      width: 600,
+      height: 50,
+      depth: 254,
+      position: { x: 2800, y: 1180, z: 0, rotationY: 0 },
+    });
+
+    const opt = optimizeWallRun(
+      wall,
+      [fridge, overFridge, baseL, cooktop, baseR, hood, upperL, upperR, shelf],
+      DEFAULT_SHOP_SPECS,
+      { customFitWidths: true, minWallScribeMm: 38 },
+    );
+
+    expect(opt.collisions).toHaveLength(0);
+
+    const optRef = opt.updatedCabinets.find((c) => c.id === 'ref1')!;
+    const optOverRef = opt.updatedCabinets.find((c) => c.id === 'w-ref')!;
+    const optCook = opt.updatedCabinets.find((c) => c.id === 'ic1')!;
+    const optHood = opt.updatedCabinets.find((c) => c.id === 'hd1')!;
+    const optShelf = opt.updatedCabinets.find((c) => c.id === 'fs1')!;
+    const optU1 = opt.updatedCabinets.find((c) => c.id === 'w1')!;
+    const optU2 = opt.updatedCabinets.find((c) => c.id === 'w2')!;
+
+    // Fridge got its 76mm (3") wall hinge clearance automatically!
+    expect(optRef.leftFillerWidth).toBe(76);
+    // Over-fridge cabinet stayed dead-flush above the fridge box (NOT shoved sideways!)
+    expect(optOverRef.position.x).toBe(optRef.position.x + (optRef.leftFillerWidth ?? 0));
+    expect(optOverRef.width).toBe(optRef.width);
+    // Range hood stayed centered directly over the induction cooktop (NEVER resized!)
+    expect(optHood.width).toBe(914);
+    expect(
+      Math.abs(
+        optHood.position.x + optHood.width / 2 - (optCook.position.x + optCook.width / 2),
+      ),
+    ).toBeLessThanOrEqual(1);
+    // Floating shelf width untouched!
+    expect(optShelf.width).toBe(600);
+    // Flanking uppers sit cleanly left & right of hood with sensible frameless widths (<= 1067mm)
+    expect(optU1.width).toBeLessThanOrEqual(1067);
+    expect(optU2.width).toBeLessThanOrEqual(1067);
   });
 });

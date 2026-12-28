@@ -70,6 +70,7 @@ import {
 } from '../engine/ceilingEngine';
 import {
   analyzeRoomWalls,
+  applyCabinetPatchCollisionFree,
   calculateDragDropX,
   calculateDragDropY,
   calculateWindowDragDrop,
@@ -1887,6 +1888,34 @@ export function Viewer3DTab({
     const target = cabinets.find((c) => c.id === cabinetId);
     if (!target) return;
     pushUndoSnapshot(`${actionLabel} on ${target.name}`);
+
+    const targetWallId = patch.wallId ?? target.wallId ?? walls[0]?.id;
+    const targetWall = walls.find((w) => w.id === targetWallId) ?? walls[0];
+    if (targetWall) {
+      const wallCabs = cabinets.filter(
+        (c) => (c.wallId ?? walls[0]?.id) === targetWall.id,
+      );
+      const reserves = getWallInsideCornerReserves(room, targetWall);
+      const solved = applyCabinetPatchCollisionFree(
+        targetWall,
+        wallCabs,
+        cabinetId,
+        patch,
+        reserves,
+      );
+      if (solved.updatedCabinets.length > 0) {
+        await db.cabinets.bulkPut(solved.updatedCabinets);
+        setSelectedCabinetId(cabinetId);
+        setPreviewedRec(null);
+        showToast(
+          solved.adjustedNeighborLabels.length > 0
+            ? `Applied "${actionLabel}" to ${target.name} & adjusted ${solved.adjustedNeighborLabels.join(', ')} with zero collisions.`
+            : `Applied "${actionLabel}" to ${target.name}.`,
+        );
+        return;
+      }
+    }
+
     await db.cabinets.put({ ...target, ...patch });
     setSelectedCabinetId(cabinetId);
     setPreviewedRec(null);
@@ -3297,14 +3326,76 @@ export function Viewer3DTab({
                 }
 
                 return corners.map((c) => {
-                  const nearCabs = cabinets.filter((cab) => cab.wallId === c.wallAId || cab.wallId === c.wallBId);
-                  const hasAppNearCorner = nearCabs.some(
+                  const wallA = walls.find((w) => w.id === c.wallAId);
+                  const wallB = walls.find((w) => w.id === c.wallBId);
+                  if (!wallA || !wallB) return null;
+
+                  // Only inspect cabinets actually flanking THIS specific 90° corner!
+                  const isLeftCorner = c.key === 'corner-left';
+                  const aFloor = cabinets.filter(
+                    (cab) => (cab.wallId ?? walls[0]?.id) === c.wallAId && !isElevatedWallUnit(cab),
+                  );
+                  const bFloor = cabinets.filter(
+                    (cab) => (cab.wallId ?? walls[0]?.id) === c.wallBId && !isElevatedWallUnit(cab),
+                  );
+
+                  const aCornerBase = aFloor.find((cab) => {
+                    const start = cab.position?.x ?? 0;
+                    const end = start + getCabinetTotalWidthMm(cab);
+                    return isLeftCorner ? start <= 920 : wallA.lengthMm - end <= 920;
+                  });
+                  const bCornerBase = bFloor.find((cab) => {
+                    const start = cab.position?.x ?? 0;
+                    const end = start + getCabinetTotalWidthMm(cab);
+                    // Right return meets Back Wall at X=0; Left return meets Back Wall at X=wallB.lengthMm
+                    return isLeftCorner ? wallB.lengthMm - end <= 920 : start <= 920;
+                  });
+
+                  const includeBase = Boolean(aCornerBase && bCornerBase);
+                  const aBaseFiller = aCornerBase
+                    ? isLeftCorner
+                      ? (aCornerBase.leftFillerWidth ?? 0)
+                      : (aCornerBase.rightFillerWidth ?? 0)
+                    : 0;
+                  const bBaseFiller = bCornerBase
+                    ? isLeftCorner
+                      ? (bCornerBase.rightFillerWidth ?? 0)
+                      : (bCornerBase.leftFillerWidth ?? 0)
+                    : 0;
+                  const cornerBaseCabs = [aCornerBase, bCornerBase].filter(Boolean) as Cabinet[];
+                  const hasAppAtCorner = cornerBaseCabs.some(
                     (cab) =>
                       cab.type === 'undercounter_appliance_opening' ||
                       cab.type === 'induction_cooktop_base' ||
                       cab.type === 'appliance_cabinet',
                   );
-                  const hasUppers = nearCabs.some((cab) => cab.type === 'wall');
+
+                  const aUpper = cabinets.find((cab) => {
+                    if ((cab.wallId ?? walls[0]?.id) !== c.wallAId || cab.type !== 'wall') return false;
+                    const start = cab.position?.x ?? 0;
+                    const end = start + getCabinetTotalWidthMm(cab);
+                    return isLeftCorner ? start <= 650 : wallA.lengthMm - end <= 650;
+                  });
+                  const bUpper = cabinets.find((cab) => {
+                    if ((cab.wallId ?? walls[0]?.id) !== c.wallBId || cab.type !== 'wall') return false;
+                    const start = cab.position?.x ?? 0;
+                    const end = start + getCabinetTotalWidthMm(cab);
+                    return isLeftCorner ? wallB.lengthMm - end <= 650 : start <= 650;
+                  });
+                  const includeUpper = Boolean(aUpper && bUpper);
+                  const aUpperFiller = aUpper
+                    ? isLeftCorner
+                      ? (aUpper.leftFillerWidth ?? 0)
+                      : (aUpper.rightFillerWidth ?? 0)
+                    : 0;
+                  const bUpperFiller = bUpper
+                    ? isLeftCorner
+                      ? (bUpper.rightFillerWidth ?? 0)
+                      : (bUpper.leftFillerWidth ?? 0)
+                    : 0;
+
+                  if (!includeBase && !includeUpper) return null;
+
                   return (
                     <InsideCornerTrim3D
                       key={c.key}
@@ -3312,9 +3403,16 @@ export function Viewer3DTab({
                       cornerZMm={c.cz}
                       xDir={c.xDir}
                       zDir={c.zDir}
-                      baseClearanceMm={hasAppNearCorner ? 102 : 76}
+                      baseClearanceMm={hasAppAtCorner ? 102 : 76}
                       upperClearanceMm={50}
-                      includeUpper={hasUppers}
+                      includeBase={includeBase}
+                      renderBaseLegA={aBaseFiller < 25}
+                      renderBaseLegB={bBaseFiller < 25}
+                      includeUpper={includeUpper}
+                      renderUpperLegA={aUpperFiller < 25}
+                      renderUpperLegB={bUpperFiller < 25}
+                      upperElevationMm={aUpper?.position?.y || 1372}
+                      upperHeightMm={aUpper?.height || 928}
                       specs={specs}
                       clayMode={clayMode}
                     />

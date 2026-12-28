@@ -697,7 +697,12 @@ export const InsideCornerTrim3D = memo(function InsideCornerTrim3D({
   zDir,
   baseClearanceMm,
   upperClearanceMm,
+  includeBase = true,
+  renderBaseLegA = true,
+  renderBaseLegB = true,
   includeUpper,
+  renderUpperLegA = true,
+  renderUpperLegB = true,
   baseBoxHeightMm = 768,
   toeKickHeightMm = 100,
   upperElevationMm = 1372,
@@ -714,7 +719,14 @@ export const InsideCornerTrim3D = memo(function InsideCornerTrim3D({
   /** 76mm (3") standard L-corner filler or 102mm (4") appliance handle-clearance corner filler */
   baseClearanceMm: number;
   upperClearanceMm: number;
+  includeBase?: boolean;
+  /** Set false when the flanking cabinet on Wall A already renders its own left/right corner filler */
+  renderBaseLegA?: boolean;
+  /** Set false when the flanking cabinet on Wall B already renders its own left/right corner filler */
+  renderBaseLegB?: boolean;
   includeUpper: boolean;
+  renderUpperLegA?: boolean;
+  renderUpperLegB?: boolean;
   baseBoxHeightMm?: number;
   toeKickHeightMm?: number;
   upperElevationMm?: number;
@@ -745,61 +757,85 @@ export const InsideCornerTrim3D = memo(function InsideCornerTrim3D({
 
   return (
     <group>
-      {/* Base 90° Inside-Corner L-Filler (Leg 1 along X) */}
-      <SharedBoxMm
-        posMm={[legA_X, baseCenterY, legA_Z]}
-        sizeMm={[baseClearanceMm, baseBoxHeightMm, fillerThick]}
-        color={trimColor}
-        roughness={0.6}
-        edgeColor="#52525b"
-      />
-      {/* Base 90° Inside-Corner L-Filler (Leg 2 along Z) */}
-      <SharedBoxMm
-        posMm={[legB_X, baseCenterY, legB_Z]}
-        sizeMm={[fillerThick, baseBoxHeightMm, baseClearanceMm]}
-        color={trimColor}
-        roughness={0.6}
-        edgeColor="#52525b"
-      />
-      {/* Recessed Inside-Corner Toe-Kick Return */}
-      <SharedBoxMm
-        posMm={[
-          cornerXMm + xDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
-          toeKickHeightMm / 2,
-          cornerZMm + zDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
-        ]}
-        sizeMm={[baseClearanceMm, toeKickHeightMm, baseClearanceMm]}
-        color={toeKickColor}
-        roughness={0.75}
-        edgeColor={null}
-        castShadow={false}
-      />
+      {includeBase && (
+        <group>
+          {/* Base 90° Inside-Corner L-Filler (Leg 1 along X — omitted if cabinet already has its own filler) */}
+          {renderBaseLegA && (
+            <SharedBoxMm
+              posMm={[legA_X, baseCenterY, legA_Z]}
+              sizeMm={[baseClearanceMm, baseBoxHeightMm, fillerThick]}
+              color={trimColor}
+              roughness={0.6}
+              edgeColor="#52525b"
+            />
+          )}
+          {/* Base 90° Inside-Corner L-Filler (Leg 2 along Z — omitted if cabinet already has its own filler) */}
+          {renderBaseLegB && (
+            <SharedBoxMm
+              posMm={[legB_X, baseCenterY, legB_Z]}
+              sizeMm={[fillerThick, baseBoxHeightMm, baseClearanceMm]}
+              color={trimColor}
+              roughness={0.6}
+              edgeColor="#52525b"
+            />
+          )}
+          {/* Corner Miter Joiner Post (seals the 19×19mm seam where the two perpendicular fillers meet) */}
+          <SharedBoxMm
+            posMm={[
+              cornerXMm + xDir * (baseDepth + fillerThick / 2),
+              baseCenterY,
+              cornerZMm + zDir * (baseDepth + fillerThick / 2),
+            ]}
+            sizeMm={[fillerThick, baseBoxHeightMm, fillerThick]}
+            color={trimColor}
+            roughness={0.6}
+            edgeColor="#52525b"
+          />
+          {/* Recessed Inside-Corner Toe-Kick Return */}
+          <SharedBoxMm
+            posMm={[
+              cornerXMm + xDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
+              toeKickHeightMm / 2,
+              cornerZMm + zDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
+            ]}
+            sizeMm={[baseClearanceMm, toeKickHeightMm, baseClearanceMm]}
+            color={toeKickColor}
+            roughness={0.75}
+            edgeColor={null}
+            castShadow={false}
+          />
+        </group>
+      )}
 
-      {/* Upper 90° Inside-Corner L-Filler (when upper cabinets flank this corner) */}
+      {/* Upper 90° Inside-Corner L-Filler (ONLY when upper cabinets actually flank BOTH sides of this corner) */}
       {includeUpper && (
         <group>
-          <SharedBoxMm
-            posMm={[
-              cornerXMm + xDir * (upperDepth + upperClearanceMm / 2),
-              upperElevationMm + upperHeightMm / 2,
-              cornerZMm + zDir * (upperDepth + fillerThick / 2),
-            ]}
-            sizeMm={[upperClearanceMm, upperHeightMm, fillerThick]}
-            color={trimColor}
-            roughness={0.6}
-            edgeColor="#52525b"
-          />
-          <SharedBoxMm
-            posMm={[
-              cornerXMm + xDir * (upperDepth + fillerThick / 2),
-              upperElevationMm + upperHeightMm / 2,
-              cornerZMm + zDir * (upperDepth + upperClearanceMm / 2),
-            ]}
-            sizeMm={[fillerThick, upperHeightMm, upperClearanceMm]}
-            color={trimColor}
-            roughness={0.6}
-            edgeColor="#52525b"
-          />
+          {renderUpperLegA && (
+            <SharedBoxMm
+              posMm={[
+                cornerXMm + xDir * (upperDepth + upperClearanceMm / 2),
+                upperElevationMm + upperHeightMm / 2,
+                cornerZMm + zDir * (upperDepth + fillerThick / 2),
+              ]}
+              sizeMm={[upperClearanceMm, upperHeightMm, fillerThick]}
+              color={trimColor}
+              roughness={0.6}
+              edgeColor="#52525b"
+            />
+          )}
+          {renderUpperLegB && (
+            <SharedBoxMm
+              posMm={[
+                cornerXMm + xDir * (upperDepth + fillerThick / 2),
+                upperElevationMm + upperHeightMm / 2,
+                cornerZMm + zDir * (upperDepth + upperClearanceMm / 2),
+              ]}
+              sizeMm={[fillerThick, upperHeightMm, upperClearanceMm]}
+              color={trimColor}
+              roughness={0.6}
+              edgeColor="#52525b"
+            />
+          )}
         </group>
       )}
     </group>
