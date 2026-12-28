@@ -336,16 +336,16 @@ export function CutListOptimizerTab({
       {/* SUB-VIEW 1: SHEET BREAKDOWN OPTIMIZER */}
       {subView === 'optimizer' && (
         <div className="space-y-4">
-          {/* Optimizer Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+          {/* Optimizer Controls (Unified Architectural Millwork Style) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setSawMode('track_saw')}
-                className={`min-h-10 rounded-xl border px-3 text-xs font-semibold ${
+                className={`min-h-9 rounded border px-3 text-xs font-semibold transition ${
                   sawMode === 'track_saw'
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                    : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                    : 'border-zinc-300 bg-white text-zinc-600 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
                 }`}
               >
                 Festool Track Saw ({specs.bladeKerf}mm kerf)
@@ -353,10 +353,10 @@ export function CutListOptimizerTab({
               <button
                 type="button"
                 onClick={() => setSawMode('table_saw')}
-                className={`min-h-10 rounded-xl border px-3 text-xs font-semibold ${
+                className={`min-h-9 rounded border px-3 text-xs font-semibold transition ${
                   sawMode === 'table_saw'
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                    : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                    : 'border-zinc-300 bg-white text-zinc-600 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
                 }`}
               >
                 DeWalt 10&quot; Table Saw ({specs.tableSawKerf}mm kerf)
@@ -366,10 +366,10 @@ export function CutListOptimizerTab({
                 onClick={() =>
                   onUpdateSpecs({ lockGrainDirection: !specs.lockGrainDirection })
                 }
-                className={`flex min-h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold ${
+                className={`flex min-h-9 items-center gap-1.5 rounded border px-3 text-xs font-semibold transition ${
                   specs.lockGrainDirection
-                    ? 'border-sky-500/50 bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                    : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    ? 'border-zinc-900 bg-zinc-100 text-zinc-950 dark:border-zinc-400 dark:bg-zinc-800 dark:text-white'
+                    : 'border-zinc-300 bg-white text-zinc-600 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
                 }`}
               >
                 {specs.lockGrainDirection ? (
@@ -377,7 +377,7 @@ export function CutListOptimizerTab({
                 ) : (
                   <Unlock className="h-3.5 w-3.5" />
                 )}
-                Grain Lock: {specs.lockGrainDirection ? 'ON' : 'OFF (Max Yield)'}
+                Grain Lock: {specs.lockGrainDirection ? 'ON' : 'OFF'}
               </button>
             </div>
 
@@ -386,10 +386,10 @@ export function CutListOptimizerTab({
               <button
                 type="button"
                 onClick={() => setSelectedGroupTab('all')}
-                className={`min-h-9 rounded-lg px-2.5 text-xs font-bold ${
+                className={`min-h-9 rounded border px-2.5 text-xs font-bold transition ${
                   selectedGroupTab === 'all'
-                    ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
-                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                    ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                    : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
                 }`}
               >
                 All Materials
@@ -399,10 +399,10 @@ export function CutListOptimizerTab({
                   key={opt.materialGroup}
                   type="button"
                   onClick={() => setSelectedGroupTab(opt.materialGroup)}
-                  className={`min-h-9 rounded-lg px-2.5 text-xs font-bold ${
+                  className={`min-h-9 rounded border px-2.5 text-xs font-bold transition ${
                     selectedGroupTab === opt.materialGroup
-                      ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
-                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                      : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
                   }`}
                 >
                   {opt.materialLabel.split('(')[0].trim()} ({opt.sheets.length})
@@ -416,18 +416,18 @@ export function CutListOptimizerTab({
             <div key={group.materialGroup} className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
                     {group.materialLabel} — {group.sheets.length} Sheet
                     {group.sheets.length === 1 ? '' : 's'} ({group.overallYieldPercent}% yield ·{' '}
                     {group.overallWastePercent}% waste)
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
                     {group.totalPartInstances} pieces nested using rip-first guillotine strips
                   </p>
                 </div>
 
                 {/* Per-material sheet size toggle (4x8 vs 5x5 Baltic Birch) */}
-                <div className="flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
+                <div className="flex rounded border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-950">
                   {(['4x8', '5x5'] as const).map((sz) => (
                     <button
                       key={sz}
@@ -438,10 +438,10 @@ export function CutListOptimizerTab({
                           [group.materialGroup]: sz,
                         }))
                       }
-                      className={`min-h-9 rounded-lg px-3 text-xs font-bold ${
+                      className={`min-h-8 rounded px-3 text-xs font-bold transition ${
                         group.sheetSize === sz
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'text-slate-600 dark:text-slate-400'
+                          ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                          : 'text-zinc-600 dark:text-zinc-400'
                       }`}
                     >
                       {sz === '4x8' ? '4×8 Sheet' : '5×5 Baltic'}
@@ -451,10 +451,10 @@ export function CutListOptimizerTab({
               </div>
 
               {group.unplacedParts.length > 0 && (
-                <div className="rounded-xl border border-rose-500/50 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200">
+                <div className="rounded-md border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
                   <strong>Oversized parts couldn&apos;t fit on {group.sheetSize}:</strong>{' '}
                   {group.unplacedParts
-                    .map((u) => `[${u.cabinetLabel}] ${u.partName} (${u.length}×${u.width}mm)`)
+                    .map((u) => `[${u.cabinetLabel}] ${u.partName} (${Math.round(u.length)}×${Math.round(u.width)}mm)`)
                     .join(', ')}
                   . Switch to 4×8 sheet or disable Grain Lock.
                 </div>
@@ -478,10 +478,10 @@ export function CutListOptimizerTab({
       {subView === 'calculator' && (
         <div className="space-y-5">
           {/* Live Retail Supplier Pricing Presets (Home Depot / Lowe's / Hardwood Dealer) */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-              <Store className="h-4 w-4 text-amber-500" />
-              Supplier Price Presets (One-Tap Load + Live Store Lookup Links)
+          <div className="rounded-md border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="mb-2.5 flex items-center gap-2 text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+              <Store className="h-3.5 w-3.5 text-zinc-700 dark:text-zinc-300" />
+              Supplier Price Presets (One-Tap Load + Live Store Lookup)
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {SUPPLIER_PRICING_PRESETS.map((preset) => (
@@ -489,12 +489,12 @@ export function CutListOptimizerTab({
                   key={preset.id}
                   type="button"
                   onClick={() => updatePricing(preset.pricing)}
-                  className="min-h-14 rounded-xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-amber-500 hover:bg-amber-500/10 dark:border-slate-700 dark:bg-slate-950"
+                  className="min-h-14 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-left transition hover:border-zinc-900 hover:bg-white dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-zinc-400"
                 >
-                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                  <div className="text-xs font-bold text-zinc-950 dark:text-white">
                     {preset.label}
                   </div>
-                  <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                  <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
                     {preset.subtitle}
                   </div>
                 </button>
@@ -503,18 +503,18 @@ export function CutListOptimizerTab({
           </div>
 
           {/* Sheet Goods Shopping List */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
                   1. Sheet Goods Order Sheet
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Directly driven by the rip-first sheet optimizer · Edit $/sheet to update total budget
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Driven by the rip-first sheet optimizer · Edit $/sheet to update budget
                 </p>
               </div>
               <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-500">Contingency %:</span>
+                <span className="text-zinc-500">Contingency %:</span>
                 <input
                   type="number"
                   min={0}
@@ -525,47 +525,47 @@ export function CutListOptimizerTab({
                       wasteContingencyPercent: Math.max(0, Number(e.target.value) || 0),
                     })
                   }
-                  className="h-9 w-16 rounded-lg border border-slate-300 bg-slate-50 px-2 font-mono font-bold dark:border-slate-700 dark:bg-slate-950"
+                  className="h-9 w-16 rounded border border-zinc-300 bg-zinc-50 px-2 font-mono font-bold dark:border-zinc-700 dark:bg-zinc-950"
                 />
               </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[680px] text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                    <th className="py-2 pr-3 font-semibold">Material</th>
-                    <th className="py-2 pr-3 font-semibold">Sheet Size</th>
-                    <th className="py-2 pr-3 font-semibold">Exact Sheets</th>
-                    <th className="py-2 pr-3 font-semibold">Order Qty</th>
-                    <th className="py-2 pr-3 font-semibold">Net Sq Ft / Waste</th>
-                    <th className="py-2 pr-3 font-semibold">Live Store Check</th>
-                    <th className="py-2 pr-3 font-semibold">Unit Price ($)</th>
-                    <th className="py-2 text-right font-semibold">Est. Cost</th>
+                  <tr className="bg-[#18181b] text-[10px] font-bold tracking-[0.12em] text-white uppercase">
+                    <th className="px-4 py-2.5">Material</th>
+                    <th className="px-3 py-2.5">Size</th>
+                    <th className="px-3 py-2.5">Exact</th>
+                    <th className="px-3 py-2.5">Order Qty</th>
+                    <th className="px-3 py-2.5">Net Sq Ft / Waste</th>
+                    <th className="px-3 py-2.5">Store Check</th>
+                    <th className="px-3 py-2.5">Unit ($)</th>
+                    <th className="px-4 py-2.5 text-right">Est. Cost</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 font-mono dark:divide-slate-800/80">
+                <tbody className="divide-y divide-zinc-100 font-mono dark:divide-zinc-800/80">
                   {materialCalc.sheetOrderLines.map((line) => {
                     const links = getRetailLookupUrls(line.materialGroup);
                     return (
-                    <tr key={line.materialGroup}>
-                      <td className="py-2.5 pr-3 font-sans font-semibold text-slate-900 dark:text-white">
+                    <tr key={line.materialGroup} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+                      <td className="px-4 py-2.5 font-sans font-semibold text-zinc-950 dark:text-white">
                         {line.materialLabel}
                       </td>
-                      <td className="py-2.5 pr-3">{line.sheetSize}</td>
-                      <td className="py-2.5 pr-3">{line.exactSheetsNeeded}</td>
-                      <td className="py-2.5 pr-3 font-bold text-amber-600 dark:text-amber-400">
+                      <td className="px-3 py-2.5">{line.sheetSize}</td>
+                      <td className="px-3 py-2.5">{line.exactSheetsNeeded}</td>
+                      <td className="px-3 py-2.5 font-bold text-zinc-950 dark:text-white">
                         {line.recommendedSheetsToBuy} sheets
                       </td>
-                      <td className="py-2.5 pr-3 text-slate-500">
+                      <td className="px-3 py-2.5 text-zinc-500">
                         {line.netAreaSqFt} sq ft · {line.wastePercent}% waste
                       </td>
-                      <td className="py-2.5 pr-3 font-sans">
+                      <td className="px-3 py-2.5 font-sans">
                         <div className="flex items-center gap-1.5">
                           <a
                             href={links.hd}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-md border border-orange-500/40 bg-orange-500/10 px-2 py-1 text-[10px] font-bold text-orange-700 hover:bg-orange-500/20 dark:text-orange-300"
+                            className="inline-flex items-center gap-1 rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
                           >
                             HD <ExternalLink className="h-2.5 w-2.5" />
                           </a>
@@ -573,13 +573,13 @@ export function CutListOptimizerTab({
                             href={links.lowes}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
+                            className="inline-flex items-center gap-1 rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
                           >
                             Lowe&apos;s <ExternalLink className="h-2.5 w-2.5" />
                           </a>
                         </div>
                       </td>
-                      <td className="py-2.5 pr-3">
+                      <td className="px-3 py-2.5">
                         <input
                           type="number"
                           min={0}
@@ -598,10 +598,10 @@ export function CutListOptimizerTab({
                             else if (line.materialGroup === 'shaker_panel')
                               updatePricing({ shakerPanelSheetUsd: val });
                           }}
-                          className="h-9 w-20 rounded-lg border border-slate-300 bg-slate-50 px-2 font-mono font-semibold dark:border-slate-700 dark:bg-slate-950"
+                          className="h-8 w-20 rounded border border-zinc-300 bg-zinc-50 px-2 font-mono font-semibold dark:border-zinc-700 dark:bg-zinc-950"
                         />
                       </td>
-                      <td className="py-2.5 text-right font-bold text-slate-900 dark:text-white">
+                      <td className="px-4 py-2.5 text-right font-bold text-zinc-950 dark:text-white">
                         ${line.estimatedCostUsd.toFixed(2)}
                       </td>
                     </tr>
@@ -614,18 +614,18 @@ export function CutListOptimizerTab({
 
           {/* Solid Hardwood Board-Foot Calculator */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-md border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
               <div className="mb-3 flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
                     2. Solid Hardwood ({materialCalc.hardwood.nominalStock})
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-zinc-500">
                     Shaker stiles, rails &amp; scribe fillers · Includes {materialCalc.hardwood.millingWasteFactorPercent}% rough milling waste
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs">
-                  <span className="text-slate-500">$/bf:</span>
+                  <span className="text-zinc-500">$/bf:</span>
                   <input
                     type="number"
                     min={0}
@@ -636,24 +636,24 @@ export function CutListOptimizerTab({
                         shakerHardwoodPerBdFtUsd: Math.max(0, Number(e.target.value) || 0),
                       })
                     }
-                    className="h-9 w-20 rounded-lg border border-slate-300 bg-slate-50 px-2 font-mono font-semibold dark:border-slate-700 dark:bg-slate-950"
+                    className="h-8 w-20 rounded border border-zinc-300 bg-zinc-50 px-2 font-mono font-semibold dark:border-zinc-700 dark:bg-zinc-950"
                   />
                 </div>
               </div>
 
-              <div className="mb-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center dark:bg-slate-950">
+              <div className="mb-3 grid grid-cols-3 divide-x divide-zinc-200 rounded border border-zinc-200 bg-zinc-50 py-2.5 text-center dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950">
                 <div>
-                  <div className="text-[11px] text-slate-500">Net Bd Ft</div>
+                  <div className="text-[10px] font-semibold text-zinc-500 uppercase">Net Bd Ft</div>
                   <div className="font-mono text-lg font-bold">{materialCalc.hardwood.netBoardFeet}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-500">Order Gross</div>
-                  <div className="font-mono text-lg font-black text-amber-600 dark:text-amber-400">
+                  <div className="text-[10px] font-semibold text-zinc-500 uppercase">Order Gross</div>
+                  <div className="font-mono text-lg font-bold text-zinc-950 dark:text-white">
                     {materialCalc.hardwood.grossBoardFeetToOrder} bf
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-500">Est. Cost</div>
+                  <div className="text-[10px] font-semibold text-zinc-500 uppercase">Est. Cost</div>
                   <div className="font-mono text-lg font-bold">
                     ${materialCalc.hardwood.estimatedCostUsd.toFixed(0)}
                   </div>
@@ -664,12 +664,12 @@ export function CutListOptimizerTab({
                 {materialCalc.hardwood.byWidth.map((row) => (
                   <div
                     key={row.widthMm}
-                    className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 font-mono dark:bg-slate-800/60"
+                    className="flex items-center justify-between rounded border border-zinc-100 bg-zinc-50 px-3 py-2 font-mono dark:border-zinc-800 dark:bg-zinc-950"
                   >
                     <span>
-                      Width {formatDimension(row.widthMm, specs.unit)} ({row.pieceCount} pcs)
+                      Width {formatDimension(row.widthMm, specs.unit, 0)} ({row.pieceCount} pcs)
                     </span>
-                    <span className="text-slate-600 dark:text-slate-300">
+                    <span className="text-zinc-600 dark:text-zinc-300">
                       {row.linearFeet} lin ft ({row.linearMeters}m) · {row.netBoardFeet} bf
                     </span>
                   </div>
@@ -678,53 +678,53 @@ export function CutListOptimizerTab({
             </div>
 
             {/* Hardware BOM & Edge Banding */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                <Wrench className="h-4 w-4 text-amber-500" />
+            <div className="rounded-md border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-zinc-950 dark:text-white">
+                <Wrench className="h-4 w-4 text-zinc-600 dark:text-zinc-400" />
                 3. Hardware BOM, Edge Banding &amp; Finish
               </h3>
 
               <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                <div className="flex items-center justify-between rounded border border-zinc-100 bg-zinc-50 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-950">
                   <div>
-                    <div className="font-semibold text-slate-900 dark:text-white">
+                    <div className="font-semibold text-zinc-950 dark:text-white">
                       {materialCalc.hardware.blumSlideSeriesLabel}
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500">
+                    <div className="font-mono text-[11px] text-zinc-500">
                       21&quot; (533mm): {materialCalc.hardware.slidesByLength[533]} · 18&quot; (457mm):{' '}
                       {materialCalc.hardware.slidesByLength[457]} · 15&quot; (381mm):{' '}
                       {materialCalc.hardware.slidesByLength[381]}
                     </div>
                   </div>
                   <div className="text-right font-mono">
-                    <div className="font-bold text-amber-600 dark:text-amber-400">
+                    <div className="font-bold text-zinc-950 dark:text-white">
                       {materialCalc.hardware.totalSlidePairs} pairs
                     </div>
-                    <div className="text-slate-500">${materialCalc.hardware.slidesCostUsd.toFixed(2)}</div>
+                    <div className="text-zinc-500">${materialCalc.hardware.slidesCostUsd.toFixed(2)}</div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                <div className="flex items-center justify-between rounded border border-zinc-100 bg-zinc-50 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-950">
                   <div>
-                    <div className="font-semibold text-slate-900 dark:text-white">
+                    <div className="font-semibold text-zinc-950 dark:text-white">
                       Blum Clip Top Blumotion 110° Hinges + Plates
                     </div>
-                    <div className="text-[11px] text-slate-500">
+                    <div className="text-[11px] text-zinc-500">
                       Plus {materialCalc.hardware.shelfPinsCount}× 5mm shelf pins
                     </div>
                   </div>
                   <div className="text-right font-mono">
                     <div className="font-bold">{materialCalc.hardware.hingesCount} sets</div>
-                    <div className="text-slate-500">${materialCalc.hardware.hingesCostUsd.toFixed(2)}</div>
+                    <div className="text-zinc-500">${materialCalc.hardware.hingesCostUsd.toFixed(2)}</div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                <div className="flex items-center justify-between rounded border border-zinc-100 bg-zinc-50 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-950">
                   <div>
-                    <div className="font-semibold text-slate-900 dark:text-white">
+                    <div className="font-semibold text-zinc-950 dark:text-white">
                       Carcass Joinery &amp; Fasteners
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500">
+                    <div className="font-mono text-[11px] text-zinc-500">
                       {[
                         materialCalc.hardware.screwStapleCount > 0
                           ? `Cabinet screws/staples: ~${materialCalc.hardware.screwStapleCount}`
@@ -742,16 +742,16 @@ export function CutListOptimizerTab({
                   </div>
                   <div className="text-right font-mono">
                     <div className="font-bold">{materialCalc.hardware.totalJoineryConnectors} pcs</div>
-                    <div className="text-slate-500">${materialCalc.hardware.connectorsCostUsd.toFixed(2)}</div>
+                    <div className="text-zinc-500">${materialCalc.hardware.connectorsCostUsd.toFixed(2)}</div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                <div className="flex items-center justify-between rounded border border-zinc-100 bg-zinc-50 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-950">
                   <div>
-                    <div className="font-semibold text-slate-900 dark:text-white">
+                    <div className="font-semibold text-zinc-950 dark:text-white">
                       Edge Banding ({materialCalc.edgeBanding.thicknessMm}mm)
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500">
+                    <div className="font-mono text-[11px] text-zinc-500">
                       {materialCalc.edgeBanding.netLinearMeters}m net → {materialCalc.edgeBanding.withWasteLinearMeters}m w/ 15% trim
                     </div>
                   </div>
@@ -759,13 +759,13 @@ export function CutListOptimizerTab({
                     <div className="font-bold">
                       {materialCalc.edgeBanding.rolls50FtNeeded}×50ft (or {materialCalc.edgeBanding.rolls250FtNeeded}×250ft)
                     </div>
-                    <div className="text-slate-500">${materialCalc.edgeBanding.estimatedCostUsd.toFixed(2)}</div>
+                    <div className="text-zinc-500">${materialCalc.edgeBanding.estimatedCostUsd.toFixed(2)}</div>
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2.5 text-sky-900 dark:text-sky-200">
+                <div className="rounded border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-zinc-800 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200">
                   <div className="font-semibold">Finish &amp; Glue Estimate</div>
-                  <div className="mt-0.5 text-[11px]">
+                  <div className="mt-0.5 text-[11px] text-zinc-600 dark:text-zinc-400">
                     Shaker fronts ({materialCalc.finishEstimate.shakerFrontSurfaceSqFt} sq ft):{' '}
                     <strong>{materialCalc.finishEstimate.recommendedPrimerQuarts} qt primer</strong>,{' '}
                     <strong>{materialCalc.finishEstimate.recommendedTopcoatQuarts} qt topcoat</strong> · Maple drawer clear coat:{' '}
@@ -787,18 +787,16 @@ export function CutListOptimizerTab({
               {allIssues.map((issue) => (
                 <div
                   key={issue.id}
-                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs ${
+                  className={`flex items-start gap-2.5 rounded-md border p-3 text-xs ${
                     issue.severity === 'error'
-                      ? 'border-rose-500/50 bg-rose-500/10 text-rose-800 dark:text-rose-200'
-                      : issue.severity === 'warning'
-                        ? 'border-amber-500/50 bg-amber-500/10 text-amber-900 dark:text-amber-200'
-                        : 'border-sky-500/40 bg-sky-500/10 text-sky-900 dark:text-sky-200'
+                      ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200'
+                      : 'border-zinc-200 bg-zinc-50 text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200'
                   }`}
                 >
                   {issue.severity === 'info' ? (
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-500" />
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500" />
                   ) : (
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-700 dark:text-zinc-300" />
                   )}
                   <div>
                     <div className="font-bold">
@@ -814,38 +812,40 @@ export function CutListOptimizerTab({
 
           {/* Blum Drawer Box Spec Table */}
           {buildResults.some((r) => r.drawers.length > 0) && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-2.5 text-sm font-bold text-slate-900 dark:text-white">
-                Blum Undermount Drawer Box Spec Sheet ({materialCalc.hardware.blumSlideSeriesLabel})
-              </h3>
+            <div className="overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+              <div className="border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+                <h3 className="text-sm font-bold text-zinc-950 dark:text-white">
+                  Blum Undermount Drawer Box Spec Sheet ({materialCalc.hardware.blumSlideSeriesLabel})
+                </h3>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[680px] text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                      <th className="py-2 pr-3 font-semibold">Cab / Drawer</th>
-                      <th className="py-2 pr-3 font-semibold">32mm Front H</th>
-                      <th className="py-2 pr-3 font-semibold">Inside W (−42)</th>
-                      <th className="py-2 pr-3 font-semibold">Outside W</th>
-                      <th className="py-2 pr-3 font-semibold">Max Box H</th>
-                      <th className="py-2 pr-3 font-semibold">Slide / Depth</th>
-                      <th className="py-2 font-semibold">Rear Notch &amp; Hook Bore</th>
+                    <tr className="bg-[#18181b] text-[10px] font-bold tracking-[0.12em] text-white uppercase">
+                      <th className="px-4 py-2.5">Cab / Drawer</th>
+                      <th className="px-3 py-2.5">32mm Front H</th>
+                      <th className="px-3 py-2.5">Inside W (−42)</th>
+                      <th className="px-3 py-2.5">Outside W</th>
+                      <th className="px-3 py-2.5">Max Box H</th>
+                      <th className="px-3 py-2.5">Slide / Depth</th>
+                      <th className="px-3 py-2.5">Rear Notch &amp; Hook Bore</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 font-mono dark:divide-slate-800/80">
+                  <tbody className="divide-y divide-zinc-100 font-mono dark:divide-zinc-800/80">
                     {buildResults.flatMap((r) =>
                       r.drawers.map((d) => (
-                        <tr key={`${r.cabinet.id}-${d.slotId}`}>
-                          <td className="py-2 pr-3 font-sans font-semibold">
+                        <tr key={`${r.cabinet.id}-${d.slotId}`} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+                          <td className="px-4 py-2.5 font-sans font-semibold text-zinc-950 dark:text-white">
                             [{r.cabinet.label}] {d.label}
                           </td>
-                          <td className="py-2 pr-3">{formatDimension(d.frontHeight, specs.unit)}</td>
-                          <td className="py-2 pr-3 font-bold text-amber-600 dark:text-amber-400">
-                            {formatDimension(d.insideWidth, specs.unit)}
+                          <td className="px-3 py-2.5">{formatDimension(d.frontHeight, specs.unit, 0)}</td>
+                          <td className="px-3 py-2.5 font-bold text-zinc-950 dark:text-white">
+                            {formatDimension(d.insideWidth, specs.unit, 0)}
                           </td>
-                          <td className="py-2 pr-3">{formatDimension(d.outsideWidth, specs.unit)}</td>
-                          <td className="py-2 pr-3">{formatDimension(d.maxBoxHeight, specs.unit)}</td>
-                          <td className="py-2 pr-3">{formatDimension(d.slideLength, specs.unit)}</td>
-                          <td className="py-2 text-[11px] text-slate-500">
+                          <td className="px-3 py-2.5">{formatDimension(d.outsideWidth, specs.unit, 0)}</td>
+                          <td className="px-3 py-2.5">{formatDimension(d.maxBoxHeight, specs.unit, 0)}</td>
+                          <td className="px-3 py-2.5">{formatDimension(d.slideLength, specs.unit, 0)}</td>
+                          <td className="px-3 py-2.5 text-[11px] text-zinc-500">
                             {d.rearNotchWidth}×{d.rearNotchHeight}mm · Ø6×10mm @ 11mm up / 7mm in
                           </td>
                         </tr>
@@ -857,7 +857,7 @@ export function CutListOptimizerTab({
             </div>
           )}
 
-          {/* Full Parts Table (Josh's Signature Solid Charcoal Header Bar!) */}
+          {/* Full Parts Table (Signature Solid Charcoal Header Bar) */}
           <div className="overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[760px] text-left text-xs">
@@ -884,9 +884,9 @@ export function CutListOptimizerTab({
                         <td className="px-3 py-2.5 text-zinc-500">{part.materialLabel}</td>
                         <td className="px-3 py-2.5 font-mono font-bold">×{part.quantity}</td>
                         <td className="px-3 py-2.5 font-mono">
-                          {formatDimension(part.length, specs.unit)} ×{' '}
-                          {formatDimension(part.width, specs.unit)} ×{' '}
-                          {formatDimension(part.thickness, specs.unit, 2)}
+                          {formatDimension(part.length, specs.unit, 0)} ×{' '}
+                          {formatDimension(part.width, specs.unit, 0)} ×{' '}
+                          {formatDimension(part.thickness, specs.unit, 1)}
                         </td>
                         <td className="px-3 py-2.5 text-zinc-500">
                           {part.millingNotes[0] ?? '—'}

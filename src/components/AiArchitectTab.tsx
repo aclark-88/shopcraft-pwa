@@ -442,15 +442,15 @@ export function AiArchitectTab({
       {mode === 'chat' && (
         <div className="space-y-4">
           {/* Context Badge Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="text-slate-600 dark:text-slate-300">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-200 bg-white px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="text-zinc-600 dark:text-zinc-300">
               Auto-synced context: <strong>{room?.name}</strong> ({cabinets.length} cabinets) ·{' '}
               <strong>{specs.carcassThickness}mm</strong> ply ·{' '}
               <strong>{specs.blumSlideSeries === 'tandem_563h' ? 'Blum Tandem 563H' : 'Blum Movento'}</strong> ·{' '}
               <strong>{specs.shopTools.filter((t) => t.enabled).length} shop tools</strong> (No CNC)
             </div>
             {attachedSketchPng && (
-              <div className="flex items-center gap-2 rounded-lg bg-amber-500/15 px-2.5 py-1 font-semibold text-amber-700 dark:text-amber-300">
+              <div className="flex items-center gap-2 rounded border border-zinc-300 bg-zinc-100 px-2.5 py-1 font-semibold text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
                 <ImageIcon className="h-3.5 w-3.5" />
                 Field Sketch Attached
                 <button type="button" onClick={onClearSketch} aria-label="Remove sketch">
@@ -461,10 +461,10 @@ export function AiArchitectTab({
           </div>
 
           {/* Messages Area */}
-          <div className="min-h-[340px] space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="min-h-[340px] space-y-3 rounded-md border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
             {messages.length === 0 && (
               <div className="space-y-3 py-4">
-                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-200">
                   Ask ShopCraft AI to lay out walls, add specialized cabinets, or audit clearances. All final cut-list &amp; Blum math stays 100% deterministic.
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -473,7 +473,7 @@ export function AiArchitectTab({
                       key={qp}
                       type="button"
                       onClick={() => void handleSend(qp)}
-                      className="min-h-12 rounded-xl border border-slate-200 bg-slate-50 p-3 text-left text-xs font-medium text-slate-700 hover:border-amber-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                      className="min-h-12 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-left text-xs font-medium text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
                     >
                       {qp}
                     </button>
@@ -485,10 +485,10 @@ export function AiArchitectTab({
             {messages.map((m) => (
               <div
                 key={m.id}
-                className={`rounded-2xl p-3.5 text-sm ${
+                className={`rounded-lg p-3.5 text-sm ${
                   m.role === 'user'
-                    ? 'ml-auto max-w-2xl bg-amber-500/15 text-slate-900 dark:text-amber-100'
-                    : 'max-w-3xl border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200'
+                    ? 'ml-auto max-w-2xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                    : 'max-w-3xl border border-zinc-200 bg-zinc-50 text-zinc-800 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200'
                 }`}
               >
                 <div className="mb-1 text-[10px] font-bold uppercase tracking-wider opacity-60">
@@ -499,10 +499,10 @@ export function AiArchitectTab({
 
                 {/* Structured JSON Proposal + Deterministic Conflict Verification */}
                 {m.proposal && m.proposal.cabinets.length > 0 && (
-                  <div className="mt-3 space-y-2.5 rounded-xl border border-amber-500/40 bg-white p-3 dark:bg-slate-900">
+                  <div className="mt-3 space-y-2.5 rounded-md border border-zinc-300 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-900">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-bold text-slate-900 dark:text-white">
-                        Proposed Cabinet JSON ({m.proposal.cabinets.length} cabinet
+                      <div className="text-xs font-bold text-zinc-900 dark:text-white">
+                        Proposed Cabinet Layout ({m.proposal.cabinets.length} cabinet
                         {m.proposal.cabinets.length === 1 ? '' : 's'} ·{' '}
                         {m.proposal.action === 'replace_room_cabinets'
                           ? 'Replace Room Run'
@@ -510,7 +510,7 @@ export function AiArchitectTab({
                         )
                       </div>
                       {m.applied ? (
-                        <span className="flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                        <span className="flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
                           <CheckCircle2 className="h-4 w-4" />
                           Applied to Room
                         </span>
@@ -518,7 +518,7 @@ export function AiArchitectTab({
                         <button
                           type="button"
                           onClick={() => void handleApplyProposal(m.id, m.proposal!)}
-                          className="min-h-10 rounded-xl bg-amber-500 px-3.5 text-xs font-bold text-slate-950"
+                          className="min-h-9 rounded bg-zinc-900 px-3.5 text-xs font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
                         >
                           Apply to Room &amp; Recalculate Cut List
                         </button>
@@ -529,16 +529,16 @@ export function AiArchitectTab({
                       {m.proposal.cabinets.map((c) => (
                         <div
                           key={c.id}
-                          className="rounded-lg bg-slate-100 px-2.5 py-1.5 font-mono text-[11px] dark:bg-slate-950"
+                          className="rounded border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[11px] dark:border-zinc-800 dark:bg-zinc-950"
                         >
-                          <strong className="text-amber-600 dark:text-amber-400">[{c.label}]</strong>{' '}
-                          {c.name} — {c.width}×{c.height}×{c.depth}mm
+                          <strong className="text-zinc-950 dark:text-white">{c.name}</strong>{' '}
+                          <span className="text-zinc-500">({c.label})</span> — {Math.round(c.width)}×{Math.round(c.height)}×{Math.round(c.depth)}mm
                         </div>
                       ))}
                     </div>
 
                     {m.proposal.deterministicIssues.length > 0 && (
-                      <div className="space-y-1 rounded-lg bg-amber-500/10 p-2 text-[11px] text-amber-900 dark:text-amber-200">
+                      <div className="space-y-1 rounded border border-zinc-200 bg-zinc-50 p-2 text-[11px] text-zinc-800 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200">
                         <div className="font-bold">
                           Deterministic Engine Check ({m.proposal.deterministicIssues.length} item
                           {m.proposal.deterministicIssues.length === 1 ? '' : 's'}):
@@ -556,7 +556,7 @@ export function AiArchitectTab({
             ))}
 
             {loading && (
-              <div className="animate-pulse rounded-xl bg-slate-100 p-3 text-xs font-semibold text-slate-500 dark:bg-slate-950">
+              <div className="animate-pulse rounded-md bg-zinc-100 p-3 text-xs font-semibold text-zinc-500 dark:bg-zinc-950">
                 ShopCraft AI is designing 32mm frameless cabinetry &amp; validating clearances...
               </div>
             )}

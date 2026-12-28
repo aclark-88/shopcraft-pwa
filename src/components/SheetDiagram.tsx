@@ -8,15 +8,13 @@ interface SheetDiagramProps {
   unit: UnitSystem;
 }
 
+// Restrained architectural drafting paper / birch tones (no random pastel rainbow colors!)
 const CABINET_TINTS = [
-  '#ebd9bd',
-  '#dce8e3',
-  '#e3e4f0',
-  '#efe0cf',
-  '#dfeaf2',
-  '#eae4d3',
-  '#e6dedc',
-  '#dce6dc',
+  '#ffffff',
+  '#f7f5f0',
+  '#f1ede4',
+  '#ebe6dc',
+  '#e5e0d5',
 ];
 
 function tintForCabinet(label: string): string {
@@ -43,26 +41,40 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
             Sheet #{sheet.sheetIndex + 1} — {sheet.materialLabel} ({sheet.sheetSize})
           </h4>
           <p className="font-mono text-xs text-zinc-500">
-            {formatDimension(sheet.sheetLengthMm, unit)} ×{' '}
-            {formatDimension(sheet.sheetWidthMm, unit)} · Kerf {sheet.kerfMm}mm ·{' '}
-            <strong className="text-emerald-700 dark:text-emerald-400">
+            {formatDimension(sheet.sheetLengthMm, unit, 0)} ×{' '}
+            {formatDimension(sheet.sheetWidthMm, unit, 0)} · Kerf {sheet.kerfMm}mm ·{' '}
+            <strong className="text-zinc-900 dark:text-white">
               {sheet.yieldPercent}% yield
             </strong>{' '}
             ({sheet.wastePercent}% waste) · {sheet.placedParts.length} pcs
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowCutOrder((v) => !v)}
-          className={`min-h-9 rounded border px-3 text-xs font-semibold transition ${
-            showCutOrder
-              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-              : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
-          }`}
-        >
-          {showCutOrder ? 'Hide Cut Sequence' : 'Show Cut Sequence'}
-        </button>
+        <div className="flex items-center gap-3">
+          {showCutOrder && (
+            <div className="hidden items-center gap-2.5 text-[10px] font-semibold text-zinc-500 sm:flex">
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-0.5 w-4 bg-zinc-900" />
+                Rip
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-zinc-500" />
+                Crosscut
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowCutOrder((v) => !v)}
+            className={`min-h-9 rounded border px-3 text-xs font-semibold transition ${
+              showCutOrder
+                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+            }`}
+          >
+            {showCutOrder ? 'Hide Cut Sequence' : 'Show Cut Sequence'}
+          </button>
+        </div>
       </div>
 
       {/* Crisp Architectural White Drafting Sheet Diagram */}
@@ -79,7 +91,7 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
             y={pad}
             width={sheet.sheetLengthMm}
             height={sheet.sheetWidthMm}
-            fill="#f7f3eb"
+            fill="#f4f2ec"
             stroke="#18181b"
             strokeWidth={4}
           />
@@ -94,7 +106,7 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
             fontWeight="600"
             fontFamily="monospace"
           >
-            Grain Length → {formatDimension(sheet.sheetLengthMm, unit)}
+            Grain Length → {formatDimension(sheet.sheetLengthMm, unit, 0)}
           </text>
           <text
             x={pad - 14}
@@ -106,7 +118,7 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
             fontFamily="monospace"
             transform={`rotate(-90 ${pad - 14} ${pad + sheet.sheetWidthMm / 2})`}
           >
-            Width {formatDimension(sheet.sheetWidthMm, unit)}
+            Width {formatDimension(sheet.sheetWidthMm, unit, 0)}
           </text>
 
           {/* Usable Offcut Remnants */}
@@ -195,11 +207,11 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
             );
           })}
 
-          {/* Guillotine Cut Sequence Lines */}
+          {/* Guillotine Cut Sequence Lines (Crisp Architectural Monochrome Ink) */}
           {showCutOrder &&
             sheet.cutSteps.map((step) => {
               const isRip = step.type === 'rip' || step.type === 'sub_rip';
-              const stroke = isRip ? '#b45309' : '#1d4ed8';
+              const stroke = isRip ? '#18181b' : '#71717a';
               const x1 = step.axis === 'horizontal' ? pad + step.startMm : pad + step.positionMm;
               const y1 = step.axis === 'horizontal' ? pad + step.positionMm : pad + step.startMm;
               const x2 = step.axis === 'horizontal' ? pad + step.endMm : pad + step.positionMm;
@@ -215,16 +227,23 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
                     x2={x2}
                     y2={y2}
                     stroke={stroke}
-                    strokeWidth={isRip ? 5 : 3.5}
-                    strokeDasharray={isRip ? '18 8' : '10 8'}
+                    strokeWidth={isRip ? 4.5 : 3}
+                    strokeDasharray={isRip ? undefined : '12 8'}
                   />
-                  <circle cx={midX} cy={midY} r={20} fill="#ffffff" stroke={stroke} strokeWidth={3.5} />
+                  <circle
+                    cx={midX}
+                    cy={midY}
+                    r={20}
+                    fill={isRip ? '#18181b' : '#ffffff'}
+                    stroke={stroke}
+                    strokeWidth={3}
+                  />
                   <text
                     x={midX}
                     y={midY + 2}
                     textAnchor="middle"
                     dominantBaseline="middle"
-                    fill={stroke}
+                    fill={isRip ? '#ffffff' : '#18181b'}
                     fontSize={20}
                     fontWeight="bold"
                     fontFamily="monospace"
@@ -243,8 +262,8 @@ export function SheetDiagram({ sheet, unit }: SheetDiagramProps) {
             <span className="font-mono font-bold">[{selectedPart.cabinetLabel}]</span>{' '}
             <strong>{selectedPart.partName}</strong> ·{' '}
             <span className="font-mono">
-              {formatDimension(selectedPart.placedLength, unit)} ×{' '}
-              {formatDimension(selectedPart.placedWidth, unit)}
+              {formatDimension(selectedPart.placedLength, unit, 0)} ×{' '}
+              {formatDimension(selectedPart.placedWidth, unit, 0)}
             </span>{' '}
             · Strip {selectedPart.stripIndex + 1}
             {selectedPart.rotated ? ' (Rotated 90°)' : ''}

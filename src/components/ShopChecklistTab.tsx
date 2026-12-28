@@ -98,9 +98,9 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
         const cab = cabinets.find((c) => c.id === part.cabinetId);
         const key = part.cabinetId;
         const entry = map.get(key) ?? {
-          title: `[${part.cabinetLabel}] ${cab?.name ?? ''}`,
+          title: cab?.name ? `${cab.name} (${part.cabinetLabel})` : part.cabinetLabel,
           subtitle: cab
-            ? `${formatDimension(cab.width, specs.unit)} W × ${formatDimension(cab.height, specs.unit)} H × ${formatDimension(cab.depth, specs.unit)} D · Joinery: ${formatJoineryLabel(cab.joineryMethod)}`
+            ? `${formatDimension(cab.width, specs.unit, 0)} W × ${formatDimension(cab.height, specs.unit, 0)} H × ${formatDimension(cab.depth, specs.unit, 0)} D · ${formatJoineryLabel(cab.joineryMethod)}`
             : '',
           parts: [],
         };
@@ -234,7 +234,7 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
                 </div>
               </div>
 
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
                 {grp.parts.map((part) => {
                   const st = stateMap.get(part.id);
                   const isCut = Boolean(st?.cut);
@@ -245,26 +245,26 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
                     <div
                       key={part.id}
                       className={`flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between ${
-                        isAssembled ? 'bg-emerald-500/5' : ''
+                        isAssembled ? 'bg-zinc-50/80 dark:bg-zinc-950/50' : ''
                       }`}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-xs font-black text-amber-700 dark:text-amber-300">
+                          <span className="rounded bg-zinc-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white dark:bg-white dark:text-zinc-950">
                             {part.cabinetLabel}
                           </span>
-                          <span className="text-sm font-bold text-slate-900 dark:text-white">
+                          <span className="text-sm font-bold text-zinc-950 dark:text-white">
                             {part.name}
                           </span>
-                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold dark:bg-slate-800">
+                          <span className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-xs font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
                             ×{part.quantity}
                           </span>
                         </div>
-                        <div className="mt-1 font-mono text-xs font-semibold text-slate-600 dark:text-slate-300">
-                          {formatDimension(part.length, specs.unit)} ×{' '}
-                          {formatDimension(part.width, specs.unit)} ×{' '}
-                          {formatDimension(part.thickness, specs.unit, 2)} ·{' '}
-                          <span className="font-sans font-normal text-slate-500">
+                        <div className="mt-1 font-mono text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                          {formatDimension(part.length, specs.unit, 0)} ×{' '}
+                          {formatDimension(part.width, specs.unit, 0)} ×{' '}
+                          {formatDimension(part.thickness, specs.unit, 1)} ·{' '}
+                          <span className="font-sans font-normal text-zinc-500">
                             {part.millingNotes[0] ?? part.materialLabel}
                           </span>
                         </div>
