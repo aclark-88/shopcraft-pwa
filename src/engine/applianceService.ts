@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { callGeminiResilient, extractJsonFromText } from './geminiService';
 import type {
   ApplianceCategory,
   AppliancePanelLayout,
@@ -308,8 +308,6 @@ export async function lookupApplianceSpecs(params: {
     return parseApplianceOfflineFallback(cleanQuery);
   }
 
-  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
-
   const prompt = `Look up the exact installation & cutout dimensions for this kitchen/bar appliance from Home Depot, Lowe's, or the manufacturer spec sheet:
 "${cleanQuery}"
 
@@ -318,7 +316,7 @@ Return ONLY a single raw JSON object (no markdown fences, no commentary) with th
   "name": "Short clean appliance title (e.g. 24\\" Panel-Ready Dishwasher)",
   "brandModel": "Brand + exact model number",
   "category": "dishwasher" | "refrigerator" | "wine_fridge" | "range" | "cooktop" | "coffee_machine" | "wall_oven" | "microwave_drawer" | "range_hood" | "other",
-  "installMode": "opening" (for dishwashers, fridges, wine coolers, slide-in ranges) | "cabinet_cutout" (for built-in coffee machines, wall ovens, microwave drawers),
+  "installMode": "opening" | "cabinet_cutout",
   "overallWidthMm": 610,
   "overallHeightMm": 868,
   "overallDepthMm": 610,
@@ -330,21 +328,20 @@ Return ONLY a single raw JSON object (no markdown fences, no commentary) with th
   "sourceUrl": "Official or retailer URL found"
 }`;
 
-  const interaction = await ai.interactions.create({
-    model: 'gemini-helium',
-    input: prompt,
-    tools: [{ type: 'google_search' }],
+  const res = await callGeminiResilient({
+    apiKey: apiKey.trim(),
+    preferredModel: 'gemini-helium',
+    userText: prompt,
+    expectJson: true,
+    store: false,
   });
 
-  const textOutput = interaction.output_text ?? '';
-
-  // Extract JSON object cleanly even if search grounding wrapped it in text or fences
-  const jsonMatch = textOutput.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) {
+  const jsonText = extractJsonFromText(res.text);
+  if (!jsonText.startsWith('{')) {
     return parseApplianceOfflineFallback(cleanQuery);
   }
 
-  const parsed = JSON.parse(jsonMatch[0]) as Partial<FetchedApplianceSpec>;
+  const parsed = JSON.parse(jsonText) as Partial<FetchedApplianceSpec>;
   const fallback = parseApplianceOfflineFallback(cleanQuery);
 
   return {

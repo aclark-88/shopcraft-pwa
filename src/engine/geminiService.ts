@@ -28,6 +28,218 @@ export interface GeminiConnectionTestResult {
   message: string;
 }
 
+const discoveredModelsCache = new Map<string, string[]>();
+
+function isAuthError(errMsg: string): boolean {
+  return /API_KEY_INVALID|API key not valid|PERMISSION_DENIED|\b401\b|\b403\b/i.test(errMsg);
+}
+
+function isQuotaError(errMsg: string): boolean {
+  return /RESOURCE_EXHAUSTED|\b429\b|quota|rate limit/i.test(errMsg);
+}
+
+/**
+ * Queries the user's own enabled Gemini models from Google AI Studio (cached per session)
+ * so ShopCraft ALWAYS auto-selects a live working model on the user's API key/tier!
+ */
+async function discoverAccountModels(apiKey: string): Promise<string[]> {
+  const cached = discoveredModelsCache.get(apiKey);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100', {
+      headers: { 'x-goog-api-key': apiKey },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const ids = (data.models ?? [])
+      .filter((m) =>
+        (m.supportedGenerationMethods ?? []).some(
+          (method) => method === 'generateContent' || method === 'createInteraction',
+        ),
+      )
+      .map((m) => (m.name ?? '').replace(/^models\//, ''))
+      .filter((id) => id.startsWith('gemini-') && !/embedding|tts|image|imagen|veo|live|transcribe|audio|robotics/i.test(id));
+
+    discoveredModelsCache.set(apiKey, ids);
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+function pickOrderedCandidateModels(preferred: string, accountModels: string[]): string[] {
+  const priority = [
+    preferred,
+    'gemini-helium',
+    'gemini-4-hydrogen',
+    'gemini-4-neon',
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-2.5-flash',
+    'gemini-flash-latest',
+  ];
+
+  const ordered: string[] = [];
+  const addUnique = (m: string) => {
+    if (m && !ordered.includes(m)) ordered.push(m);
+  };
+
+  if (accountModels.length > 0) {
+    // Prefer models confirmed active on this exact API key first!
+    for (const p of priority) {
+      if (accountModels.includes(p)) addUnique(p);
+    }
+    // Then any other active flash/pro Gemini chat model on the account
+    for (const m of accountModels) {
+      if (/flash|helium|hydrogen|neon|pro/i.test(m)) addUnique(m);
+    }
+  }
+  // Always keep preferred + primary defaults in case models.list isn't reachable
+  for (const p of priority.slice(0, 5)) addUnique(p);
+  return ordered;
+}
+
+export function extractJsonFromText(rawText: string): string {
+  const trimmed = rawText.trim();
+  const unfenced = trimmed.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
+  if (unfenced.startsWith('{') && unfenced.endsWith('}')) return unfenced;
+  const match = unfenced.match(/\{[\s\S]*\}/);
+  return match ? match[0] : unfenced;
+}
+
+/**
+ * Bulletproof Gemini invocation helper for browser PWAs:
+ * 1. Tries the modern @google/genai Interactions API (`ai.interactions.create`) with clean JSON mode
+ *    (zero fragile nested schema compilation 400s!).
+ * 2. Auto-clears stale `previous_interaction_id` on error.
+ * 3. If a preferred model ID returns 404/400 on the user's account tier, auto-discovers live models
+ *    enabled on their API key and retries cleanly (including `ai.models.generateContent` fallback!).
+ */
+export async function callGeminiResilient(params: {
+  apiKey: string;
+  preferredModel: string;
+  systemInstruction?: string;
+  userText: string;
+  image?: { data: string; mimeType: 'image/png' | 'image/jpeg' };
+  expectJson?: boolean;
+  previousInteractionId?: string;
+  store?: boolean;
+}): Promise<{ text: string; modelUsed: string; interactionId?: string; apiPath: 'interactions' | 'generateContent' }> {
+  const cleanKey = params.apiKey.trim();
+  if (!cleanKey) {
+    throw new Error('No Gemini API key set. Open Shop Specs → Section 6 and paste your AIza... key.');
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Your device is offline. Connect to Wi-Fi to talk to Gemini.');
+  }
+
+  const ai = new GoogleGenAI({ apiKey: cleanKey });
+  const inputForInteractions:
+    | string
+    | Array<
+        | { type: 'text'; text: string }
+        | { type: 'image'; data: string; mime_type: 'image/png' | 'image/jpeg' }
+      > = params.image
+    ? [
+        { type: 'text', text: params.userText },
+        { type: 'image', data: params.image.data, mime_type: params.image.mimeType },
+      ]
+    : params.userText;
+
+  let lastError: unknown;
+
+  // Attempt 1: Fast direct call to preferred model via Interactions API
+  try {
+    const res = await ai.interactions.create({
+      model: params.preferredModel,
+      ...(params.systemInstruction ? { system_instruction: params.systemInstruction } : {}),
+      ...(params.previousInteractionId ? { previous_interaction_id: params.previousInteractionId } : {}),
+      input: inputForInteractions,
+      ...(params.store === false ? { store: false } : {}),
+      ...(params.expectJson
+        ? { response_format: { type: 'text', mime_type: 'application/json' } }
+        : {}),
+    });
+    const text = (res.output_text ?? '').trim();
+    if (text) {
+      return { text, modelUsed: params.preferredModel, interactionId: res.id, apiPath: 'interactions' };
+    }
+  } catch (err) {
+    lastError = err;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (isAuthError(msg)) {
+      throw new Error('Gemini API key was rejected (401/403). Verify your key in Google AI Studio.');
+    }
+    if (isQuotaError(msg)) {
+      throw new Error(`Gemini rate limit or quota reached: ${msg}`);
+    }
+  }
+
+  // Attempt 2: Discover exact live models enabled on this user's Google AI Studio key!
+  const accountModels = await discoverAccountModels(cleanKey);
+  const candidates = pickOrderedCandidateModels(params.preferredModel, accountModels);
+
+  for (const candidateModel of candidates.slice(0, 4)) {
+    // 2a. Try Interactions API without stale previous_interaction_id and without strict response_format
+    try {
+      const res = await ai.interactions.create({
+        model: candidateModel,
+        ...(params.systemInstruction ? { system_instruction: params.systemInstruction } : {}),
+        input: inputForInteractions,
+        ...(params.store === false ? { store: false } : {}),
+      });
+      const text = (res.output_text ?? '').trim();
+      if (text) {
+        return { text, modelUsed: candidateModel, interactionId: res.id, apiPath: 'interactions' };
+      }
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isAuthError(msg)) {
+        throw new Error('Gemini API key was rejected (401/403). Verify your key in Google AI Studio.');
+      }
+    }
+
+    // 2b. Fallback to universally-supported models.generateContent on the same @google/genai SDK!
+    try {
+      const contents = params.image
+        ? [
+            { text: params.userText },
+            { inlineData: { data: params.image.data, mimeType: params.image.mimeType } },
+          ]
+        : params.userText;
+      const genRes = await ai.models.generateContent({
+        model: candidateModel,
+        contents,
+        config: {
+          ...(params.systemInstruction ? { systemInstruction: params.systemInstruction } : {}),
+          ...(params.expectJson ? { responseMimeType: 'application/json' } : {}),
+        },
+      });
+      const text = (genRes.text ?? '').trim();
+      if (text) {
+        return { text, modelUsed: candidateModel, apiPath: 'generateContent' };
+      }
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isAuthError(msg)) {
+        throw new Error('Gemini API key was rejected (401/403). Verify your key in Google AI Studio.');
+      }
+      if (isQuotaError(msg)) {
+        throw new Error(`Gemini quota/rate limit reached on ${candidateModel}: ${msg}`);
+      }
+    }
+  }
+
+  const finalMsg = lastError instanceof Error ? lastError.message : String(lastError ?? 'Unknown Gemini API error');
+  throw new Error(`Gemini request failed: ${finalMsg}`);
+}
+
 /**
  * Fires a lightweight real ping to Gemini using the user's saved API key
  * so they can confirm 100% that Gemini is connected and responding.
@@ -56,151 +268,31 @@ export async function testGeminiConnection(
 
   const startedAt = performance.now();
   try {
-    const ai = new GoogleGenAI({ apiKey: cleanKey });
-    const interaction = await ai.interactions.create({
-      model,
-      input: 'Reply with exactly the two words: ShopCraft Ready',
+    const res = await callGeminiResilient({
+      apiKey: cleanKey,
+      preferredModel: model,
+      userText: 'Reply with exactly the two words: ShopCraft Ready',
+      expectJson: false,
       store: false,
     });
     const latencyMs = Math.round(performance.now() - startedAt);
-    const replyText = (interaction.output_text ?? '').trim();
     return {
       ok: true,
-      model,
+      model: res.modelUsed,
       latencyMs,
-      message: replyText
-        ? `Connected to ${model} (${latencyMs}ms) — "${replyText.slice(0, 60)}"`
-        : `Connected to ${model} (${latencyMs}ms).`,
+      message: `Connected to ${res.modelUsed} (${latencyMs}ms) — "${res.text.slice(0, 60)}"`,
     };
   } catch (err) {
     const latencyMs = Math.round(performance.now() - startedAt);
     const raw = err instanceof Error ? err.message : String(err);
-    let friendly = raw;
-    if (/401|403|API_KEY_INVALID|permission/i.test(raw)) {
-      friendly = 'API key was rejected (401/403). Double-check your key in Google AI Studio.';
-    } else if (/404|not found/i.test(raw)) {
-      friendly = `Model "${model}" was not found for this key (404). Try switching models.`;
-    } else if (/429|quota|RESOURCE_EXHAUSTED/i.test(raw)) {
-      friendly = 'Rate limit or quota reached (429). Check your Google AI Studio billing/quota.';
-    }
     return {
       ok: false,
       model,
       latencyMs,
-      message: friendly,
+      message: raw,
     };
   }
 }
-
-const CABINET_ARCHITECT_RESPONSE_SCHEMA = {
-  type: 'object',
-  properties: {
-    reply: {
-      type: 'string',
-      description: 'Clear cabinetmaking guidance and explanation of design decisions.',
-    },
-    action: {
-      type: 'string',
-      enum: ['advice_only', 'replace_room_cabinets', 'add_cabinets'],
-      description:
-        'Whether to only answer a question, replace the room cabinet list, or append new cabinets.',
-    },
-    aiWarnings: {
-      type: 'array',
-      items: { type: 'string' },
-      description:
-        'Potential clearances, backsplash, filler, appliance ventilation, or 32mm conflicts spotted.',
-    },
-    cabinets: {
-      type: 'array',
-      description: 'Updated or added cabinets using exact millimeters and 32mm system rules.',
-      items: {
-        type: 'object',
-        properties: {
-          label: { type: 'string' },
-          name: { type: 'string' },
-          type: {
-            type: 'string',
-            enum: [
-              'base_door',
-              'base_drawer_bank',
-              'sink_base',
-              'wall',
-              'tall',
-              'induction_cooktop_base',
-              'appliance_cabinet',
-              'island_feeding_niche',
-              'undercounter_appliance_opening',
-              'floating_shelf',
-            ],
-          },
-          width: { type: 'number' },
-          height: { type: 'number' },
-          depth: { type: 'number' },
-          wallId: { type: 'string' },
-          doorCount: { type: 'number', enum: [0, 1, 2] },
-          doorSwing: { type: 'string', enum: ['left', 'right', 'pair'] },
-          shelfCount: { type: 'number' },
-          joineryMethod: { type: 'string', enum: ['screw_staple', 'domino', 'zeta_p2'] },
-          leftFillerWidth: { type: 'number' },
-          rightFillerWidth: { type: 'number' },
-          adjacentToBacksplash: { type: 'boolean' },
-          againstWallSide: { type: 'string', enum: ['left', 'right', 'both', 'none'] },
-          drawerStack: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                moduleUnits32mm: { type: 'number' },
-                slotType: { type: 'string', enum: ['drawer', 'false_front'] },
-                label: { type: 'string' },
-              },
-              required: ['moduleUnits32mm', 'slotType'],
-            },
-          },
-          inductionConfig: {
-            type: 'object',
-            properties: {
-              topZoneType: { type: 'string', enum: ['false_front', 'shallow_drawer'] },
-              airflowClearanceHeight: { type: 'number' },
-            },
-          },
-          applianceConfig: {
-            type: 'object',
-            properties: {
-              applianceName: { type: 'string' },
-              cutoutWidth: { type: 'number' },
-              cutoutHeight: { type: 'number' },
-              cutoutElevationFromBottom: { type: 'number' },
-              ventilatedBack: { type: 'boolean' },
-              reinforcedShelf: { type: 'boolean' },
-            },
-          },
-          feedingNicheConfig: {
-            type: 'object',
-            properties: {
-              nicheHeight: { type: 'number' },
-              recessedToeKick: { type: 'boolean' },
-              moistureResistantFinish: { type: 'boolean' },
-              topDrawerUnits32mm: { type: 'number' },
-            },
-          },
-          undercounterConfig: {
-            type: 'object',
-            properties: {
-              applianceName: { type: 'string' },
-              leftEndPanel: { type: 'boolean' },
-              rightEndPanel: { type: 'boolean' },
-            },
-          },
-          notes: { type: 'string' },
-        },
-        required: ['label', 'name', 'type', 'width', 'height', 'depth'],
-      },
-    },
-  },
-  required: ['reply', 'action', 'cabinets', 'aiWarnings'],
-};
 
 interface RawAiCabinet {
   label: string;
@@ -315,8 +407,6 @@ export async function askCabinetArchitect(params: {
     previousInteractionId,
   } = params;
 
-  const ai = new GoogleGenAI({ apiKey });
-
   const enabledTools = specs.shopTools
     .filter((t) => t.enabled)
     .map((t) => `- ${t.name}`)
@@ -343,7 +433,11 @@ ACTIVE MY SHOP SPECS (Canonical Metric mm):
 CRITICAL RULES:
 1. NEVER compute final cut-list part sizes — ShopCraft's deterministic engine computes all cuts, Blum -42mm boxes, and 5-piece Shaker parts from your cabinet JSON.
 2. Always include wall fillers (>=25mm) on cabinets against a wall, flag ledgestone backsplash clearance when adjacent, and keep cabinet runs within room wall lengths.
-3. Return strict JSON matching the response schema.`;
+3. Return ONLY a single valid JSON object with keys:
+   - "reply": string (clear cabinetmaking guidance)
+   - "action": "advice_only" | "add_cabinets" | "replace_room_cabinets"
+   - "aiWarnings": string[]
+   - "cabinets": array of cabinet objects (empty [] when action is "advice_only"), each with { label, name, type, width, height, depth, wallId, doorCount, doorSwing, shelfCount, joineryMethod, leftFillerWidth, rightFillerWidth, drawerStack: [{ moduleUnits32mm, slotType, label }] }.`;
 
   const contextBlock = JSON.stringify(
     {
@@ -372,38 +466,23 @@ CRITICAL RULES:
     2,
   );
 
-  const inputParts: Array<
-    | { type: 'text'; text: string }
-    | { type: 'image'; data: string; mime_type: 'image/png' | 'image/jpeg' }
-  > = [
-    {
-      type: 'text',
-      text: `CURRENT ROOM & CABINETS JSON:\n${contextBlock}\n\nUSER REQUEST:\n${userMessage}`,
-    },
-  ];
-
-  if (sketchPngDataUrl) {
-    const img = extractBase64(sketchPngDataUrl);
-    inputParts.push({
-      type: 'image',
-      data: img.data,
-      mime_type: img.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png',
-    });
-  }
-
-  const response = await ai.interactions.create({
-    model,
-    system_instruction: systemInstruction,
-    previous_interaction_id: previousInteractionId,
-    input: inputParts,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: CABINET_ARCHITECT_RESPONSE_SCHEMA,
-    },
+  const sketchImg = sketchPngDataUrl ? extractBase64(sketchPngDataUrl) : undefined;
+  const response = await callGeminiResilient({
+    apiKey,
+    preferredModel: model,
+    systemInstruction,
+    previousInteractionId,
+    userText: `CURRENT ROOM & CABINETS JSON:\n${contextBlock}\n\nUSER REQUEST:\n${userMessage}`,
+    image: sketchImg
+      ? {
+          data: sketchImg.data,
+          mimeType: sketchImg.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png',
+        }
+      : undefined,
+    expectJson: true,
   });
 
-  const rawText = (response.output_text ?? '').trim();
+  const rawText = response.text;
   let parsed: {
     reply?: string;
     action?: AiArchitectResponse['action'];
@@ -411,8 +490,7 @@ CRITICAL RULES:
     aiWarnings?: string[];
   };
   try {
-    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-    parsed = JSON.parse(cleaned || '{}');
+    parsed = JSON.parse(extractJsonFromText(rawText) || '{}');
   } catch {
     // Graceful conversational fallback if model replied in natural prose
     parsed = {
@@ -437,7 +515,7 @@ CRITICAL RULES:
   const deterministicIssues = validateRoomBuild(room, builds, specs);
 
   return {
-    interactionId: response.id,
+    interactionId: response.interactionId,
     result: {
       reply: parsed.reply ?? 'Design analysis complete.',
       action: parsed.action ?? 'advice_only',
@@ -520,134 +598,6 @@ export interface Studio3DCopilotResponse {
   commands: Studio3DCommand[];
 }
 
-const STUDIO_3D_COPILOT_SCHEMA = {
-  type: 'object',
-  properties: {
-    reply: {
-      type: 'string',
-      description:
-        'Friendly, concise 1-3 sentence confirmation of the exact changes made to the 3D kitchen model, or helpful answer if the user asked a question.',
-    },
-    commands: {
-      type: 'array',
-      description:
-        'Ordered list of concrete 3D edit commands to execute immediately on the live 3D model. Return [] if the user only asked a question.',
-      items: {
-        type: 'object',
-        properties: {
-          type: {
-            type: 'string',
-            enum: [
-              'flip_island_cabinets',
-              'update_cabinet',
-              'add_window',
-              'delete_window',
-              'add_cabinet',
-              'delete_cabinet',
-              'update_specs',
-              'update_island_design',
-              'update_room_structure',
-              'optimize_wall',
-              'run_to_ceiling',
-            ],
-          },
-          rotationDeg: { type: 'number', enum: [0, 180] },
-          cabinetId: { type: 'string' },
-          wallId: { type: 'string' },
-          behindCabinetId: { type: 'string' },
-          windowId: { type: 'string' },
-          presetType: {
-            type: 'string',
-            enum: [
-              'base_door',
-              'base_drawer_bank',
-              'sink_base',
-              'wall',
-              'tall',
-              'induction_cooktop_base',
-              'appliance_cabinet',
-              'island_feeding_niche',
-              'undercounter_appliance_opening',
-              'floating_shelf',
-            ],
-          },
-          name: { type: 'string' },
-          widthMm: { type: 'number' },
-          heightMm: { type: 'number' },
-          depthMm: { type: 'number' },
-          xMm: { type: 'number' },
-          yMm: { type: 'number' },
-          sillElevationMm: { type: 'number' },
-          casingWidthMm: { type: 'number' },
-          style: { type: 'string', enum: ['picture', 'double_hung', 'casement_pair'] },
-          drawerPattern: {
-            type: 'string',
-            enum: [
-              'none',
-              'one_top_drawer',
-              'three_drawer',
-              'four_drawer',
-              'two_deep',
-              'false_apron',
-              'induction_three',
-              'coffee_two_lower',
-              'feeding_niche',
-            ],
-          },
-          aisleMm: { type: 'number' },
-          ceilingHeightMm: { type: 'number' },
-          layoutPreset: {
-            type: 'string',
-            enum: ['single_wall', 'l_shape_right', 'l_shape_left', 'u_shape', 'galley'],
-          },
-          mode: {
-            type: 'string',
-            enum: ['single_tall_upper', 'stacked_transom_uppers'],
-          },
-          glassBacklitTransoms: { type: 'boolean' },
-          includeTallCabinets: { type: 'boolean' },
-          sinkConfig: {
-            type: 'object',
-            properties: {
-              enabled: { type: 'boolean' },
-              style: {
-                type: 'string',
-                enum: ['undermount_single', 'undermount_double', 'apron_farmhouse', 'prep_bar'],
-              },
-              finish: { type: 'string', enum: ['stainless', 'white_fireclay', 'matte_black'] },
-              widthMm: { type: 'number' },
-              depthMm: { type: 'number' },
-              bowlDepthMm: { type: 'number' },
-              faucetFinish: {
-                type: 'string',
-                enum: ['brushed_nickel', 'matte_black', 'brushed_brass', 'chrome'],
-              },
-            },
-          },
-          patch: {
-            type: 'object',
-            description:
-              'Patch payload for update_cabinet, update_specs, or update_island_design.',
-          },
-          wallLengthUpdates: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                wallId: { type: 'string' },
-                lengthMm: { type: 'number' },
-              },
-              required: ['wallId', 'lengthMm'],
-            },
-          },
-        },
-        required: ['type'],
-      },
-    },
-  },
-  required: ['reply', 'commands'],
-};
-
 /**
  * Live 3D Studio Voice & Chat Copilot powered by Gemini Interactions API.
  * Understands natural speech ("flip the island cabinets 180", "add a white farmhouse sink",
@@ -674,8 +624,6 @@ export async function askStudio3DCopilot(params: {
     selectedCabinetId,
     previousInteractionId,
   } = params;
-
-  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
 
   const paintRef = PAINT_COLOR_PRESETS.map((p) => `${p.name}=${p.hex}`).join(', ');
   const ctRef = COUNTERTOP_MATERIAL_OPTIONS.map((m) => `${m.id} (${m.label})`).join(', ');
@@ -768,27 +716,25 @@ Keep \`reply\` crisp, practical, and friendly (1-2 sentences).`;
     2,
   );
 
-  const response = await ai.interactions.create({
-    model,
-    system_instruction: systemInstruction,
-    previous_interaction_id: previousInteractionId,
-    input: `LIVE 3D MODEL STATE:\n${liveState}\n\nUSER SPOKEN/TYPED REQUEST:\n${userMessage}`,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: STUDIO_3D_COPILOT_SCHEMA,
-    },
+  const response = await callGeminiResilient({
+    apiKey,
+    preferredModel: model,
+    systemInstruction:
+      systemInstruction +
+      '\n\nRETURN ONLY ONE RAW JSON OBJECT: { "reply": "...", "commands": [ ... ] }',
+    previousInteractionId,
+    userText: `LIVE 3D MODEL STATE:\n${liveState}\n\nUSER SPOKEN/TYPED REQUEST:\n${userMessage}`,
+    expectJson: true,
   });
 
-  const rawText = (response.output_text ?? '').trim();
+  const rawText = response.text;
   try {
-    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-    const parsed = JSON.parse(cleaned || '{}') as {
+    const parsed = JSON.parse(extractJsonFromText(rawText) || '{}') as {
       reply?: string;
       commands?: Studio3DCommand[];
     };
     return {
-      interactionId: response.id,
+      interactionId: response.interactionId,
       result: {
         reply: parsed.reply || 'Updated your 3D model.',
         commands: Array.isArray(parsed.commands) ? parsed.commands : [],
@@ -796,7 +742,7 @@ Keep \`reply\` crisp, practical, and friendly (1-2 sentences).`;
     };
   } catch {
     return {
-      interactionId: response.id,
+      interactionId: response.interactionId,
       result: {
         reply: rawText || 'Done.',
         commands: [],
