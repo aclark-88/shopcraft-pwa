@@ -66,7 +66,8 @@ function appendShakerParts(
   specs: ShopSpecs,
   quantity: number,
 ): void {
-  const grooveNote = `Router table cope-and-stick: ${specs.shakerGrooveDepth}mm groove/tenon`;
+  const stileGrooveNote = `Router table groove bit: ${specs.shakerPanelThickness}mm W × ${specs.shakerGrooveDepth}mm D full-length inside edge`;
+  const railTenonNote = `Router table tenon & groove bits: ${specs.shakerPanelThickness}mm groove + ${specs.shakerGrooveDepth}mm stub tenon on both ends (cut length includes +${roundMm(2 * specs.shakerGrooveDepth)}mm for tenons)`;
   const narrowNote = calc.usedNarrowRail
     ? `Shallow drawer narrow rail (${calc.railWidth}mm)`
     : `Standard Shaker rail (${calc.railWidth}mm)`;
@@ -85,7 +86,7 @@ function appendShakerParts(
       thickness: calc.frameThickness,
       quantity: 2 * quantity,
       grainLocked: true,
-      millingNotes: [grooveNote],
+      millingNotes: [stileGrooveNote],
       finishTags: [],
     }),
   );
@@ -104,7 +105,7 @@ function appendShakerParts(
       thickness: calc.frameThickness,
       quantity: 2 * quantity,
       grainLocked: true,
-      millingNotes: [grooveNote, narrowNote],
+      millingNotes: [railTenonNote, narrowNote],
       finishTags: [],
     }),
   );
@@ -124,7 +125,7 @@ function appendShakerParts(
       quantity,
       grainLocked: true,
       millingNotes: [
-        `Expansion clearance: ${specs.shakerPanelClearance}mm total (${roundMm(specs.shakerPanelClearance / 2)}mm/side)`,
+        `Floats in ${specs.shakerGrooveDepth}mm router-table groove (${specs.shakerPanelClearance}mm total / ${roundMm(specs.shakerPanelClearance / 2)}mm per side clearance)`,
       ],
       finishTags: [],
     }),

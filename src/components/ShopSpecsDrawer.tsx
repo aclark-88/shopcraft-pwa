@@ -550,11 +550,22 @@ export function ShopSpecsDrawer({
             </div>
           </section>
 
-          {/* Section 3: 5-Piece Shaker Doors & Fronts */}
+          {/* Section 3: 5-Piece Shaker Doors & Fronts (Router Table Tenon & Groove) */}
           <section className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              3. 5-Piece Shaker Doors &amp; Drawer Fronts
+              3. 5-Piece Shaker Doors &amp; Drawer Fronts (Router Table Tenon &amp; Groove)
             </h3>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 dark:border-slate-700/80 dark:bg-slate-800/70 dark:text-slate-300">
+              <div className="font-semibold text-slate-800 dark:text-slate-100">
+                Door Joinery: Router Table — Matched Tenon &amp; Groove Bit Set
+              </div>
+              <div className="mt-1 font-mono text-[11px]">
+                Stiles: full-length {formatDimension(specs.shakerPanelThickness, specs.unit, 1)} W ×{' '}
+                {formatDimension(specs.shakerGrooveDepth, specs.unit, 1)} D groove · Rails: +
+                {formatDimension(specs.shakerGrooveDepth * 2, specs.unit, 1)} automatically added to
+                rail cut length for both stub tenons
+              </div>
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <DimensionInput
                 label="Stile & Rail Thickness"
