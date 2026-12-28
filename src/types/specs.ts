@@ -9,6 +9,54 @@ export type WoodSpecies = 'rift_white_oak' | 'walnut' | 'natural_maple' | 'lakeh
 export type LedChannelProfile = 'standard_17x8' | 'mini_12x7' | 'corner_45';
 export type LedColorTempK = 2700 | 3000 | 4000;
 
+export type CrownMoldingStyle =
+  | 'none'
+  | 'shaker_fascia'
+  | 'modern_cove'
+  | 'traditional_stepped';
+
+export const CROWN_MOLDING_OPTIONS: {
+  id: CrownMoldingStyle;
+  label: string;
+  shortLabel: string;
+  defaultHeightMm: number;
+  projectionMm: number;
+  detail: string;
+}[] = [
+  {
+    id: 'none',
+    label: 'No Crown Molding',
+    shortLabel: 'None',
+    defaultHeightMm: 0,
+    projectionMm: 0,
+    detail: 'Clean modern frameless flat-top cabinets',
+  },
+  {
+    id: 'shaker_fascia',
+    label: 'Flush Shaker Riser / Ceiling Fascia',
+    shortLabel: 'Shaker Fascia',
+    defaultHeightMm: 76,
+    projectionMm: 22,
+    detail: 'Crisp flush vertical fascia + subtle cap — #1 modern lakehouse ceiling scribe',
+  },
+  {
+    id: 'modern_cove',
+    label: '2-Piece Stepped Modern Cove',
+    shortLabel: 'Modern Cove',
+    defaultHeightMm: 89,
+    projectionMm: 52,
+    detail: '3/4" starter riser cleat (clears door swing) + clean angled cove crown',
+  },
+  {
+    id: 'traditional_stepped',
+    label: '3-Piece Traditional Crown',
+    shortLabel: 'Stepped Crown',
+    defaultHeightMm: 114,
+    projectionMm: 72,
+    detail: 'Flush starter frieze + bold projecting crown + top architectural cap',
+  },
+];
+
 export const LED_CHANNEL_PROFILES: {
   id: LedChannelProfile;
   label: string;
@@ -309,6 +357,14 @@ export interface ShopSpecs {
   /** Toggle live 3D glowing cabinet lighting preview */
   ledPreviewOn: boolean;
 
+  // --- Architectural Crown Molding & Ceiling Scribe ---
+  /** Active crown molding profile rendered along upper & tall cabinets */
+  crownMoldingStyle: CrownMoldingStyle;
+  /** Vertical crown + riser height above upper/tall cabinet box (mm, e.g. 76mm / 3" or 102mm / 4") */
+  crownMoldingHeightMm: number;
+  /** Optional subtle under-cabinet light rail valance (only when explicitly desired; off by default) */
+  showUnderCabLightRail: boolean;
+
   // --- Blum Undermount Slide Engine ---
   /** Active Blum slide series */
   blumSlideSeries: BlumSlideSeries;
@@ -510,12 +566,12 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   toeKickStyle: 'separate_ladder',
   backsplashAllowance: 20,
 
-  // Faux-Inset Illusion System (enabled by default for inset look on frameless 32mm boxes)
+  // Faux-Inset Illusion System (flush vertical fillers & end panels — zero fake floating door face frames!)
   fauxInsetMode: true,
   doorBumperGap: 2,
-  fauxInsetUpperTopRailHeight: 38,
-  fauxInsetUpperBottomRailHeight: 38,
-  fauxInsetBaseRailHeight: 22,
+  fauxInsetUpperTopRailHeight: 0,
+  fauxInsetUpperBottomRailHeight: 0,
+  fauxInsetBaseRailHeight: 0,
 
   // Door style & finish defaults
   doorStyle: 'shaker',
@@ -529,6 +585,11 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   ledGrooveDepthMm: 8.5,
   ledColorTempK: 3000,
   ledPreviewOn: true,
+
+  // Architectural crown molding defaults
+  crownMoldingStyle: 'shaker_fascia',
+  crownMoldingHeightMm: 76,
+  showUnderCabLightRail: false,
 
   // Blum slides
   blumSlideSeries: 'tandem_563h',

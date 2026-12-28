@@ -29,6 +29,7 @@ import {
   Redo2,
   Refrigerator,
   Rows3,
+  Ruler,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -46,6 +47,7 @@ import type {
   UnderCabinetLedMode,
 } from '../types/cabinet';
 import {
+  CROWN_MOLDING_OPTIONS,
   DOOR_STYLE_OPTIONS,
   formatJoineryShort,
   PAINT_COLOR_PRESETS,
@@ -53,6 +55,10 @@ import {
   WOOD_SPECIES_OPTIONS,
 } from '../types/specs';
 import { buildCabinet } from '../engine/cabinetEngine';
+import {
+  buildRunToCeilingUpdates,
+  calculateCeilingRunPlan,
+} from '../engine/ceilingEngine';
 import {
   analyzeRoomWalls,
   calculateDragDropX,
@@ -71,6 +77,7 @@ import { ArchAndLightingModal, type ArchModalTab } from './ArchAndLightingModal'
 import { Cabinet3DModel, type SelectedPartInfo } from './Cabinet3DModel';
 import { CabinetLibraryModal } from './CabinetLibraryModal';
 import { Elevations2DView } from './Elevations2DView';
+import { RoomDimensionsModal } from './RoomDimensionsModal';
 import { StudioRightInspector } from './StudioRightInspector';
 import { Window3DModel } from './Window3DModel';
 
@@ -348,6 +355,7 @@ export function Viewer3DTab({
   const [applianceModalOpen, setApplianceModalOpen] = useState(false);
   const [archModalOpen, setArchModalOpen] = useState(false);
   const [archModalTab, setArchModalTab] = useState<ArchModalTab>('windows');
+  const [roomDimsOpen, setRoomDimsOpen] = useState(false);
   const [stylePopoverOpen, setStylePopoverOpen] = useState(false);
   const [canvasKey, setCanvasKey] = useState(0);
   const [contextLost, setContextLost] = useState(false);
@@ -1154,6 +1162,86 @@ export function Viewer3DTab({
     showToast(`Added recessed under-cabinet LED groove to ${updated.length} upper cabinet(s).`);
   };
 
+  const handleSaveRoomDimensions = async (
+    ceilingHeightMm: number,
+    nextWalls: RoomWall[],
+  ) => {
+    if (!room) return;
+    pushUndoSnapshot('Update room dimensions & ceiling height');
+    await db.rooms.put({
+      ...room,
+      ceilingHeightMm,
+      walls: nextWalls,
+      updatedAt: Date.now(),
+    });
+    showToast(
+      `Saved room dimensions (Ceiling: ${formatDimension(ceilingHeightMm, specs.unit, 0)}).`,
+    );
+  };
+
+  const handleRunCabinetsToCeiling = async (options: {
+    mode: 'single_tall_upper' | 'stacked_transom_uppers';
+    glassBacklitTransoms: boolean;
+    includeTallCabinets: boolean;
+    ceilingHeightMm: number;
+  }) => {
+    if (!room) return;
+    const roomWithCeiling: Room = { ...room, ceilingHeightMm: options.ceilingHeightMm };
+    pushUndoSnapshot('Run cabinets to ceiling');
+    const res = buildRunToCeilingUpdates({
+      room: roomWithCeiling,
+      cabinets,
+      specs,
+      mode: options.mode,
+      glassBacklitTransoms: options.glassBacklitTransoms,
+      includeTallCabinets: options.includeTallCabinets,
+    });
+    const toSave = [...res.updatedCabinets, ...res.newTransomCabinets];
+    if (toSave.length > 0) {
+      await db.cabinets.bulkPut(toSave);
+    }
+    if (specs.crownMoldingStyle === 'none') {
+      onUpdateSpecs?.({
+        crownMoldingStyle: 'shaker_fascia',
+        crownMoldingHeightMm: res.recommendedCrownHeightMm,
+      });
+    } else {
+      onUpdateSpecs?.({ crownMoldingHeightMm: res.recommendedCrownHeightMm });
+    }
+    showToast(
+      options.mode === 'stacked_transom_uppers'
+        ? `Stacked ${res.newTransomCabinets.length || res.updatedCabinets.length} upper(s) to ${formatDimension(options.ceilingHeightMm, specs.unit, 0)} ceiling + ${formatDimension(res.recommendedCrownHeightMm, specs.unit, 0)} crown.`
+        : `Extended cabinets to ${formatDimension(options.ceilingHeightMm, specs.unit, 0)} ceiling + ${formatDimension(res.recommendedCrownHeightMm, specs.unit, 0)} crown.`,
+    );
+  };
+
+  const handleExtendSingleToCeiling = async (cab: Cabinet) => {
+    if (!room) return;
+    const ceilingMm = room.ceilingHeightMm || 2743;
+    const plan = calculateCeilingRunPlan(ceilingMm, specs);
+    pushUndoSnapshot(`Extend ${cab.label} to ceiling`);
+    if (cab.type === 'wall') {
+      const mountY =
+        cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+      const avail = Math.max(384, ceilingMm - plan.crownReserveMm - mountY);
+      const grid = specs.systemGrid || 32;
+      const nextH = Math.max(12, Math.floor(avail / grid)) * grid;
+      await db.cabinets.put({
+        ...cab,
+        height: nextH,
+        shelfCount: Math.max(cab.shelfCount, nextH >= 1000 ? 3 : 2),
+      });
+      showToast(
+        `Extended ${cab.label} to ${formatDimension(nextH, specs.unit, 0)} H (leaves ${formatDimension(ceilingMm - mountY - nextH, specs.unit, 0)} for crown/scribe).`,
+      );
+    } else if (cab.type === 'tall' || cab.type === 'appliance_cabinet') {
+      await db.cabinets.put({ ...cab, height: plan.tallCabinetHeightMm });
+      showToast(
+        `Extended ${cab.label} to ${formatDimension(plan.tallCabinetHeightMm, specs.unit, 0)} H to match ceiling run.`,
+      );
+    }
+  };
+
   const handleDeleteCabinet = async (cabToDelete?: Cabinet) => {
     const target = cabToDelete ?? activeBuild?.cabinet;
     if (!target) return;
@@ -1308,6 +1396,15 @@ export function Viewer3DTab({
 
         {/* Room Items List & Pre-Build Check Work Shortcut */}
         <div className="flex shrink-0 items-center gap-1 lg:mt-auto lg:w-full lg:flex-col">
+          <button
+            type="button"
+            onClick={() => setRoomDimsOpen(true)}
+            title="Set Room Ceiling Height, Wall Lengths, Crown Molding & Run Cabinets to Ceiling"
+            className="flex min-h-11 min-w-14 flex-col items-center justify-center gap-0.5 rounded-lg border border-zinc-300 bg-white px-1.5 py-1 text-[9px] font-bold tracking-wider text-zinc-700 uppercase hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 lg:w-full"
+          >
+            <Ruler className="h-4 w-4" />
+            <span>Room</span>
+          </button>
           <button
             type="button"
             onClick={() => setItemsDrawerOpen((v) => !v)}
@@ -1537,8 +1634,20 @@ export function Viewer3DTab({
               )}
             </div>
 
-            {/* Right Top Utilities: Style & Finish + PNG + AI Render + Inspector Collapse */}
+            {/* Right Top Utilities: Room Ceiling + Style/Crown + PNG + AI Render + Inspector Collapse */}
             <div className="pointer-events-auto flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setRoomDimsOpen(true)}
+                title="Edit Room Ceiling Height, Wall Lengths, Crown Molding & Run to Ceiling"
+                className="flex min-h-8 items-center gap-1 rounded-md border border-zinc-300 bg-white/95 px-2.5 text-xs font-semibold text-zinc-800 shadow-2xs hover:border-zinc-900"
+              >
+                <Ruler className="h-3.5 w-3.5 text-zinc-500" />
+                <span className="font-mono text-[11px]">
+                  {formatDimension(room?.ceilingHeightMm ?? 2743, specs.unit, 0)} Ceil
+                </span>
+              </button>
+
               <div className="relative">
                 <button
                   type="button"
@@ -1699,6 +1808,54 @@ export function Viewer3DTab({
                       )}
                     </div>
 
+                    {/* Crown Molding Quick Switcher */}
+                    <div className="border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+                          Crown Molding
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStylePopoverOpen(false);
+                            setRoomDimsOpen(true);
+                          }}
+                          className="text-[10px] font-bold text-zinc-600 underline hover:text-zinc-950 dark:text-zinc-400"
+                        >
+                          Run to Ceiling
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {CROWN_MOLDING_OPTIONS.map((cm) => {
+                          const active = (specs.crownMoldingStyle ?? 'none') === cm.id;
+                          return (
+                            <button
+                              key={cm.id}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSpecs?.({
+                                  crownMoldingStyle: cm.id,
+                                  crownMoldingHeightMm:
+                                    cm.id === 'none'
+                                      ? 0
+                                      : specs.crownMoldingHeightMm > 0
+                                        ? specs.crownMoldingHeightMm
+                                        : cm.defaultHeightMm,
+                                })
+                              }
+                              className={`min-h-7 rounded border px-2 text-left text-[10px] font-bold transition ${
+                                active
+                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                  : 'border-zinc-300 bg-zinc-50 text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                              }`}
+                            >
+                              {cm.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="flex items-center justify-between border-t border-zinc-200 pt-2 dark:border-zinc-800">
                       <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold">
                         <input
@@ -1709,7 +1866,7 @@ export function Viewer3DTab({
                           }
                           className="h-4 w-4 accent-zinc-900"
                         />
-                        Faux-Inset Flush Trim
+                        Flush Inset Trim Ends
                       </label>
                       <button
                         type="button"
@@ -1827,7 +1984,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -1891,47 +2048,65 @@ export function Viewer3DTab({
                     position={[wp.originXMm * S, 0, liveOriginZMm * S]}
                     rotation={[0, wp.rotationY, 0]}
                   >
-                    {/* Architectural Wall Plane & End-of-Wall Guides (or Parallel Island Track + Perpendicular Alleyway Guide) */}
-                    {!wp.isIsland ? (
-                      <group>
-                        <mesh
-                          position={[(wp.wall.lengthMm / 2) * S, 1.35, -0.015]}
-                          receiveShadow
-                        >
-                          <planeGeometry args={[wp.wall.lengthMm * S, 2.7]} />
-                          <meshStandardMaterial
-                            color={
-                              isDragWall
-                                ? '#e9eee9'
-                                : activeCabinetWall.id === wp.wall.id
-                                  ? '#ecebe6'
-                                  : '#e5e4de'
-                            }
-                            roughness={0.95}
-                          />
-                        </mesh>
-                        <mesh position={[0, 1.35, -0.006]}>
-                          <boxGeometry args={[0.008, 2.7, 0.012]} />
-                          <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
-                        </mesh>
-                        <mesh position={[wp.wall.lengthMm * S, 1.35, -0.006]}>
-                          <boxGeometry args={[0.008, 2.7, 0.012]} />
-                          <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
-                        </mesh>
-                        {/* Architectural Windows on this Perimeter Wall */}
-                        {(wp.wall.windows ?? []).map((win) => (
-                          <Window3DModel
-                            key={win.id}
-                            win={win}
-                            clayMode={clayMode}
-                            onSelect={() => {
-                              setArchModalTab('windows');
-                              setArchModalOpen(true);
-                            }}
-                          />
-                        ))}
-                      </group>
-                    ) : (
+                    {/* Architectural Wall Plane at EXACT room.ceilingHeightMm + Ceiling Trim Guide */}
+                    {!wp.isIsland ? (() => {
+                      const ceilM = (room?.ceilingHeightMm ?? 2743) * S;
+                      return (
+                        <group>
+                          <mesh
+                            position={[(wp.wall.lengthMm / 2) * S, ceilM / 2, -0.015]}
+                            receiveShadow
+                          >
+                            <planeGeometry args={[wp.wall.lengthMm * S, ceilM]} />
+                            <meshStandardMaterial
+                              color={
+                                isDragWall
+                                  ? '#e9eee9'
+                                  : activeCabinetWall.id === wp.wall.id
+                                    ? '#ecebe6'
+                                    : '#e5e4de'
+                              }
+                              roughness={0.95}
+                            />
+                          </mesh>
+                          {/* Left & Right Wall Boundary Bars */}
+                          <mesh position={[0, ceilM / 2, -0.006]}>
+                            <boxGeometry args={[0.008, ceilM, 0.012]} />
+                            <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
+                          </mesh>
+                          <mesh position={[wp.wall.lengthMm * S, ceilM / 2, -0.006]}>
+                            <boxGeometry args={[0.008, ceilM, 0.012]} />
+                            <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
+                          </mesh>
+                          {/* Crisp Architectural Ceiling Height Reference Line */}
+                          <mesh position={[(wp.wall.lengthMm / 2) * S, ceilM, 0.14]}>
+                            <boxGeometry args={[wp.wall.lengthMm * S, 0.012, 0.3]} />
+                            <meshStandardMaterial
+                              color="#e4e4e7"
+                              transparent
+                              opacity={0.45}
+                              roughness={0.9}
+                            />
+                          </mesh>
+                          <mesh position={[(wp.wall.lengthMm / 2) * S, ceilM, -0.005]}>
+                            <boxGeometry args={[wp.wall.lengthMm * S, 0.01, 0.016]} />
+                            <meshBasicMaterial color="#52525b" />
+                          </mesh>
+                          {/* Architectural Windows on this Perimeter Wall */}
+                          {(wp.wall.windows ?? []).map((win) => (
+                            <Window3DModel
+                              key={win.id}
+                              win={win}
+                              clayMode={clayMode}
+                              onSelect={() => {
+                                setArchModalTab('windows');
+                                setArchModalOpen(true);
+                              }}
+                            />
+                          ))}
+                        </group>
+                      );
+                    })() : (
                       <group>
                         {/* Parallel Island Floor Runway Track */}
                         <mesh
@@ -2008,6 +2183,26 @@ export function Viewer3DTab({
                           ? activeDrag.previewX
                           : (b.cabinet.position?.x ?? 0) + (exploded ? idx * 140 : 0);
 
+                      const thisTopY =
+                        (b.cabinet.type === 'wall'
+                          ? b.cabinet.position?.y > 0
+                            ? b.cabinet.position.y
+                            : DEFAULT_WALL_CABINET_ELEVATION_MM
+                          : 0) + b.cabinet.height;
+                      const thisSpanEnd = (b.cabinet.position?.x ?? 0) + getCabinetTotalWidthMm(b.cabinet);
+                      const hasCabinetAbove =
+                        b.cabinet.type === 'wall' &&
+                        wallBuilds.some((other) => {
+                          if (other.cabinet.id === b.cabinet.id || other.cabinet.type !== 'wall') {
+                            return false;
+                          }
+                          const oY = other.cabinet.position?.y ?? 0;
+                          const oStart = other.cabinet.position?.x ?? 0;
+                          const oEnd = oStart + getCabinetTotalWidthMm(other.cabinet);
+                          const overlapsX = oStart < thisSpanEnd - 10 && oEnd > (b.cabinet.position?.x ?? 0) + 10;
+                          return overlapsX && oY >= thisTopY - 20;
+                        });
+
                       return (
                         <Cabinet3DModel
                           key={b.cabinet.id}
@@ -2019,6 +2214,7 @@ export function Viewer3DTab({
                           isColliding={collidingCabinetIds.has(b.cabinet.id)}
                           isDragging={isThisDragged}
                           isSwapTarget={isThisSwapTarget}
+                          hasCabinetAbove={hasCabinetAbove}
                           selected={activeBuild?.cabinet.id === b.cabinet.id}
                           selectedPartId={selectedPart?.partId ?? null}
                           hideDoors={hideDoors}
@@ -2257,6 +2453,8 @@ export function Viewer3DTab({
           onDeleteCabinet={handleDeleteCabinet}
           onOptimizeWall={handleOptimizeWall}
           onApplyTrimQuickFix={handleApplyTrimQuickFix}
+          onExtendToCeiling={handleExtendSingleToCeiling}
+          onOpenRoomDimensions={() => setRoomDimsOpen(true)}
           onOpenLightingBlueprint={() => {
             setArchModalTab('lighting');
             setArchModalOpen(true);
@@ -2308,6 +2506,20 @@ export function Viewer3DTab({
           onSaveWallWindows={handleSaveWallWindows}
           onAddFloatingShelf={handleAddFromLibrary}
           onBatchAddUnderCabLed={handleBatchAddUnderCabLed}
+        />
+      )}
+
+      {/* Room Dimensions, Ceiling Height, Crown Molding & Run-to-Ceiling Studio */}
+      {room && (
+        <RoomDimensionsModal
+          open={roomDimsOpen}
+          onClose={() => setRoomDimsOpen(false)}
+          room={room}
+          cabinets={cabinets}
+          specs={specs}
+          onUpdateSpecs={onUpdateSpecs}
+          onSaveRoomDimensions={handleSaveRoomDimensions}
+          onRunToCeiling={handleRunCabinetsToCeiling}
         />
       )}
     </div>

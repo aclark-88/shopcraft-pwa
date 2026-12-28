@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
+  ArrowUpToLine,
   CheckCircle2,
   Copy,
   ShieldCheck,
@@ -80,6 +81,8 @@ interface StudioRightInspectorProps {
     patch: Partial<Cabinet>,
     actionLabel: string,
   ) => Promise<void>;
+  onExtendToCeiling: (cab: Cabinet) => Promise<void>;
+  onOpenRoomDimensions: () => void;
   onOpenLightingBlueprint: () => void;
 }
 
@@ -105,6 +108,8 @@ export function StudioRightInspector({
   onDeleteCabinet,
   onOptimizeWall,
   onApplyTrimQuickFix,
+  onExtendToCeiling,
+  onOpenRoomDimensions,
   onOpenLightingBlueprint,
 }: StudioRightInspectorProps) {
   const cab = activeBuild?.cabinet;
@@ -375,6 +380,29 @@ export function StudioRightInspector({
                     )
                   }
                 />
+              )}
+
+              {/* Quick Run-to-Ceiling & Crown Shortcut for Uppers & Tall Cabinets */}
+              {(cab.type === 'wall' ||
+                cab.type === 'tall' ||
+                cab.type === 'appliance_cabinet') && (
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void onExtendToCeiling(cab)}
+                    className="flex min-h-8 flex-1 items-center justify-center gap-1 rounded border border-zinc-900 bg-zinc-50 px-2 text-[10px] font-bold text-zinc-900 hover:bg-zinc-900 hover:text-white dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
+                  >
+                    <ArrowUpToLine className="h-3.5 w-3.5" />
+                    Extend to Ceiling
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenRoomDimensions}
+                    className="min-h-8 rounded border border-zinc-300 bg-white px-2.5 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                  >
+                    Crown / Stack
+                  </button>
+                </div>
               )}
 
               {/* Perpendicular Island Alleyway (only when an island item is selected) */}

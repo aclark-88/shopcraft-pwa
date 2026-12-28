@@ -12,6 +12,7 @@ import {
   parseApplianceOfflineFallback,
 } from '../applianceService';
 import { calculateProjectLightingBom, getCabinetLedGrooves } from '../lightingEngine';
+import { buildRunToCeilingUpdates, calculateCeilingRunPlan } from '../ceilingEngine';
 import { calculateDragDropX, detectWallCollisions } from '../layoutEngine';
 import { analyzeRoomTrimAndEnds } from '../trimAdvisor';
 import type { Cabinet } from '../../types/cabinet';
@@ -84,7 +85,8 @@ describe('Standard Kitchen Cabinet Library & Auto-Math Customizer', () => {
     const fauxRails = build.parts.find((p) => p.id.includes('faux-inset-base-rails'));
     expect(endStiles).toBeDefined();
     expect(endPanel).toBeDefined();
-    expect(fauxRails).toBeDefined();
+    // Real-world frameless base cabinets never have fake floating rails sticking into countertops
+    expect(fauxRails).toBeUndefined();
     expect(endStiles!.length).toBe(768); // matches boxHeight
     // Faux-Inset end panel width extends flush with closed doors: 610 + 19 + 2 = 631mm
     const endFront = build.shakerFronts.find((f) => f.id === 'end-shaker-right')!;
@@ -320,5 +322,51 @@ describe('Panel-Ready Appliances, Home Depot/Lowes URL Parser & Door Style Modes
       drop.x + upper.width <= win.xMm - win.casingWidthMm + 0.5 ||
         drop.x >= win.xMm + win.widthMm + win.casingWidthMm - 0.5,
     ).toBe(true);
+  });
+
+  it('omits unrealistic floating face-frame rails on uppers and plans 8ft single vs 9ft stacked ceiling runs', () => {
+    const wallPreset = CABINET_CATALOG.find((p) => p.category === 'wall')!;
+    const upper = buildCabinetFromCatalog({
+      preset: wallPreset,
+      roomId: 'room-1',
+      wallId: 'w1',
+      label: 'W1',
+      widthMm: 762,
+      heightMm: 928,
+      depthMm: 330,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    const built = buildCabinet(upper, DEFAULT_SHOP_SPECS);
+    // Zero fake floating face-frame top/bottom rails around doors!
+    expect(built.parts.some((p) => p.id.includes('faux-inset-top-rail'))).toBe(false);
+    expect(built.parts.some((p) => p.id.includes('faux-inset-bottom-rail'))).toBe(false);
+    // Real crown starter riser IS emitted when crown molding is active
+    expect(built.parts.some((p) => p.id.endsWith('-crown-riser'))).toBe(true);
+
+    // 8ft ceiling -> recommends single tall upper; 9ft ceiling -> recommends stacked transom uppers!
+    const plan8 = calculateCeilingRunPlan(2438, DEFAULT_SHOP_SPECS);
+    const plan9 = calculateCeilingRunPlan(2743, DEFAULT_SHOP_SPECS);
+    expect(plan8.recommendedMode).toBe('single_tall_upper');
+    expect(plan9.recommendedMode).toBe('stacked_transom_uppers');
+
+    const res9 = buildRunToCeilingUpdates({
+      room: {
+        id: 'room-1',
+        projectId: 'p1',
+        name: 'Kitchen',
+        ceilingHeightMm: 2743,
+        walls: [{ id: 'w1', name: 'Main Wall', lengthMm: 3600 }],
+        updatedAt: Date.now(),
+      },
+      cabinets: [upper],
+      specs: DEFAULT_SHOP_SPECS,
+      mode: 'stacked_transom_uppers',
+      glassBacklitTransoms: true,
+    });
+    expect(res9.newTransomCabinets).toHaveLength(1);
+    expect(res9.newTransomCabinets[0].lightingConfig?.glassDoorInsert).toBe(true);
+    expect(res9.newTransomCabinets[0].position.y).toBe(1372 + 928);
   });
 });

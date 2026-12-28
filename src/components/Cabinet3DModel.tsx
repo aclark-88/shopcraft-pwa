@@ -97,6 +97,8 @@ interface Cabinet3DModelProps {
   isDragging?: boolean;
   /** True when another dragged cabinet is hovering this cabinet to swap places */
   isSwapTarget?: boolean;
+  /** True when another cabinet (e.g. a stacked transom upper) sits directly on top of this unit */
+  hasCabinetAbove?: boolean;
   selected: boolean;
   selectedPartId: string | null;
   hideDoors: boolean;
@@ -124,6 +126,8 @@ interface BoxPartProps {
   pos: [number, number, number];
   size: [number, number, number];
   color: string;
+  /** True when another cabinet (e.g. a stacked transom upper) sits directly on top of this unit */
+  hasCabinetAbove?: boolean;
   selected: boolean;
   edgeColor?: string;
   map?: THREE.Texture | null;
@@ -184,6 +188,8 @@ function PolygonSlab({
   yBottomMm: number;
   thicknessMm: number;
   color: string;
+  /** True when another cabinet (e.g. a stacked transom upper) sits directly on top of this unit */
+  hasCabinetAbove?: boolean;
   selected: boolean;
   edgeColor?: string;
   onClick: (e: ThreeEvent<MouseEvent>) => void;
@@ -289,101 +295,56 @@ function ShakerPanel3D({
   }
 
   const isInsetLike = doorStyle === 'inset' || doorStyle === 'beaded_inset';
-  const frameInset = isInsetLike ? 14 : 0; // visual surrounding frame border for inset styles
-  const doorW = Math.max(40, width - frameInset * 2);
-  const doorH = Math.max(40, height - frameInset * 2);
+  const doorW = Math.max(40, width);
+  const doorH = Math.max(40, height);
   const effStile = Math.min(stileWidth, doorW * 0.32);
   const effRail = Math.min(railWidth, doorH * 0.32);
   const innerW = Math.max(10, doorW - 2 * effStile);
   const innerH = Math.max(10, doorH - 2 * effRail);
-  const doorZ = isInsetLike ? centerZ - 1.5 : centerZ;
+  // Real inset doors sit cleanly recessed 2mm back inside the flush carcass/end-panel plane — NEVER wrapped in a fake per-door picture frame!
+  const doorZ = isInsetLike ? centerZ - 2.5 : centerZ;
 
   return (
     <group>
-      {/* Surrounding Flush Face Frame (Inset / Beaded Inset styles) */}
-      {isInsetLike && (
+      {/* Subtle 3D Quarter-Round Inner Bead Profile on Beaded Inset doors (real beaded inner edge, no fake outer box!) */}
+      {doorStyle === 'beaded_inset' && (
         <group>
           <BoxPart
-            id={`${idPrefix}-if-l`}
-            pos={[centerX - width / 2 + frameInset / 2, centerY, centerZ]}
-            size={[frameInset, height, thickness]}
-            color={colorFrame}
-            map={woodMap}
+            id={`${idPrefix}-bead-l`}
+            pos={[centerX - innerW / 2 + 2.5, centerY, doorZ + thickness / 2 - 2.5]}
+            size={[5, innerH, 5]}
+            color={colorPanel}
             roughness={roughness}
             selected={isSel}
             onClick={onSelect}
           />
           <BoxPart
-            id={`${idPrefix}-if-r`}
-            pos={[centerX + width / 2 - frameInset / 2, centerY, centerZ]}
-            size={[frameInset, height, thickness]}
-            color={colorFrame}
-            map={woodMap}
+            id={`${idPrefix}-bead-r`}
+            pos={[centerX + innerW / 2 - 2.5, centerY, doorZ + thickness / 2 - 2.5]}
+            size={[5, innerH, 5]}
+            color={colorPanel}
             roughness={roughness}
             selected={isSel}
             onClick={onSelect}
           />
           <BoxPart
-            id={`${idPrefix}-if-t`}
-            pos={[centerX, centerY + height / 2 - frameInset / 2, centerZ]}
-            size={[width - frameInset * 2, frameInset, thickness]}
-            color={colorFrame}
-            map={woodMap}
+            id={`${idPrefix}-bead-t`}
+            pos={[centerX, centerY + innerH / 2 - 2.5, doorZ + thickness / 2 - 2.5]}
+            size={[innerW, 5, 5]}
+            color={colorPanel}
             roughness={roughness}
             selected={isSel}
             onClick={onSelect}
           />
           <BoxPart
-            id={`${idPrefix}-if-b`}
-            pos={[centerX, centerY - height / 2 + frameInset / 2, centerZ]}
-            size={[width - frameInset * 2, frameInset, thickness]}
-            color={colorFrame}
-            map={woodMap}
+            id={`${idPrefix}-bead-b`}
+            pos={[centerX, centerY - innerH / 2 + 2.5, doorZ + thickness / 2 - 2.5]}
+            size={[innerW, 5, 5]}
+            color={colorPanel}
             roughness={roughness}
             selected={isSel}
             onClick={onSelect}
           />
-          {/* Quarter-Round Beaded Inset Inner Molding Ring */}
-          {doorStyle === 'beaded_inset' && (
-            <>
-              <BoxPart
-                id={`${idPrefix}-bead-l`}
-                pos={[centerX - doorW / 2 - 2.5, centerY, centerZ + thickness / 2 - 3]}
-                size={[5, doorH + 4, 6]}
-                color={colorPanel}
-                roughness={roughness}
-                selected={isSel}
-                onClick={onSelect}
-              />
-              <BoxPart
-                id={`${idPrefix}-bead-r`}
-                pos={[centerX + doorW / 2 + 2.5, centerY, centerZ + thickness / 2 - 3]}
-                size={[5, doorH + 4, 6]}
-                color={colorPanel}
-                roughness={roughness}
-                selected={isSel}
-                onClick={onSelect}
-              />
-              <BoxPart
-                id={`${idPrefix}-bead-t`}
-                pos={[centerX, centerY + doorH / 2 + 2.5, centerZ + thickness / 2 - 3]}
-                size={[doorW + 4, 5, 6]}
-                color={colorPanel}
-                roughness={roughness}
-                selected={isSel}
-                onClick={onSelect}
-              />
-              <BoxPart
-                id={`${idPrefix}-bead-b`}
-                pos={[centerX, centerY - doorH / 2 - 2.5, centerZ + thickness / 2 - 3]}
-                size={[doorW + 4, 5, 6]}
-                color={colorPanel}
-                roughness={roughness}
-                selected={isSel}
-                onClick={onSelect}
-              />
-            </>
-          )}
         </group>
       )}
 
@@ -471,6 +432,7 @@ export function Cabinet3DModel({
   isColliding = false,
   isDragging = false,
   isSwapTarget = false,
+  hasCabinetAbove = false,
   selected,
   selectedPartId,
   hideDoors,
@@ -1406,9 +1368,16 @@ export function Cabinet3DModel({
           const skinZShift = faux ? (specs.shakerThickness + bumper) / 2 : 0;
           const railFrontZ = D / 2 + specs.shakerThickness / 2 + bumper + ex * 1.65;
           const spanCenterX = (rightFiller - leftFiller) / 2;
-          const upperTopH = specs.fauxInsetUpperTopRailHeight ?? 38;
-          const upperBotH = specs.fauxInsetUpperBottomRailHeight ?? 38;
-          const baseRailH = specs.fauxInsetBaseRailHeight ?? 22;
+          const crownStyle = specs.crownMoldingStyle ?? 'none';
+          const crownH = specs.crownMoldingHeightMm ?? 76;
+          const showCrown =
+            !hideDoors &&
+            !hasCabinetAbove &&
+            crownStyle !== 'none' &&
+            crownH > 0 &&
+            (isWall || cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet');
+          const crownTopY = boxBottomY + boxH + ex * 0.55;
+          const crownSideDepth = D + specs.shakerThickness + bumper;
 
           return (
             <>
@@ -1515,83 +1484,158 @@ export function Cabinet3DModel({
                 </group>
               )}
 
-              {/* Faux-Inset Horizontal Flush Frame Rails (enclose frameless doors in a crisp 4-sided inset frame) */}
-              {faux && !hideDoors && isWall && (
-                <group>
-                  {upperTopH > 0 && (
-                    <BoxPart
-                      id={`${cabinet.id}-faux-inset-top-rail`}
-                      pos={[spanCenterX, boxBottomY + boxH + upperTopH / 2, railFrontZ]}
-                      size={[totalSpanW, upperTopH, specs.shakerThickness]}
-                      color={shakerFrameColor}
-                      edgeColor={edgeTint}
-                      selected={selectedPartId === `${cabinet.id}-faux-inset-top-rail`}
-                      onClick={makeClick(
-                        `${cabinet.id}-faux-inset-top-rail`,
-                        'Faux-Inset Flush Top Frame / Crown Starter Rail',
-                        totalSpanW,
-                        upperTopH,
-                        specs.shakerThickness,
-                      )}
-                    />
-                  )}
-                  {upperBotH > 0 && (
-                    <BoxPart
-                      id={`${cabinet.id}-faux-inset-bottom-rail`}
-                      pos={[spanCenterX, boxBottomY - upperBotH / 2, railFrontZ]}
-                      size={[totalSpanW, upperBotH, specs.shakerThickness]}
-                      color={shakerFrameColor}
-                      edgeColor={edgeTint}
-                      selected={selectedPartId === `${cabinet.id}-faux-inset-bottom-rail`}
-                      onClick={makeClick(
-                        `${cabinet.id}-faux-inset-bottom-rail`,
-                        'Faux-Inset Flush Bottom Light / Frame Rail',
-                        totalSpanW,
-                        upperBotH,
-                        specs.shakerThickness,
-                      )}
-                    />
-                  )}
-                </group>
-              )}
+              {/* Real-World 3D Architectural Crown Molding (Top of Upper & Tall Cabinets Only!) */}
+              {showCrown && (() => {
+                const riserH =
+                  crownStyle === 'shaker_fascia'
+                    ? crownH
+                    : Math.min(48, Math.max(24, crownH * 0.34));
+                const moldingH = Math.max(24, crownH - riserH);
+                const proj =
+                  crownStyle === 'traditional_stepped'
+                    ? 66
+                    : crownStyle === 'modern_cove'
+                      ? 46
+                      : 14;
+                const crownLeftX = -W / 2 - leftFiller;
+                const crownRightX = W / 2 + rightFiller;
 
-              {faux && !hideDoors && !isWall && baseRailH > 0 && (
-                <group>
-                  {/* Flush Bottom Frame Valance Rail (just above recessed toe-kick) */}
-                  <BoxPart
-                    id={`${cabinet.id}-faux-inset-base-rails`}
-                    pos={[spanCenterX, boxBottomY - baseRailH / 2, railFrontZ]}
-                    size={[totalSpanW, baseRailH, specs.shakerThickness]}
-                    color={shakerFrameColor}
-                    edgeColor={edgeTint}
-                    selected={selectedPartId === `${cabinet.id}-faux-inset-base-rails`}
-                    onClick={makeClick(
-                      `${cabinet.id}-faux-inset-base-rails`,
-                      'Faux-Inset Flush Bottom Frame Valance Rail',
-                      totalSpanW,
-                      baseRailH,
-                      specs.shakerThickness,
-                    )}
-                  />
-                  {/* Flush Top Counter Sub-Rail on base units */}
-                  {cabinet.type !== 'tall' && cabinet.type !== 'appliance_cabinet' && (
+                return (
+                  <group>
+                    {/* Flush Starter Riser / Ceiling Fascia (Clears Door Swing!) */}
                     <BoxPart
-                      id={`${cabinet.id}-faux-inset-base-rails-top`}
-                      pos={[spanCenterX, boxBottomY + boxH + baseRailH / 2, railFrontZ]}
-                      size={[totalSpanW, baseRailH, specs.shakerThickness]}
+                      id={`${cabinet.id}-crown-riser`}
+                      pos={[spanCenterX, crownTopY + riserH / 2, railFrontZ]}
+                      size={[totalSpanW, riserH, specs.shakerThickness]}
                       color={shakerFrameColor}
+                      map={frontWoodMap}
+                      roughness={frontRoughness}
                       edgeColor={edgeTint}
-                      selected={selectedPartId === `${cabinet.id}-faux-inset-base-rails`}
+                      selected={selectedPartId === `${cabinet.id}-crown-riser`}
                       onClick={makeClick(
-                        `${cabinet.id}-faux-inset-base-rails`,
-                        'Faux-Inset Flush Top Frame Sub-Rail',
+                        `${cabinet.id}-crown-riser`,
+                        crownStyle === 'shaker_fascia'
+                          ? 'Shaker Ceiling Fascia / Riser'
+                          : 'Crown Starter Riser Cleat',
                         totalSpanW,
-                        baseRailH,
+                        riserH,
                         specs.shakerThickness,
                       )}
                     />
+                    {/* Side Return Risers (Wrap Exposed Left/Right Ends Cleanly!) */}
+                    <BoxPart
+                      id={`${cabinet.id}-crown-riser-side-l`}
+                      pos={[crownLeftX + specs.shakerThickness / 2, crownTopY + riserH / 2, (specs.shakerThickness + bumper) / 2]}
+                      size={[specs.shakerThickness, riserH, crownSideDepth]}
+                      color={shakerFrameColor}
+                      map={frontWoodMap}
+                      roughness={frontRoughness}
+                      edgeColor={edgeTint}
+                      selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                      onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Side Return (L)', crownSideDepth, riserH, specs.shakerThickness)}
+                    />
+                    <BoxPart
+                      id={`${cabinet.id}-crown-riser-side-r`}
+                      pos={[crownRightX - specs.shakerThickness / 2, crownTopY + riserH / 2, (specs.shakerThickness + bumper) / 2]}
+                      size={[specs.shakerThickness, riserH, crownSideDepth]}
+                      color={shakerFrameColor}
+                      map={frontWoodMap}
+                      roughness={frontRoughness}
+                      edgeColor={edgeTint}
+                      selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                      onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Side Return (R)', crownSideDepth, riserH, specs.shakerThickness)}
+                    />
+
+                    {/* Shaker Fascia Subtle Architectural Top Cap */}
+                    {crownStyle === 'shaker_fascia' && (
+                      <BoxPart
+                        id={`${cabinet.id}-crown-cap`}
+                        pos={[spanCenterX, crownTopY + crownH - 9, railFrontZ + proj / 2]}
+                        size={[totalSpanW + 6, 18, specs.shakerThickness + proj]}
+                        color={shakerFrameColor}
+                        map={frontWoodMap}
+                        roughness={frontRoughness}
+                        edgeColor={edgeTint}
+                        selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                        onClick={makeClick(`${cabinet.id}-crown-riser`, 'Shaker Crown Cap Molding', totalSpanW, 18, specs.shakerThickness + proj)}
+                      />
+                    )}
+
+                    {/* Modern Cove & Traditional 3-Piece Stepped Angled Crown Profiles */}
+                    {(crownStyle === 'modern_cove' || crownStyle === 'traditional_stepped') && (
+                      <>
+                        {/* Lower Step / Cove Bed Molding */}
+                        <BoxPart
+                          id={`${cabinet.id}-crown-bed`}
+                          pos={[spanCenterX, crownTopY + riserH + moldingH * 0.28, railFrontZ + proj * 0.35]}
+                          size={[totalSpanW + proj * 0.4, moldingH * 0.56, specs.shakerThickness + proj * 0.55]}
+                          color={shakerFrameColor}
+                          map={frontWoodMap}
+                          roughness={frontRoughness}
+                          edgeColor={edgeTint}
+                          selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                          onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Cove Molding', totalSpanW, crownH, proj)}
+                        />
+                        {/* Upper Projecting Architectural Crown Cap */}
+                        <BoxPart
+                          id={`${cabinet.id}-crown-upper`}
+                          pos={[spanCenterX, crownTopY + riserH + moldingH * 0.78, railFrontZ + proj * 0.62]}
+                          size={[totalSpanW + proj * 0.85, moldingH * 0.44, specs.shakerThickness + proj * 0.75]}
+                          color={shakerFrameColor}
+                          map={frontWoodMap}
+                          roughness={frontRoughness}
+                          edgeColor={edgeTint}
+                          selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                          onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Top Cap', totalSpanW, crownH, proj)}
+                        />
+                        {/* Mitered Left & Right Side Crown Returns */}
+                        <BoxPart
+                          id={`${cabinet.id}-crown-ret-l`}
+                          pos={[crownLeftX - proj * 0.22, crownTopY + riserH + moldingH / 2, (specs.shakerThickness + bumper + proj * 0.5) / 2]}
+                          size={[proj * 0.65, moldingH, crownSideDepth + proj * 0.6]}
+                          color={shakerFrameColor}
+                          map={frontWoodMap}
+                          roughness={frontRoughness}
+                          edgeColor={edgeTint}
+                          selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                          onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Return (L)', crownSideDepth, moldingH, proj)}
+                        />
+                        <BoxPart
+                          id={`${cabinet.id}-crown-ret-r`}
+                          pos={[crownRightX + proj * 0.22, crownTopY + riserH + moldingH / 2, (specs.shakerThickness + bumper + proj * 0.5) / 2]}
+                          size={[proj * 0.65, moldingH, crownSideDepth + proj * 0.6]}
+                          color={shakerFrameColor}
+                          map={frontWoodMap}
+                          roughness={frontRoughness}
+                          edgeColor={edgeTint}
+                          selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                          onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Return (R)', crownSideDepth, moldingH, proj)}
+                        />
+                      </>
+                    )}
+                  </group>
+                );
+              })()}
+
+              {/* Optional Under-Cabinet Light Rail (ONLY when explicitly toggled ON — never floating on bare doors!) */}
+              {!hideDoors && isWall && Boolean(specs.showUnderCabLightRail) && (
+                <BoxPart
+                  id={`${cabinet.id}-under-cab-light-rail`}
+                  pos={[spanCenterX, boxBottomY - 14, D / 2 - 4]}
+                  size={[totalSpanW, 28, specs.shakerThickness]}
+                  color={shakerFrameColor}
+                  map={frontWoodMap}
+                  roughness={frontRoughness}
+                  edgeColor={edgeTint}
+                  selected={selectedPartId === `${cabinet.id}-under-cab-light-rail`}
+                  onClick={makeClick(
+                    `${cabinet.id}-under-cab-light-rail`,
+                    'Under-Cabinet Light Rail',
+                    totalSpanW,
+                    28,
+                    specs.shakerThickness,
                   )}
-                </group>
+                />
               )}
 
               {/* 3D Applied Decorative Shaker End Panels & 1/4" Veneer Skins (Pulled flush with closed doors!) */}

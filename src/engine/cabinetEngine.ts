@@ -426,83 +426,71 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       );
     }
 
-    // Faux-Inset Horizontal Flush Frame Rails (creates 4-sided inset face-frame illusion!)
-    if (specs.fauxInsetMode && cabinet.type !== 'undercounter_appliance_opening') {
-      if (cabinet.type === 'wall') {
-        const topRailH = specs.fauxInsetUpperTopRailHeight ?? 38;
-        const botRailH = specs.fauxInsetUpperBottomRailHeight ?? 38;
-        if (topRailH > 0) {
-          parts.push(
-            makePart({
-              id: `${cabinet.id}-faux-inset-top-rail`,
-              cabinetId: cabinet.id,
-              cabinetLabel: cabinet.label,
-              name: 'Faux-Inset Flush Top Frame / Crown Starter Rail',
-              category: 'filler_panel',
-              materialGroup: 'shaker_frame_hardwood',
-              materialLabel: `Faux-Inset Hardwood Trim (${specs.shakerThickness}mm)`,
-              length: totalSpanWithFillers,
-              width: topRailH,
-              thickness: specs.shakerThickness,
-              quantity: 1,
-              grainLocked: true,
-              millingNotes: [
-                `Mount flush with closed door faces (+${fauxPullForwardMm}mm forward of carcass) to form top inset frame bar & crown nailer`,
-              ],
-              finishTags: ['Faux-Inset Flush Trim'],
-            }),
-          );
-        }
-        if (botRailH > 0) {
-          parts.push(
-            makePart({
-              id: `${cabinet.id}-faux-inset-bottom-rail`,
-              cabinetId: cabinet.id,
-              cabinetLabel: cabinet.label,
-              name: 'Faux-Inset Flush Bottom Light / Frame Rail',
-              category: 'filler_panel',
-              materialGroup: 'shaker_frame_hardwood',
-              materialLabel: `Faux-Inset Hardwood Trim (${specs.shakerThickness}mm)`,
-              length: totalSpanWithFillers,
-              width: botRailH,
-              thickness: specs.shakerThickness,
-              quantity: 1,
-              grainLocked: true,
-              millingNotes: [
-                `Mount flush with closed door faces (+${fauxPullForwardMm}mm) — creates bottom inset frame bar & conceals LED strip lighting`,
-              ],
-              finishTags: ['Faux-Inset Flush Trim'],
-            }),
-          );
-        }
-      } else {
-        const baseRailH = specs.fauxInsetBaseRailHeight ?? 22;
-        if (baseRailH > 0) {
-          parts.push(
-            makePart({
-              id: `${cabinet.id}-faux-inset-base-rails`,
-              cabinetId: cabinet.id,
-              cabinetLabel: cabinet.label,
-              name:
-                cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet'
-                  ? 'Faux-Inset Flush Bottom Frame Valance Rail'
-                  : 'Faux-Inset Flush Top & Bottom Frame Rails',
-              category: 'filler_panel',
-              materialGroup: 'shaker_frame_hardwood',
-              materialLabel: `Faux-Inset Hardwood Trim (${specs.shakerThickness}mm)`,
-              length: totalSpanWithFillers,
-              width: baseRailH,
-              thickness: specs.shakerThickness,
-              quantity: cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet' ? 1 : 2,
-              grainLocked: true,
-              millingNotes: [
-                `Flush with closed door/drawer faces (+${fauxPullForwardMm}mm) — encloses frameless fronts in a crisp inset shadow frame`,
-              ],
-              finishTags: ['Faux-Inset Flush Trim'],
-            }),
-          );
-        }
-      }
+    // Real-World Architectural Crown Starter Riser & Optional Under-Cab Light Rail
+    // (Zero unrealistic floating face-frame bars around doors or colliding with countertops!)
+    const isUpperOrTall =
+      cabinet.type === 'wall' ||
+      cabinet.type === 'tall' ||
+      cabinet.type === 'appliance_cabinet';
+    if (
+      isUpperOrTall &&
+      specs.crownMoldingStyle &&
+      specs.crownMoldingStyle !== 'none' &&
+      (specs.crownMoldingHeightMm ?? 76) > 0
+    ) {
+      const crownH = specs.crownMoldingHeightMm ?? 76;
+      const riserH =
+        specs.crownMoldingStyle === 'shaker_fascia'
+          ? crownH
+          : roundMm(Math.min(50, Math.max(25, crownH * 0.35)));
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-crown-riser`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name:
+            specs.crownMoldingStyle === 'shaker_fascia'
+              ? 'Ceiling Scribe Fascia / Shaker Crown Riser'
+              : 'Crown Molding Starter Riser Cleat',
+          category: 'filler_panel',
+          materialGroup: 'shaker_frame_hardwood',
+          materialLabel: `Crown / Riser Trim (${specs.shakerThickness}mm)`,
+          length: totalSpanWithFillers,
+          width: riserH,
+          thickness: specs.shakerThickness,
+          quantity: 1,
+          grainLocked: true,
+          millingNotes: [
+            specs.crownMoldingStyle === 'shaker_fascia'
+              ? `Scribe top edge to ceiling contour; mount flush with closed doors (+${fauxPullForwardMm}mm)`
+              : `Mount atop carcass flush with door faces (+${fauxPullForwardMm}mm) so doors clear ${crownH}mm crown molding`,
+          ],
+          finishTags: ['Crown & Ceiling Trim'],
+        }),
+      );
+    }
+
+    if (cabinet.type === 'wall' && specs.showUnderCabLightRail) {
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-under-cab-light-rail`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Under-Cabinet Light Rail Molding',
+          category: 'filler_panel',
+          materialGroup: 'shaker_frame_hardwood',
+          materialLabel: `Light Rail Trim (${specs.shakerThickness}mm)`,
+          length: totalSpanWithFillers,
+          width: 28,
+          thickness: specs.shakerThickness,
+          quantity: 1,
+          grainLocked: true,
+          millingNotes: [
+            'Clean 1-1/8" under-cabinet light rail tucked cleanly under bottom deck (conceals surface/angled LED tape)',
+          ],
+          finishTags: ['Light Rail Trim'],
+        }),
+      );
     }
 
     // Applied Exposed End Treatments (Decorative 5-Piece Shaker End Panel or 1/4" Veneer Skin)
