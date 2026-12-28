@@ -55,6 +55,7 @@ export interface CabinetCatalogPreset {
       | 'feedingNicheConfig'
       | 'undercounterConfig'
       | 'customConfig'
+      | 'rangeHoodConfig'
       | 'adjacentToBacksplash'
       | 'notes'
     >
@@ -316,7 +317,42 @@ export const CABINET_CATALOG: CabinetCatalogPreset[] = [
     defaultDoorCount: 0,
     defaultShelfCount: 0,
     extraConfig: {
-      inductionConfig: { topZoneType: 'false_front', airflowClearanceHeight: 140 },
+      inductionConfig: { topZoneType: 'false_front', airflowClearanceHeight: 140, burnerCount: 5 },
+    },
+  },
+  {
+    id: 'std-range-hood',
+    code: 'HD36',
+    category: 'sink_appliance',
+    name: 'Custom Wood Vent Hood',
+    subtitle: '30"–42" shop-built wood canopy or stainless chimney hood (30" above cooktop)',
+    standardRef: 'NKBA 30" Cooktop Clearance',
+    type: 'range_hood',
+    defaultWidthMm: 914,
+    widthChoicesMm: [762, 914, 1067, 1219],
+    defaultHeightMm: 914,
+    heightChoicesMm: [
+      { label: '24" Under-Cab / Short', mm: 610 },
+      { label: '36" Canopy + Chimney', mm: 914 },
+      { label: '42" Tall Ceiling Chase', mm: 1067 },
+    ],
+    defaultDepthMm: 533,
+    depthChoicesMm: [
+      { label: '20" Chimney', mm: 508 },
+      { label: '21" Custom Wood', mm: 533 },
+      { label: '24" Pro Canopy', mm: 610 },
+    ],
+    defaultDrawerPattern: 'none',
+    allowedPatterns: ['none'],
+    defaultDoorCount: 0,
+    defaultShelfCount: 0,
+    extraConfig: {
+      rangeHoodConfig: {
+        style: 'custom_wood_shaker',
+        finish: 'matching_cabinet',
+        chimneyToCeiling: true,
+        insertCfm: 600,
+      },
     },
   },
   {
@@ -884,7 +920,7 @@ export function buildCabinetFromCatalog(params: {
     depth: roundMm(effectiveDepth),
     position: {
       x: 0,
-      y: isWall ? DEFAULT_WALL_CABINET_ELEVATION_MM : 0,
+      y: preset.type === 'range_hood' ? 1676 : isWall ? DEFAULT_WALL_CABINET_ELEVATION_MM : 0,
       z: 0,
       rotationY: 0,
     },

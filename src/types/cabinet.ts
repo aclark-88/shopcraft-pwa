@@ -10,7 +10,20 @@ export type CabinetType =
   | 'appliance_cabinet'
   | 'island_feeding_niche'
   | 'undercounter_appliance_opening'
-  | 'floating_shelf';
+  | 'floating_shelf'
+  | 'range_hood';
+
+export type RangeHoodStyle =
+  | 'custom_wood_shaker'
+  | 'stainless_chimney'
+  | 'under_cabinet_insert';
+
+export interface RangeHoodConfig {
+  style: RangeHoodStyle;
+  finish?: 'stainless' | 'matte_black' | 'matching_cabinet';
+  chimneyToCeiling?: boolean;
+  insertCfm?: number;
+}
 
 export type FloatingShelfConstruction = 'torsion_box' | 'solid_slab';
 export type FloatingShelfBracket = 'hidden_steel_rods' | 'hovr_cleat' | 'french_cleat';
@@ -25,6 +38,12 @@ export interface FloatingShelfConfig {
   lightingZone: ShelfLedZone;
   /** Groove setback in mm from front (for task) or back wall (for wall wash) */
   grooveSetbackMm?: number;
+  /** Straight wall shelf OR 90° mitered L-shaped corner floating shelf */
+  shape?: 'straight' | 'l_corner';
+  /** Return leg length (mm) along the perpendicular wall when shape === 'l_corner' */
+  returnLegLengthMm?: number;
+  /** Which end of the primary shelf turns 90° into the corner ('left' or 'right') */
+  cornerSide?: 'left' | 'right';
 }
 
 export type UnderCabinetLedMode = 'none' | 'front_task' | 'back_wash';
@@ -124,6 +143,10 @@ export interface InductionCooktopConfig {
   topZoneType: 'false_front' | 'shallow_drawer';
   /** Vertical clearance reserved from underside of countertop for induction airflow (mm) */
   airflowClearanceHeight: number;
+  /** 4-zone (30") or 5-zone (36") glass induction surface */
+  burnerCount?: 4 | 5;
+  /** Surface glass width in mm (defaults to standard 30" / 36" fitting cabinet) */
+  cooktopWidthMm?: number;
 }
 
 export type ApplianceCategory =
@@ -260,6 +283,7 @@ export interface Cabinet {
   undercounterConfig?: UndercounterApplianceConfig;
   customConfig?: CustomCabinetConfig;
   floatingShelfConfig?: FloatingShelfConfig;
+  rangeHoodConfig?: RangeHoodConfig;
   lightingConfig?: CabinetLightingConfig;
   notes?: string;
 }

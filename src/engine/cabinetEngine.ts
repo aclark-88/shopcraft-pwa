@@ -754,7 +754,128 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     };
   }
 
-  // --- Floating Shelf (Torsion Box or Solid Slab + Hidden Brackets + Integrated LED Groove) ---
+  // --- Range Vent Hood (Custom Wood Shaker Canopy OR Stainless Chimney / Under-Cab Insert) ---
+  if (cabinet.type === 'range_hood') {
+    const hCfg = cabinet.rangeHoodConfig ?? {
+      style: 'custom_wood_shaker',
+      finish: 'matching_cabinet',
+      chimneyToCeiling: true,
+      insertCfm: 600,
+    };
+
+    if (hCfg.style === 'custom_wood_shaker') {
+      const canopyH = roundMm(Math.min(cabinet.height * 0.55, 457));
+      const chimneyH = roundMm(Math.max(150, cabinet.height - canopyH));
+      const chimneyW = roundMm(Math.max(300, cabinet.width * 0.52));
+
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-hood-apron`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Custom Wood Hood — Front Apron / Canopy Panel',
+          category: 'shaker_front',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Veneer / Paint-Grade Ply (${T}mm)`,
+          length: cabinet.width,
+          width: canopyH,
+          thickness: T,
+          quantity: 1,
+          grainLocked: true,
+          edgeBanding: { length1: true, length2: false, width1: true, width2: true },
+          millingNotes: [
+            `Custom shop-built wood range hood canopy (fits ${hCfg.insertCfm ?? 600} CFM stainless blower insert inside)`,
+            `45° mitered or Domino-joined corners for seamless front return`,
+          ],
+          finishTags: ['Finished Range Hood'],
+        }),
+      );
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-hood-sides`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Custom Wood Hood — Canopy Side Cheeks',
+          category: 'carcass',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Veneer / Paint-Grade Ply (${T}mm)`,
+          length: cabinet.depth,
+          width: canopyH,
+          thickness: T,
+          quantity: 2,
+          grainLocked: true,
+          edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+          millingNotes: ['Taper upper front edge cleanly to meet chimney chase'],
+          finishTags: ['Finished Range Hood'],
+        }),
+      );
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-hood-chimney`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Custom Wood Hood — Upper Chimney Chase Front & Sides',
+          category: 'carcass',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Veneer / Paint-Grade Ply (${T}mm)`,
+          length: chimneyH,
+          width: chimneyW,
+          thickness: T,
+          quantity: 3,
+          grainLocked: true,
+          millingNotes: ['Removable magnetic/French-cleat front access panel for duct servicing'],
+          finishTags: ['Finished Range Hood'],
+        }),
+      );
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-hood-cleat`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Custom Wood Hood — Structural Wall French Cleat',
+          category: 'carcass',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${T}mm)`,
+          length: roundMm(Math.max(200, cabinet.width - 2 * T)),
+          width: 150,
+          thickness: T,
+          quantity: 2,
+          grainLocked: false,
+          millingNotes: ['Lag directly into wall studs (supports custom canopy + stainless blower insert)'],
+          finishTags: [],
+        }),
+      );
+    }
+
+    const totalEdge = roundMm(parts.reduce((s, p) => s + p.edgeBandingLinearMm * p.quantity, 0));
+    return {
+      cabinet,
+      hasCarcassBox: hCfg.style === 'custom_wood_shaker',
+      boxHeight: cabinet.height,
+      openingWidth: roundMm(Math.max(0, cabinet.width - 2 * T)),
+      interiorHeight: roundMm(Math.max(0, cabinet.height - 2 * T)),
+      interiorDepth: roundMm(Math.max(0, cabinet.depth - T)),
+      parts,
+      drawers: [],
+      shakerFronts: [],
+      calculatedDoorOverlay: 0,
+      hingeOverlayExceeded: false,
+      systemHoles: null,
+      hardware: {
+        hingesCount: 0,
+        hingePlatesCount: 0,
+        blumSlidesByLength: { 381: 0, 457: 0, 533: 0 },
+        blumSlideSeries: specs.blumSlideSeries,
+        shelfPinsCount: 0,
+        estimatedJoineryConnectors: hCfg.style === 'custom_wood_shaker' ? 16 : 0,
+        joineryMethod: cabinet.joineryMethod,
+        totalEdgeBandingLinearMm: totalEdge,
+      },
+      issues,
+    };
+  }
+
+  // --- Floating Shelf (Straight OR 90° L-Corner · Torsion Box or Solid Slab + Hidden Brackets + LED Groove) ---
   if (cabinet.type === 'floating_shelf') {
     const fCfg = cabinet.floatingShelfConfig ?? {
       construction: 'torsion_box',
@@ -764,9 +885,16 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     };
     const slabH = roundMm(Math.max(32, fCfg.shelfThicknessMm || cabinet.height || 50));
     const shelfGrooves = getCabinetLedGrooves(cabinet, specs);
+    const isLCorner = fCfg.shape === 'l_corner';
+    const returnLegLen = isLCorner ? roundMm(Math.max(250, fCfg.returnLegLengthMm ?? 610)) : 0;
     const ledNotes = shelfGrooves.map(
       (g) => `LED Groove (${g.zoneLabel}): ${g.shopMethod} · Setback ${g.setbackMm}mm ${g.setbackReference} · ${g.wireExitCallout}`,
     );
+    if (isLCorner) {
+      ledNotes.push(
+        `90° L-Corner Floating Shelf (${fCfg.cornerSide === 'left' ? 'Left' : 'Right'} return ${returnLegLen}mm): 45° miter inside corner with 2x Dominoes + concealed miter bolts`,
+      );
+    }
     const rodCount = Math.max(2, Math.ceil(cabinet.width / 406) + 1);
     const bracketNote =
       fCfg.bracketType === 'hovr_cleat'
@@ -865,6 +993,48 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
           finishTags: ['Finished Exposed Shelf'],
         }),
       );
+
+      if (isLCorner && returnLegLen > 0) {
+        parts.push(
+          makePart({
+            id: `${cabinet.id}-fs-corner-return-skins`,
+            cabinetId: cabinet.id,
+            cabinetLabel: cabinet.label,
+            name: '90° Corner Return Leg — Top & Bottom Skins',
+            category: 'carcass',
+            materialGroup: 'drawer_box_maple',
+            materialLabel: `1/2" Veneer Ply / Skin (${skinT}mm)`,
+            length: returnLegLen,
+            width: skinDepth,
+            thickness: skinT,
+            quantity: 2,
+            grainLocked: true,
+            millingNotes: [
+              `45° miter joint to primary shelf leg (${fCfg.cornerSide === 'left' ? 'Left' : 'Right'} corner return)`,
+              ...ledNotes,
+            ],
+            finishTags: ['Finished Exposed Shelf'],
+          }),
+        );
+        parts.push(
+          makePart({
+            id: `${cabinet.id}-fs-corner-return-wrap`,
+            cabinetId: cabinet.id,
+            cabinetLabel: cabinet.label,
+            name: '90° Corner Return Leg — Hardwood Front Band',
+            category: 'filler_panel',
+            materialGroup: 'shaker_frame_hardwood',
+            materialLabel: `Solid Hardwood Wrap (${wrapT}mm)`,
+            length: returnLegLen,
+            width: slabH,
+            thickness: wrapT,
+            quantity: 1,
+            grainLocked: true,
+            millingNotes: ['45° inside miter with primary shelf front face band'],
+            finishTags: ['Finished Exposed Shelf'],
+          }),
+        );
+      }
 
       parts.push(
         makePart({

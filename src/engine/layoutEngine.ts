@@ -26,7 +26,7 @@ export function isIslandWall(wall: RoomWall | undefined): boolean {
 }
 
 export function isElevatedWallUnit(cab: Pick<Cabinet, 'type'>): boolean {
-  return cab.type === 'wall' || cab.type === 'floating_shelf';
+  return cab.type === 'wall' || cab.type === 'floating_shelf' || cab.type === 'range_hood';
 }
 
 export function getWindowOuterBox(win: RoomWindow, wallId: string): CabinetBox3D {
@@ -81,6 +81,7 @@ export interface WallRunMetrics {
 }
 
 export const DEFAULT_WALL_CABINET_ELEVATION_MM = 1372; // 54" from finished floor
+export const DEFAULT_RANGE_HOOD_ELEVATION_MM = 1676; // 66" from floor (30" NKBA clearance above 36" counter)
 
 /**
  * Normalizes a cabinet's Y-axis rotation to clean 90° architectural increments (0, 90, 180, 270 degrees).
@@ -133,7 +134,13 @@ export function getCabinetLocalBox(cab: Cabinet): CabinetBox3D {
   const minX = roundMm(cab.position?.x ?? 0);
   const maxX = roundMm(minX + getCabinetTotalWidthMm(cab));
   const minY = isElevatedWallUnit(cab)
-    ? roundMm(cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM)
+    ? roundMm(
+        cab.position?.y > 0
+          ? cab.position.y
+          : cab.type === 'range_hood'
+            ? DEFAULT_RANGE_HOOD_ELEVATION_MM
+            : DEFAULT_WALL_CABINET_ELEVATION_MM,
+      )
     : roundMm(Math.max(0, cab.position?.y ?? 0));
   const effH =
     cab.type === 'floating_shelf'
@@ -1077,7 +1084,19 @@ export function calculateDragDropX(
       snapPoints.push({ x: roundMm(box.maxX), label: `Flush right of ${peer.label}` });
       snapPoints.push({ x: roundMm(box.minX - totalW), label: `Flush left of ${peer.label}` });
     } else if (isWallType) {
-      // Align wall upper cleanly with base cabinet edges below!
+      // Range hood snaps dead-center above any induction cooktop or slide-in range FIRST!
+      if (
+        cabinet.type === 'range_hood' &&
+        (peer.type === 'induction_cooktop_base' ||
+          peer.undercounterConfig?.applianceCategory === 'range')
+      ) {
+        const cookCenter = (box.minX + box.maxX) / 2;
+        snapPoints.push({
+          x: roundMm(cookCenter - totalW / 2),
+          label: `Centered over ${peer.name}`,
+        });
+      }
+      // Align wall upper / hood cleanly with base cabinet edges below!
       snapPoints.push({ x: roundMm(box.minX), label: `Aligned left with ${peer.label}` });
       snapPoints.push({
         x: roundMm(box.maxX - totalW),
@@ -1148,6 +1167,12 @@ export function calculateDragDropY(
     { y: roundMm(countertopHeightMm + 381), label: '15" backsplash gap' },
     { y: roundMm(countertopHeightMm + 457), label: '18" NKBA std gap' },
     { y: roundMm(countertopHeightMm + 508), label: '20" tall backsplash gap' },
+    ...(cabinet.type === 'range_hood'
+      ? [
+          { y: roundMm(countertopHeightMm + 762), label: '30" NKBA hood clearance (66")' },
+          { y: roundMm(countertopHeightMm + 914), label: '36" pro hood clearance (72")' },
+        ]
+      : []),
     {
       y: roundMm(Math.max(minY, ceilingHeightMm - crownReserveMm - cabinet.height)),
       label: crownReserveMm > 0 ? 'Flush below crown' : 'Flush to ceiling',
@@ -1185,6 +1210,96 @@ export function calculateDragDropY(
     return { y: Math.round(best.y), snapReason: best.label };
   }
   return { y: Math.round(clamped) };
+}
+
+export interface WindowDragDropResult {
+  xMm: number;
+  sillElevationMm: number;
+  snapReason?: string;
+}
+
+/**
+ * Auto-calculates snapped horizontal X and vertical sill elevation when dragging a 3D window
+ * along a perimeter wall:
+ * - Snaps horizontally to dead-center over any sink_base cabinet, wall center, or flush to upper cabinets.
+ * - Snaps vertically to 36" (counter-height), 42" (standard 6" backsplash), or 48" high sill.
+ */
+export function calculateWindowDragDrop(
+  win: RoomWindow,
+  rawXMm: number,
+  rawSillYMm: number,
+  wall: RoomWall,
+  wallCabinets: Cabinet[],
+  ceilingHeightMm = 2743,
+  snapThresholdMm = 45,
+): WindowDragDropResult {
+  const casing = Math.max(0, win.casingWidthMm ?? 89);
+  const minX = casing;
+  const maxX = Math.max(minX, roundMm(wall.lengthMm - win.widthMm - casing));
+  const clampedX = roundMm(Math.max(minX, Math.min(maxX, rawXMm)));
+
+  const minSillY = 600;
+  const maxSillY = Math.max(minSillY, roundMm(ceilingHeightMm - win.heightMm - casing - 20));
+  const clampedY = roundMm(Math.max(minSillY, Math.min(maxSillY, rawSillYMm)));
+
+  const xSnaps: { x: number; label: string }[] = [
+    { x: roundMm((wall.lengthMm - win.widthMm) / 2), label: 'Wall center' },
+  ];
+
+  for (const cab of wallCabinets) {
+    const box = getCabinetLocalBox(cab);
+    if (cab.type === 'sink_base') {
+      const sinkCenter = (box.minX + box.maxX) / 2;
+      xSnaps.push({
+        x: roundMm(sinkCenter - win.widthMm / 2),
+        label: `Centered over ${cab.name}`,
+      });
+    } else if (isElevatedWallUnit(cab)) {
+      xSnaps.push({ x: roundMm(box.maxX + casing), label: `Trim flush right of ${cab.label}` });
+      xSnaps.push({
+        x: roundMm(box.minX - win.widthMm - casing),
+        label: `Trim flush left of ${cab.label}`,
+      });
+    }
+  }
+
+  let bestX = clampedX;
+  let bestXReason: string | undefined;
+  let bestXDist = snapThresholdMm + 1;
+  for (const s of xSnaps) {
+    if (s.x < minX - 1 || s.x > maxX + 1) continue;
+    const d = Math.abs(s.x - clampedX);
+    if (d <= snapThresholdMm && d < bestXDist) {
+      bestXDist = d;
+      bestX = Math.round(Math.max(minX, Math.min(maxX, s.x)));
+      bestXReason = s.label;
+    }
+  }
+
+  const ySnaps: { y: number; label: string }[] = [
+    { y: 914, label: '36" counter-height sill' },
+    { y: 1067, label: '42" std sill (6" splash)' },
+    { y: 1219, label: '48" high sill' },
+  ];
+  let bestY = clampedY;
+  let bestYReason: string | undefined;
+  let bestYDist = 32;
+  for (const s of ySnaps) {
+    if (s.y < minSillY - 1 || s.y > maxSillY + 1) continue;
+    const d = Math.abs(s.y - clampedY);
+    if (d <= 30 && d < bestYDist) {
+      bestYDist = d;
+      bestY = s.y;
+      bestYReason = s.label;
+    }
+  }
+
+  const reasons = [bestXReason, bestYReason].filter(Boolean);
+  return {
+    xMm: Math.round(bestX),
+    sillElevationMm: Math.round(bestY),
+    snapReason: reasons.length > 0 ? reasons.join(' · ') : undefined,
+  };
 }
 
 /**

@@ -7,9 +7,12 @@ const S = 0.001;
 
 interface Window3DModelProps {
   win: RoomWindow;
+  wallId?: string;
   selected?: boolean;
+  isDragging?: boolean;
   clayMode?: boolean;
   onSelect?: (windowId: string) => void;
+  onPointerDownWindow?: (wallId: string, windowId: string, e: ThreeEvent<PointerEvent>) => void;
 }
 
 /**
@@ -18,13 +21,16 @@ interface Window3DModelProps {
  * - Outer perimeter casing trim (exact casingWidthMm used by collision engine)
  * - Projecting sill & apron
  * - Style mullions (Picture, Double-Hung, or Casement Pair)
- * Uses shared unit box geometry & cached materials to keep iPad WebGL frame times rock-solid.
+ * Supports direct 3D long-press / Drag-Mode drag-and-drop along the wall!
  */
 export const Window3DModel = memo(function Window3DModel({
   win,
+  wallId,
   selected = false,
+  isDragging = false,
   clayMode = false,
   onSelect,
+  onPointerDownWindow,
 }: Window3DModelProps) {
   const W = win.widthMm;
   const H = win.heightMm;
@@ -33,18 +39,34 @@ export const Window3DModel = memo(function Window3DModel({
   const centerX = win.xMm + W / 2;
   const centerY = sillY + H / 2;
 
-  const casingColor = selected ? '#18181b' : clayMode ? '#f4f4f5' : '#f8f7f4';
+  const casingColor = isDragging
+    ? '#059669'
+    : selected
+      ? '#18181b'
+      : clayMode
+        ? '#f4f4f5'
+        : '#f8f7f4';
   const sashColor = clayMode ? '#e4e4e7' : '#ffffff';
-  const glassColor = clayMode ? '#dbeafe' : '#bae6fd';
-  const edgeColor = selected ? '#10b981' : '#52525b';
+  const glassColor = isDragging ? '#a7f3d0' : clayMode ? '#dbeafe' : '#bae6fd';
+  const edgeColor = isDragging ? '#047857' : selected ? '#10b981' : '#52525b';
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
     onSelect?.(win.id);
   };
 
+  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (!onPointerDownWindow || !wallId) return;
+    e.stopPropagation();
+    onPointerDownWindow(wallId, win.id, e);
+  };
+
   return (
-    <group position={[centerX * S, centerY * S, 0]} onClick={handleClick}>
+    <group
+      position={[centerX * S, centerY * S, (isDragging ? 14 : 0) * S]}
+      onClick={handleClick}
+      onPointerDown={handlePointerDown}
+    >
       {/* Recessed Window Opening Backer / Daylight Sky Glass */}
       <SharedBoxMm
         posMm={[0, 0, -4]}

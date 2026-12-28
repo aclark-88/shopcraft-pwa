@@ -51,7 +51,7 @@ export interface Recommendation3DPreview {
 }
 
 function isFullHeightTallUnit(cab: Cabinet): boolean {
-  if (cab.type === 'wall' || cab.type === 'floating_shelf') return false;
+  if (cab.type === 'wall' || cab.type === 'floating_shelf' || cab.type === 'range_hood') return false;
   if (cab.type === 'tall' || cab.type === 'appliance_cabinet') return cab.height >= 1250;
   return cab.height >= 1350; // e.g. full-height refrigerator opening (2134mm)
 }
@@ -253,7 +253,7 @@ export function analyzeRoomTrimAndEnds(
     }
 
     for (const { cab, box } of boxes) {
-      if (cab.type === 'floating_shelf') continue;
+      if (cab.type === 'floating_shelf' || cab.type === 'range_hood') continue;
 
       const friendlyName = cab.name || cab.label;
       const appProfile = getApplianceClearanceProfile(cab);
@@ -1135,10 +1135,10 @@ export function analyzeRoomTrimAndEnds(
       returnAtStart: boolean,
     ) => {
       const pFloor = cabinets
-        .filter((c) => (c.wallId ?? room.walls[0]?.id) === primaryWall.id && c.type !== 'wall' && c.type !== 'floating_shelf')
+        .filter((c) => (c.wallId ?? room.walls[0]?.id) === primaryWall.id && c.type !== 'wall' && c.type !== 'floating_shelf' && c.type !== 'range_hood')
         .map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
       const rFloor = cabinets
-        .filter((c) => (c.wallId ?? room.walls[0]?.id) === returnWall.id && c.type !== 'wall' && c.type !== 'floating_shelf')
+        .filter((c) => (c.wallId ?? room.walls[0]?.id) === returnWall.id && c.type !== 'wall' && c.type !== 'floating_shelf' && c.type !== 'range_hood')
         .map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
       if (pFloor.length === 0 || rFloor.length === 0) return;
 
@@ -1401,7 +1401,7 @@ export function analyzeRoomTrimAndEnds(
 
     const wallBoxes = onWall.map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
     const floorBases = wallBoxes.filter(
-      ({ cab }) => cab.type !== 'wall' && cab.type !== 'floating_shelf' && !isFullHeightTallUnit(cab),
+      ({ cab }) => cab.type !== 'wall' && cab.type !== 'floating_shelf' && cab.type !== 'range_hood' && !isFullHeightTallUnit(cab),
     );
     const tallUnits = wallBoxes.filter(({ cab }) => isFullHeightTallUnit(cab));
     const wallUppers = wallBoxes.filter(({ cab }) => cab.type === 'wall');

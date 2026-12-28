@@ -684,3 +684,124 @@ export const IslandDecorativeWrap3D = memo(function IslandDecorativeWrap3D({
     </group>
   );
 });
+
+/**
+ * Renders a finished 90° Architectural Inside-Corner Trim / Appliance Clearance Filler Post
+ * (both base L-corner filler with toe-kick return + optional upper L-corner filler) so joined
+ * L-shape and U-shape kitchen corners look sealed, crisp, and appliance-handle-safe!
+ */
+export const InsideCornerTrim3D = memo(function InsideCornerTrim3D({
+  cornerXMm,
+  cornerZMm,
+  xDir,
+  zDir,
+  baseClearanceMm,
+  upperClearanceMm,
+  includeUpper,
+  baseBoxHeightMm = 768,
+  toeKickHeightMm = 100,
+  upperElevationMm = 1372,
+  upperHeightMm = 928,
+  specs,
+  clayMode,
+}: {
+  cornerXMm: number;
+  cornerZMm: number;
+  /** Direction along X into the room from the corner (+1 or -1) */
+  xDir: 1 | -1;
+  /** Direction along Z into the room from the corner (+1 or -1) */
+  zDir: 1 | -1;
+  /** 76mm (3") standard L-corner filler or 102mm (4") appliance handle-clearance corner filler */
+  baseClearanceMm: number;
+  upperClearanceMm: number;
+  includeUpper: boolean;
+  baseBoxHeightMm?: number;
+  toeKickHeightMm?: number;
+  upperElevationMm?: number;
+  upperHeightMm?: number;
+  specs: ShopSpecs;
+  clayMode: boolean;
+}) {
+  const isPainted = specs.finishType === 'painted';
+  const woodMeta =
+    WOOD_SPECIES_OPTIONS.find((w) => w.id === (specs.woodSpecies ?? 'rift_white_oak')) ??
+    WOOD_SPECIES_OPTIONS[0];
+  const trimColor = clayMode
+    ? '#f4f4f5'
+    : isPainted
+      ? specs.paintColorHex || '#f3f1ea'
+      : woodMeta.frameHex;
+  const toeKickColor = clayMode ? '#d4d4d8' : '#78716c';
+  const fillerThick = specs.shakerThickness || 19;
+  const baseDepth = 610;
+  const upperDepth = 330;
+  const baseCenterY = toeKickHeightMm + baseBoxHeightMm / 2;
+
+  // Base L-corner filler faces meet cleanly at (baseDepth, baseDepth) from the corner wall!
+  const legA_X = cornerXMm + xDir * (baseDepth + baseClearanceMm / 2);
+  const legA_Z = cornerZMm + zDir * (baseDepth + fillerThick / 2);
+  const legB_X = cornerXMm + xDir * (baseDepth + fillerThick / 2);
+  const legB_Z = cornerZMm + zDir * (baseDepth + baseClearanceMm / 2);
+
+  return (
+    <group>
+      {/* Base 90° Inside-Corner L-Filler (Leg 1 along X) */}
+      <SharedBoxMm
+        posMm={[legA_X, baseCenterY, legA_Z]}
+        sizeMm={[baseClearanceMm, baseBoxHeightMm, fillerThick]}
+        color={trimColor}
+        roughness={0.6}
+        edgeColor="#52525b"
+      />
+      {/* Base 90° Inside-Corner L-Filler (Leg 2 along Z) */}
+      <SharedBoxMm
+        posMm={[legB_X, baseCenterY, legB_Z]}
+        sizeMm={[fillerThick, baseBoxHeightMm, baseClearanceMm]}
+        color={trimColor}
+        roughness={0.6}
+        edgeColor="#52525b"
+      />
+      {/* Recessed Inside-Corner Toe-Kick Return */}
+      <SharedBoxMm
+        posMm={[
+          cornerXMm + xDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
+          toeKickHeightMm / 2,
+          cornerZMm + zDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
+        ]}
+        sizeMm={[baseClearanceMm, toeKickHeightMm, baseClearanceMm]}
+        color={toeKickColor}
+        roughness={0.75}
+        edgeColor={null}
+        castShadow={false}
+      />
+
+      {/* Upper 90° Inside-Corner L-Filler (when upper cabinets flank this corner) */}
+      {includeUpper && (
+        <group>
+          <SharedBoxMm
+            posMm={[
+              cornerXMm + xDir * (upperDepth + upperClearanceMm / 2),
+              upperElevationMm + upperHeightMm / 2,
+              cornerZMm + zDir * (upperDepth + fillerThick / 2),
+            ]}
+            sizeMm={[upperClearanceMm, upperHeightMm, fillerThick]}
+            color={trimColor}
+            roughness={0.6}
+            edgeColor="#52525b"
+          />
+          <SharedBoxMm
+            posMm={[
+              cornerXMm + xDir * (upperDepth + fillerThick / 2),
+              upperElevationMm + upperHeightMm / 2,
+              cornerZMm + zDir * (upperDepth + upperClearanceMm / 2),
+            ]}
+            sizeMm={[fillerThick, upperHeightMm, upperClearanceMm]}
+            color={trimColor}
+            roughness={0.6}
+            edgeColor="#52525b"
+          />
+        </group>
+      )}
+    </group>
+  );
+});

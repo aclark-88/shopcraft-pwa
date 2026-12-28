@@ -71,6 +71,8 @@ import {
   analyzeRoomWalls,
   calculateDragDropX,
   calculateDragDropY,
+  calculateWindowDragDrop,
+  DEFAULT_RANGE_HOOD_ELEVATION_MM,
   DEFAULT_WALL_CABINET_ELEVATION_MM,
   detectWallCollisions,
   findNearestValidX,
@@ -102,6 +104,7 @@ import { Cabinet3DModel, type SelectedPartInfo } from './Cabinet3DModel';
 import { CabinetLibraryModal } from './CabinetLibraryModal';
 import {
   CountertopSegment3D,
+  InsideCornerTrim3D,
   IslandDecorativeWrap3D,
 } from './CountertopAndIslandWrap3D';
 import { Elevations2DView } from './Elevations2DView';
@@ -150,6 +153,8 @@ interface ActiveDragState {
   cabinetId: string;
   cabinetLabel: string;
   wallId: string;
+  /** Live target wall ID when dragging a floating shelf / elevated unit across intersecting walls! */
+  targetWallId: string;
   isIsland: boolean;
   isElevated: boolean;
   grabOffsetMm: number;
@@ -165,6 +170,18 @@ interface ActiveDragState {
   snapReason?: string;
   swapTargetId?: string;
   swapTargetLabel?: string;
+}
+
+interface ActiveWindowDragState {
+  wallId: string;
+  windowId: string;
+  label: string;
+  name: string;
+  grabOffsetXMm: number;
+  grabOffsetYMm: number;
+  previewXMm: number;
+  previewSillYMm: number;
+  snapReason?: string;
 }
 
 const S = 0.001; // mm -> meters
@@ -428,6 +445,7 @@ export function Viewer3DTab({
   const [clayMode, setClayMode] = useState(false);
   const [dragMode, setDragMode] = useState(false);
   const [activeDrag, setActiveDrag] = useState<ActiveDragState | null>(null);
+  const [activeWindowDrag, setActiveWindowDrag] = useState<ActiveWindowDragState | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [applianceModalOpen, setApplianceModalOpen] = useState(false);
   const [archModalOpen, setArchModalOpen] = useState(false);
@@ -446,6 +464,7 @@ export function Viewer3DTab({
   const sceneApiRef = useRef<SceneApi | null>(null);
   const orbitRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const activeDragRef = useRef<ActiveDragState | null>(null);
+  const activeWindowDragRef = useRef<ActiveWindowDragState | null>(null);
   const activeGestureCleanupRef = useRef<(() => void) | null>(null);
   const justDraggedRef = useRef(false);
   const sceneRenderTickRef = useRef(0);
@@ -753,17 +772,21 @@ export function Viewer3DTab({
           ? draggedCab.position.y
           : DEFAULT_WALL_CABINET_ELEVATION_MM
         : (draggedCab.position?.y ?? 0);
+      const targetWallId = drag.targetWallId || drag.wallId;
+      const wallChanged = targetWallId !== (draggedCab.wallId ?? walls[0].id);
       const yChanged =
         drag.isElevated &&
         drag.previewY !== undefined &&
         Math.abs(curY - drag.previewY) >= 0.5;
-      const isSwap = drag.mode === 'swap' && Boolean(drag.swapTargetId);
+      const isSwap = drag.mode === 'swap' && Boolean(drag.swapTargetId) && !wallChanged;
 
-      if (aisleChanged || xChanged || yChanged || isSwap) {
+      if (aisleChanged || xChanged || yChanged || wallChanged || isSwap) {
         pushUndoSnapshot(
           isSwap
             ? `Swap ${draggedCab.name} ⇄ ${drag.swapTargetLabel}`
-            : `Move ${draggedCab.name}`,
+            : wallChanged
+              ? `Move ${draggedCab.name} to ${walls.find((w) => w.id === targetWallId)?.name ?? 'wall'}`
+              : `Move ${draggedCab.name}`,
         );
       }
 
@@ -817,21 +840,26 @@ export function Viewer3DTab({
         }
       }
 
-      // Standard collision-free snapped drop (saves both X and vertical Y elevation!)
-      if (xChanged || yChanged) {
+      // Standard collision-free snapped drop (saves targetWallId, X, and vertical Y elevation!)
+      if (xChanged || yChanged || wallChanged) {
         await db.cabinets.put({
           ...draggedCab,
+          wallId: targetWallId,
           position: {
             ...draggedCab.position,
             x: drag.previewX,
             y: drag.isElevated && drag.previewY !== undefined ? drag.previewY : draggedCab.position.y,
+            rotationY: wallChanged ? 0 : draggedCab.position.rotationY,
           },
         });
       }
 
-      if (xChanged || yChanged || aisleChanged) {
+      if (xChanged || yChanged || aisleChanged || wallChanged) {
         const parts: string[] = [];
-        if (xChanged) {
+        if (wallChanged) {
+          const destWallName = walls.find((w) => w.id === targetWallId)?.name ?? 'wall';
+          parts.push(`Moved ${draggedCab.name} → ${destWallName}`);
+        } else if (xChanged) {
           parts.push(
             `${draggedCab.name} → X:${formatDimension(drag.previewX, specs.unit, 0)}${
               drag.snapReason ? ` (${drag.snapReason})` : ''
@@ -908,7 +936,9 @@ export function Viewer3DTab({
       const cabMinY = elevated
         ? cab.position?.y > 0
           ? cab.position.y
-          : DEFAULT_WALL_CABINET_ELEVATION_MM
+          : cab.type === 'range_hood'
+            ? DEFAULT_RANGE_HOOD_ELEVATION_MM
+            : DEFAULT_WALL_CABINET_ELEVATION_MM
         : 0;
       const cabCenterYMm = cabMinY + cab.height / 2;
       const peersOnWall = cabinets.filter(
@@ -994,6 +1024,7 @@ export function Viewer3DTab({
           cabinetId: cab.id,
           cabinetLabel: cab.name,
           wallId,
+          targetWallId: wallId,
           isIsland: wp.isIsland && activeWallScope === 'all',
           isElevated: elevated,
           grabOffsetMm: roundMm(hitX - (cab.position?.x ?? 0)),
@@ -1006,9 +1037,11 @@ export function Viewer3DTab({
           mode: 'place',
           snapReason: wp.isIsland
             ? 'Slide left/right OR forward/back to adjust alleyway'
-            : elevated
-              ? 'Slide left/right OR up/down along wall · Release to drop'
-              : 'Slide along wall · Release to drop',
+            : cab.type === 'floating_shelf'
+              ? 'Slide left/right, up/down, OR across walls · Release to drop'
+              : elevated
+                ? 'Slide left/right OR up/down along wall · Release to drop'
+                : 'Slide along wall · Release to drop',
         };
         activeDragRef.current = initialDrag;
         setActiveDrag(initialDrag);
@@ -1068,22 +1101,62 @@ export function Viewer3DTab({
           }
         }
 
+        let activeWp =
+          wallPlacements.find((p) => p.wall.id === currentDrag.targetWallId) ?? wp;
+
+        // Cross-wall drag support for floating shelves (and elevated range hoods) when viewing All Room!
+        const canCrossWalls =
+          !currentDrag.isIsland &&
+          activeWallScope === 'all' &&
+          (cab.type === 'floating_shelf' || cab.type === 'range_hood');
+
         if (hitX === null) {
-          const wallHit = projectPointerToWallLocalXYMm(
+          const curHit = projectPointerToWallLocalXYMm(
             ev.clientX,
             ev.clientY,
-            wp,
+            activeWp,
             cabCenterYMm,
             cab.depth,
             api.camera,
             api.domElement,
           );
-          if (wallHit) {
-            hitX = wallHit.xMm;
-            hitY = wallHit.hasVerticalHit ? wallHit.yMm : null;
+          if (
+            canCrossWalls &&
+            (!curHit || curHit.xMm < -110 || curHit.xMm > activeWp.wall.lengthMm + 110)
+          ) {
+            const perimPlacements = wallPlacements.filter((p) => !p.isIsland);
+            for (const candWp of perimPlacements) {
+              if (candWp.wall.id === activeWp.wall.id) continue;
+              const candHit = projectPointerToWallLocalXYMm(
+                ev.clientX,
+                ev.clientY,
+                candWp,
+                cabCenterYMm,
+                cab.depth,
+                api.camera,
+                api.domElement,
+              );
+              if (candHit && candHit.xMm >= -40 && candHit.xMm <= candWp.wall.lengthMm + 40) {
+                activeWp = candWp;
+                hitX = candHit.xMm;
+                hitY = candHit.hasVerticalHit ? candHit.yMm : null;
+                break;
+              }
+            }
+          }
+          if (hitX === null && curHit) {
+            hitX = curHit.xMm;
+            hitY = curHit.hasVerticalHit ? curHit.yMm : null;
           }
         }
         if (hitX === null) return;
+
+        const targetPeers =
+          activeWp.wall.id === wallId
+            ? peersOnWall
+            : cabinets.filter(
+                (c) => c.id !== cab.id && (c.wallId ?? walls[0].id) === activeWp.wall.id,
+              );
 
         let nextY = currentDrag.previewY;
         let nextVerticalSnap: string | undefined;
@@ -1092,7 +1165,7 @@ export function Viewer3DTab({
           const vDrop = calculateDragDropY(
             cab,
             rawTargetY,
-            peersOnWall,
+            targetPeers,
             ceilingMm,
             crownReserveMm,
             counterTopMm,
@@ -1103,21 +1176,24 @@ export function Viewer3DTab({
 
         const cabAtY: Cabinet =
           currentDrag.isElevated && nextY !== undefined
-            ? { ...cab, position: { ...cab.position, y: nextY } }
-            : cab;
+            ? { ...cab, wallId: activeWp.wall.id, position: { ...cab.position, y: nextY } }
+            : { ...cab, wallId: activeWp.wall.id };
 
-        const rawTargetX = roundMm(hitX - currentDrag.grabOffsetMm);
+        const effectiveGrabOffset =
+          activeWp.wall.id === wallId ? currentDrag.grabOffsetMm : roundMm(cab.width / 2);
+        const rawTargetX = roundMm(hitX - effectiveGrabOffset);
         const drop = calculateDragDropX(
           cabAtY,
           rawTargetX,
-          peersOnWall,
-          wp.trackLengthMm,
+          targetPeers,
+          activeWp.trackLengthMm,
           45,
-          wp.wall.windows ?? [],
+          activeWp.wall.windows ?? [],
         );
 
-        // Skip React re-render if snapped position didn't actually change!
+        // Skip React re-render if snapped position & target wall didn't actually change!
         if (
+          activeWp.wall.id === currentDrag.targetWallId &&
           drop.x === currentDrag.previewX &&
           nextY === currentDrag.previewY &&
           nextAisleMm === currentDrag.previewAisleMm &&
@@ -1129,15 +1205,19 @@ export function Viewer3DTab({
 
         const nextDrag: ActiveDragState = {
           ...currentDrag,
+          targetWallId: activeWp.wall.id,
           previewX: drop.x,
           previewY: nextY,
           verticalSnapReason: nextVerticalSnap,
           previewAisleMm: nextAisleMm,
           aisleSnapLabel: nextAisleLabel,
-          mode: drop.mode,
-          snapReason: drop.snapReason,
-          swapTargetId: drop.swapTargetId,
-          swapTargetLabel: drop.swapTargetLabel,
+          mode: activeWp.wall.id !== wallId ? 'place' : drop.mode,
+          snapReason:
+            activeWp.wall.id !== wallId
+              ? `Moving to ${activeWp.wall.name}${drop.snapReason ? ` · ${drop.snapReason}` : ''}`
+              : drop.snapReason,
+          swapTargetId: activeWp.wall.id !== wallId ? undefined : drop.swapTargetId,
+          swapTargetLabel: activeWp.wall.id !== wallId ? undefined : drop.swapTargetLabel,
         };
         activeDragRef.current = nextDrag;
         pendingDragState = nextDrag;
@@ -1238,6 +1318,243 @@ export function Viewer3DTab({
       specs.crownMoldingHeightMm,
       countertopSummary.finishedCounterHeightMm,
     ],
+  );
+
+  const handlePointerDownWindow = useCallback(
+    (wallId: string, windowId: string, e: ThreeEvent<PointerEvent>) => {
+      if (isolated || exploded) return;
+      if (e.nativeEvent.pointerType === 'mouse' && e.nativeEvent.button !== 0) return;
+      if (e.nativeEvent.isPrimary === false) {
+        activeGestureCleanupRef.current?.();
+        return;
+      }
+
+      const wp = wallPlacements.find((p) => p.wall.id === wallId && !p.isIsland);
+      const win = wp?.wall.windows?.find((w) => w.id === windowId);
+      if (!wp || !win) return;
+
+      activeGestureCleanupRef.current?.();
+      setSelectedWindowRef({ wallId, windowId });
+      setSelectedPart(null);
+
+      const startX = e.nativeEvent.clientX;
+      const startY = e.nativeEvent.clientY;
+      const activePointerId = e.nativeEvent.pointerId;
+      let latestX = startX;
+      let latestY = startY;
+      let started = false;
+      let cancelled = false;
+      let localTimerId: number | null = null;
+      let rafId: number | null = null;
+      let pendingWinDrag: ActiveWindowDragState | null = null;
+      const wallCabs = cabinets.filter((c) => (c.wallId ?? walls[0].id) === wallId);
+      const ceilingMm = room?.ceilingHeightMm ?? 2743;
+
+      const flushPending = () => {
+        rafId = null;
+        if (cancelled || !pendingWinDrag) return;
+        const next = pendingWinDrag;
+        pendingWinDrag = null;
+        setActiveWindowDrag(next);
+        sceneApiRef.current?.invalidate();
+      };
+
+      const startNow = (cx: number, cy: number) => {
+        if (started || cancelled) return;
+        const api = sceneApiRef.current;
+        if (!api) return;
+
+        const hit = projectPointerToWallLocalXYMm(
+          cx,
+          cy,
+          wp,
+          win.sillElevationMm + win.heightMm / 2,
+          20,
+          api.camera,
+          api.domElement,
+        );
+        if (!hit) return;
+
+        started = true;
+        justDraggedRef.current = true;
+        try {
+          api.domElement.dispatchEvent(
+            new PointerEvent('pointercancel', {
+              pointerId: activePointerId,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        } catch {
+          // ignore
+        }
+        if (orbitRef.current) orbitRef.current.enabled = false;
+        navigator.vibrate?.(15);
+
+        const initial: ActiveWindowDragState = {
+          wallId,
+          windowId,
+          label: win.label,
+          name: win.name,
+          grabOffsetXMm: roundMm(hit.xMm - win.xMm),
+          grabOffsetYMm: hit.hasVerticalHit ? roundMm(hit.yMm - win.sillElevationMm) : 0,
+          previewXMm: win.xMm,
+          previewSillYMm: win.sillElevationMm,
+          snapReason: 'Slide window left/right or up/down · Release to drop',
+        };
+        activeWindowDragRef.current = initial;
+        setActiveWindowDrag(initial);
+        api.invalidate();
+      };
+
+      const onSecondPointer = (ev: PointerEvent) => {
+        if (ev.pointerId !== activePointerId) abort();
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        if (cancelled || ev.pointerId !== activePointerId) return;
+        latestX = ev.clientX;
+        latestY = ev.clientY;
+        if (!started) {
+          if (Math.hypot(latestX - startX, latestY - startY) > LONG_PRESS_MOVE_TOLERANCE_PX) {
+            cleanup();
+          }
+          return;
+        }
+        const cur = activeWindowDragRef.current;
+        const api = sceneApiRef.current;
+        if (!cur || !api) return;
+
+        const hit = projectPointerToWallLocalXYMm(
+          ev.clientX,
+          ev.clientY,
+          wp,
+          win.sillElevationMm + win.heightMm / 2,
+          20,
+          api.camera,
+          api.domElement,
+        );
+        if (!hit) return;
+
+        const rawX = roundMm(hit.xMm - cur.grabOffsetXMm);
+        const rawY = hit.hasVerticalHit
+          ? roundMm(hit.yMm - cur.grabOffsetYMm)
+          : cur.previewSillYMm;
+        const snapped = calculateWindowDragDrop(
+          win,
+          rawX,
+          rawY,
+          wp.wall,
+          wallCabs,
+          ceilingMm,
+        );
+
+        if (
+          snapped.xMm === cur.previewXMm &&
+          snapped.sillElevationMm === cur.previewSillYMm
+        ) {
+          return;
+        }
+
+        const next: ActiveWindowDragState = {
+          ...cur,
+          previewXMm: snapped.xMm,
+          previewSillYMm: snapped.sillElevationMm,
+          snapReason: snapped.snapReason,
+        };
+        activeWindowDragRef.current = next;
+        pendingWinDrag = next;
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(flushPending);
+        }
+      };
+
+      const finish = (commit: boolean) => {
+        const finished = activeWindowDragRef.current;
+        cleanup();
+        if (started) {
+          activeWindowDragRef.current = null;
+          setActiveWindowDrag(null);
+          if (orbitRef.current) {
+            orbitRef.current.enabled = true;
+            orbitRef.current.update();
+          }
+          if (
+            commit &&
+            finished &&
+            (Math.abs(finished.previewXMm - win.xMm) >= 1 ||
+              Math.abs(finished.previewSillYMm - win.sillElevationMm) >= 1)
+          ) {
+            void handleUpdateWindow(finished.wallId, finished.windowId, {
+              xMm: finished.previewXMm,
+              sillElevationMm: finished.previewSillYMm,
+            });
+            showToast(
+              `Moved ${finished.name} → X:${formatDimension(finished.previewXMm, specs.unit, 0)} · Sill:${formatDimension(finished.previewSillYMm, specs.unit, 0)}${
+                finished.snapReason ? ` (${finished.snapReason})` : ''
+              }`,
+            );
+          }
+          window.setTimeout(() => {
+            justDraggedRef.current = false;
+          }, 120);
+        }
+      };
+
+      const abort = () => finish(false);
+      const onEnd = (ev: PointerEvent) => {
+        if (ev.pointerId !== activePointerId) return;
+        finish(true);
+      };
+      const onCancel = (ev: PointerEvent) => {
+        if (ev.pointerId !== activePointerId) return;
+        if (!ev.isTrusted && started) return;
+        finish(false);
+      };
+      const onEsc = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') abort();
+      };
+
+      const cleanup = () => {
+        cancelled = true;
+        if (localTimerId !== null) {
+          window.clearTimeout(localTimerId);
+          localTimerId = null;
+        }
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        pendingWinDrag = null;
+        window.removeEventListener('pointerdown', onSecondPointer);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('blur', abort);
+        window.removeEventListener('keydown', onEsc);
+        if (activeGestureCleanupRef.current === abort) {
+          activeGestureCleanupRef.current = null;
+        }
+      };
+
+      activeGestureCleanupRef.current = abort;
+      window.addEventListener('pointerdown', onSecondPointer, { passive: true });
+      window.addEventListener('pointermove', onMove, { passive: true });
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onCancel);
+      window.addEventListener('blur', abort);
+      window.addEventListener('keydown', onEsc);
+
+      if (dragMode) {
+        startNow(startX, startY);
+      } else {
+        localTimerId = window.setTimeout(() => {
+          localTimerId = null;
+          startNow(latestX, latestY);
+        }, LONG_PRESS_MS);
+      }
+    },
+    [isolated, exploded, wallPlacements, cabinets, walls, room?.ceilingHeightMm, dragMode, specs.unit, showToast],
   );
 
   const handleExportClayPng = () => {
@@ -2868,11 +3185,74 @@ export function Viewer3DTab({
                 onSelectPart={handleSelectPart}
               />
             ) : (
-              wallPlacements.map((wp) => {
-                const wallBuilds = visibleBuilds.filter(
-                  (b) => (b.cabinet.wallId ?? walls[0].id) === wp.wall.id,
-                );
-                const isDragWall = activeDrag?.wallId === wp.wall.id;
+              <>
+              {/* Architectural 90° Inside-Corner Trim / Appliance Clearance Filler Posts on L-Shape & U-Shape Rooms */}
+              {!exploded && activeWallScope === 'all' && (() => {
+                const perims = wallPlacements.filter((p) => !p.isIsland);
+                if (perims.length < 2) return null;
+                const layout = room?.layoutPreset ?? (perims.length >= 3 ? 'u_shape' : 'l_shape_right');
+                if (layout === 'single_wall' || layout === 'galley') return null;
+                const primary = perims[0];
+                const corners: { key: string; cx: number; cz: number; xDir: 1 | -1; zDir: 1 | -1; wallAId: string; wallBId: string }[] = [];
+
+                if (layout === 'l_shape_right' || layout === 'u_shape') {
+                  corners.push({
+                    key: 'corner-right',
+                    cx: primary.originXMm + primary.wall.lengthMm,
+                    cz: primary.originZMm,
+                    xDir: -1,
+                    zDir: 1,
+                    wallAId: primary.wall.id,
+                    wallBId: perims[1].wall.id,
+                  });
+                }
+                if (layout === 'l_shape_left' || (layout === 'u_shape' && perims.length >= 3)) {
+                  const leftRet = layout === 'l_shape_left' ? perims[1] : perims[2];
+                  corners.push({
+                    key: 'corner-left',
+                    cx: primary.originXMm,
+                    cz: primary.originZMm,
+                    xDir: 1,
+                    zDir: 1,
+                    wallAId: primary.wall.id,
+                    wallBId: leftRet.wall.id,
+                  });
+                }
+
+                return corners.map((c) => {
+                  const nearCabs = cabinets.filter((cab) => cab.wallId === c.wallAId || cab.wallId === c.wallBId);
+                  const hasAppNearCorner = nearCabs.some(
+                    (cab) =>
+                      cab.type === 'undercounter_appliance_opening' ||
+                      cab.type === 'induction_cooktop_base' ||
+                      cab.type === 'appliance_cabinet',
+                  );
+                  const hasUppers = nearCabs.some((cab) => cab.type === 'wall');
+                  return (
+                    <InsideCornerTrim3D
+                      key={c.key}
+                      cornerXMm={c.cx}
+                      cornerZMm={c.cz}
+                      xDir={c.xDir}
+                      zDir={c.zDir}
+                      baseClearanceMm={hasAppNearCorner ? 102 : 76}
+                      upperClearanceMm={50}
+                      includeUpper={hasUppers}
+                      specs={specs}
+                      clayMode={clayMode}
+                    />
+                  );
+                });
+              })()}
+              {wallPlacements.map((wp) => {
+                const wallBuilds = visibleBuilds.filter((b) => {
+                  if (activeDrag?.cabinetId === b.cabinet.id) {
+                    return activeDrag.targetWallId === wp.wall.id;
+                  }
+                  return (b.cabinet.wallId ?? walls[0].id) === wp.wall.id;
+                });
+                const isDragWall =
+                  activeDrag?.targetWallId === wp.wall.id || activeWindowDrag?.wallId === wp.wall.id;
                 const liveAisleMm =
                   wp.isIsland && isDragWall && activeDrag?.previewAisleMm !== undefined
                     ? activeDrag.previewAisleMm
@@ -2933,21 +3313,37 @@ export function Viewer3DTab({
                             <boxGeometry args={[wp.wall.lengthMm * S, 0.01, 0.016]} />
                             <meshBasicMaterial color="#52525b" />
                           </mesh>
-                          {/* Architectural Windows on this Perimeter Wall (Tap to Select, Edit, Move, or Remove!) */}
-                          {(wp.wall.windows ?? []).map((win) => (
-                            <Window3DModel
-                              key={win.id}
-                              win={win}
-                              selected={selectedWindowRef?.windowId === win.id}
-                              clayMode={clayMode}
-                              onSelect={() => {
-                                setSelectedWindowRef({ wallId: wp.wall.id, windowId: win.id });
-                                setSelectedPart(null);
-                                setInspectorTab('edit');
-                                setInspectorOpen(true);
-                              }}
-                            />
-                          ))}
+                          {/* Architectural Windows on this Perimeter Wall (Tap to Select or Drag & Drop!) */}
+                          {(wp.wall.windows ?? []).map((win) => {
+                            const isWinDragged =
+                              activeWindowDrag?.wallId === wp.wall.id &&
+                              activeWindowDrag?.windowId === win.id;
+                            const renderWin = isWinDragged
+                              ? {
+                                  ...win,
+                                  xMm: activeWindowDrag.previewXMm,
+                                  sillElevationMm: activeWindowDrag.previewSillYMm,
+                                }
+                              : win;
+                            return (
+                              <Window3DModel
+                                key={win.id}
+                                win={renderWin}
+                                wallId={wp.wall.id}
+                                selected={selectedWindowRef?.windowId === win.id}
+                                isDragging={isWinDragged}
+                                clayMode={clayMode}
+                                onPointerDownWindow={handlePointerDownWindow}
+                                onSelect={() => {
+                                  if (justDraggedRef.current) return;
+                                  setSelectedWindowRef({ wallId: wp.wall.id, windowId: win.id });
+                                  setSelectedPart(null);
+                                  setInspectorTab('edit');
+                                  setInspectorOpen(true);
+                                }}
+                              />
+                            );
+                          })}
                         </group>
                       );
                     })() : (
@@ -3321,13 +3717,14 @@ export function Viewer3DTab({
                       })()}
                   </group>
                 );
-              })
+              })}
+              </>
             )}
 
             <OrbitControls
               ref={orbitRef}
               makeDefault
-              enabled={!activeDrag}
+              enabled={!activeDrag && !activeWindowDrag}
               enableDamping
               dampingFactor={0.08}
               minDistance={0.75}
@@ -3691,7 +4088,11 @@ export function Viewer3DTab({
           onClose={() => setLibraryOpen(false)}
           roomId={room.id}
           walls={walls}
-          defaultWallId={activeWallScope !== 'all' ? activeWallScope : walls[0].id}
+          defaultWallId={
+            activeWallScope !== 'all'
+              ? activeWallScope
+              : (selectedWindow?.wall.id ?? activeBuild?.cabinet.wallId ?? walls[0].id)
+          }
           existingCabinets={cabinets}
           specs={specs}
           onAddCabinet={handleAddFromLibrary}
@@ -3705,7 +4106,11 @@ export function Viewer3DTab({
           onClose={() => setApplianceModalOpen(false)}
           roomId={room.id}
           walls={walls}
-          defaultWallId={activeWallScope !== 'all' ? activeWallScope : walls[0].id}
+          defaultWallId={
+            activeWallScope !== 'all'
+              ? activeWallScope
+              : (selectedWindow?.wall.id ?? activeBuild?.cabinet.wallId ?? walls[0].id)
+          }
           existingCabinets={cabinets}
           specs={specs}
           geminiApiKey={geminiApiKey}
@@ -3721,7 +4126,11 @@ export function Viewer3DTab({
           onClose={() => setArchModalOpen(false)}
           room={room}
           walls={walls}
-          defaultWallId={activeWallScope !== 'all' ? activeWallScope : walls[0].id}
+          defaultWallId={
+            activeWallScope !== 'all'
+              ? activeWallScope
+              : (selectedWindow?.wall.id ?? activeBuild?.cabinet.wallId ?? walls[0].id)
+          }
           cabinets={cabinets}
           specs={specs}
           onUpdateSpecs={onUpdateSpecs}

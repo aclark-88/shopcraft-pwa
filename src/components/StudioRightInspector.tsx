@@ -22,6 +22,7 @@ import type {
   ExposedEndTreatment,
   FaucetFinish,
   InteriorBacklitMode,
+  RangeHoodStyle,
   Room,
   RoomWall,
   RoomWindow,
@@ -938,10 +939,404 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                 );
               })()}
 
-              {/* Wall Upper / Floating Shelf Vertical Elevation (Whole-mm!) */}
-              {(cab.type === 'wall' || cab.type === 'floating_shelf') && (() => {
+              {/* Unit-Specific Doors & Interior Shelves (ONLY for Tall Pantry, Base Door, Wall Upper, Sink Base & Appliance Housing!) */}
+              {(cab.type === 'tall' ||
+                cab.type === 'base_door' ||
+                cab.type === 'wall' ||
+                cab.type === 'sink_base' ||
+                cab.type === 'appliance_cabinet') && (() => {
+                const maxShelves = cab.type === 'tall' ? 6 : cab.type === 'wall' ? 4 : 2;
+                const curDoors = cab.doorConfig.count;
+                const curSwing = cab.doorConfig.swing ?? (curDoors === 2 ? 'pair' : 'left');
+                return (
+                  <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
+                        {cab.type === 'tall' ? 'Pantry Doors & Shelves' : 'Doors & Interior Shelves'}
+                      </span>
+                      <span className="font-mono text-[10px] text-zinc-500">
+                        {curDoors === 0 ? 'Open' : curDoors === 1 ? `1 Door (${curSwing})` : '2 Doors (Pair)'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          [0, 'No Doors (Open)'],
+                          [1, '1 Door'],
+                          [2, '2 Doors (Pair)'],
+                        ] as const
+                      ).map(([cnt, lbl]) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              {
+                                doorConfig: {
+                                  ...cab.doorConfig,
+                                  count: cnt,
+                                  swing: cnt === 2 ? 'pair' : cnt === 1 ? (curSwing === 'right' ? 'right' : 'left') : undefined,
+                                },
+                              },
+                              { allowDirectX: true, undoLabel: `Set ${cab.name} to ${lbl}` },
+                            )
+                          }
+                          className={`h-7 rounded border text-[10px] font-bold transition ${
+                            curDoors === cnt
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+
+                    {curDoors === 1 && (
+                      <div className="grid grid-cols-2 gap-1">
+                        {(['left', 'right'] as const).map((sw) => (
+                          <button
+                            key={sw}
+                            type="button"
+                            onClick={() =>
+                              void onUpdateCabinet(
+                                { doorConfig: { ...cab.doorConfig, swing: sw } },
+                                { allowDirectX: true, undoLabel: `Hinge ${cab.name} ${sw}` },
+                              )
+                            }
+                            className={`h-7 rounded border text-[10px] font-bold ${
+                              curSwing === sw
+                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                            }`}
+                          >
+                            Hinge {sw === 'left' ? 'Left' : 'Right'}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {cab.type !== 'sink_base' && (
+                      <div className="flex items-center justify-between pt-0.5">
+                        <span className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+                          Adjustable Shelves
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onUpdateCabinet(
+                                { shelfCount: Math.max(0, cab.shelfCount - 1) },
+                                { allowDirectX: true, undoLabel: `Remove shelf from ${cab.name}` },
+                              )
+                            }
+                            className="h-7 w-7 rounded border border-zinc-300 bg-white font-mono text-xs font-bold dark:border-zinc-700 dark:bg-zinc-900"
+                          >
+                            −
+                          </button>
+                          <span className="w-6 text-center font-mono text-xs font-bold">
+                            {cab.shelfCount}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onUpdateCabinet(
+                                { shelfCount: Math.min(maxShelves, cab.shelfCount + 1) },
+                                { allowDirectX: true, undoLabel: `Add shelf to ${cab.name}` },
+                              )
+                            }
+                            className="h-7 w-7 rounded border border-zinc-300 bg-white font-mono text-xs font-bold dark:border-zinc-700 dark:bg-zinc-900"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Unit-Specific Range Vent Hood Configurator (ONLY for Range Hoods!) */}
+              {cab.type === 'range_hood' && (() => {
+                const hCfg = cab.rangeHoodConfig ?? {
+                  style: 'custom_wood_shaker' as RangeHoodStyle,
+                  finish: 'matching_cabinet' as const,
+                  chimneyToCeiling: true,
+                  insertCfm: 600,
+                };
+                const cookOnWall = allCabinets.find(
+                  (c) =>
+                    (c.wallId ?? walls[0].id) === (cab.wallId ?? walls[0].id) &&
+                    (c.type === 'induction_cooktop_base' ||
+                      c.undercounterConfig?.applianceCategory === 'range'),
+                );
+                return (
+                  <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                    <div className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
+                      Vent Hood Style &amp; Alignment
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          ['custom_wood_shaker', 'Wood Canopy'],
+                          ['stainless_chimney', 'SS Chimney'],
+                          ['under_cabinet_insert', 'Under-Cab'],
+                        ] as [RangeHoodStyle, string][]
+                      ).map(([sid, lbl]) => (
+                        <button
+                          key={sid}
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              {
+                                rangeHoodConfig: {
+                                  ...hCfg,
+                                  style: sid,
+                                  finish: sid === 'custom_wood_shaker' ? 'matching_cabinet' : 'stainless',
+                                },
+                              },
+                              { allowDirectX: true, undoLabel: `Hood style: ${lbl}` },
+                            )
+                          }
+                          className={`h-7 rounded border text-[10px] font-bold ${
+                            hCfg.style === sid
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    {hCfg.style !== 'custom_wood_shaker' && (
+                      <div className="grid grid-cols-2 gap-1">
+                        {(['stainless', 'matte_black'] as const).map((fin) => (
+                          <button
+                            key={fin}
+                            type="button"
+                            onClick={() =>
+                              void onUpdateCabinet(
+                                { rangeHoodConfig: { ...hCfg, finish: fin } },
+                                { allowDirectX: true, undoLabel: `Hood finish: ${fin}` },
+                              )
+                            }
+                            className={`h-7 rounded border text-[10px] font-bold ${
+                              (hCfg.finish ?? 'stainless') === fin
+                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                            }`}
+                          >
+                            {fin === 'stainless' ? 'Brushed Stainless' : 'Matte Black'}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {cookOnWall && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cookCenter =
+                            (cookOnWall.position?.x ?? 0) + getCabinetTotalWidthMm(cookOnWall) / 2;
+                          const centeredX = Math.max(0, Math.round(cookCenter - cab.width / 2));
+                          void onUpdateCabinet(
+                            { position: { ...cab.position, x: centeredX, y: 1676 } },
+                            { allowDirectX: true, undoLabel: `Center ${cab.name} over ${cookOnWall.name}` },
+                          );
+                        }}
+                        className="flex h-8 w-full items-center justify-center rounded bg-zinc-900 px-2.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                      >
+                        Center Over {cookOnWall.name} (30&quot; NKBA Gap)
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Unit-Specific Induction Cooktop Controls (ONLY for Induction Cooktop Bases!) */}
+              {cab.type === 'induction_cooktop_base' && (() => {
+                const iCfg = cab.inductionConfig ?? {
+                  topZoneType: 'false_front' as const,
+                  airflowClearanceHeight: 140,
+                  burnerCount: (cab.width >= 850 ? 5 : 4) as 4 | 5,
+                };
+                return (
+                  <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                    <div className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
+                      Induction Cooktop Surface &amp; Airflow
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {([4, 5] as const).map((cnt) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              { inductionConfig: { ...iCfg, burnerCount: cnt } },
+                              { allowDirectX: true, undoLabel: `Set ${cnt}-zone induction` },
+                            )
+                          }
+                          className={`h-7 rounded border text-[10px] font-bold ${
+                            (iCfg.burnerCount ?? (cab.width >= 850 ? 5 : 4)) === cnt
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
+                        >
+                          {cnt}-Zone Glass ({cnt === 5 ? '36"' : '30"'})
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          ['false_front', 'Top False Front'],
+                          ['shallow_drawer', 'Shallow Utensil Drawer'],
+                        ] as const
+                      ).map(([zt, lbl]) => (
+                        <button
+                          key={zt}
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              { inductionConfig: { ...iCfg, topZoneType: zt } },
+                              { allowDirectX: true, undoLabel: `Induction top: ${lbl}` },
+                            )
+                          }
+                          className={`h-7 rounded border text-[10px] font-bold ${
+                            iCfg.topZoneType === zt
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Unit-Specific Floating Shelf & 90° L-Corner Shelf Controls (ONLY for Floating Shelves!) */}
+              {cab.type === 'floating_shelf' && (() => {
+                const fCfg = cab.floatingShelfConfig ?? {
+                  construction: 'torsion_box' as const,
+                  bracketType: 'hidden_steel_rods' as const,
+                  shelfThicknessMm: cab.height || 50,
+                  lightingZone: 'none' as const,
+                  shape: 'straight' as const,
+                  returnLegLengthMm: 610,
+                  cornerSide: 'right' as const,
+                };
+                const isCorner = fCfg.shape === 'l_corner';
+                return (
+                  <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
+                        Floating Shelf Shape
+                      </span>
+                      <span className="text-[10px] text-zinc-500">Drag across walls in 3D</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          ['straight', 'Straight Shelf'],
+                          ['l_corner', '90° L-Corner Shelf'],
+                        ] as const
+                      ).map(([sh, lbl]) => (
+                        <button
+                          key={sh}
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              {
+                                floatingShelfConfig: {
+                                  ...fCfg,
+                                  shape: sh,
+                                  returnLegLengthMm: fCfg.returnLegLengthMm ?? 610,
+                                  cornerSide: fCfg.cornerSide ?? 'right',
+                                },
+                              },
+                              { allowDirectX: true, undoLabel: `Shelf shape: ${lbl}` },
+                            )
+                          }
+                          className={`h-7 rounded border text-[10px] font-bold ${
+                            (fCfg.shape ?? 'straight') === sh
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    {isCorner && (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <DimensionInput
+                          compact
+                          label="Return Leg Length"
+                          valueMm={Math.round(fCfg.returnLegLengthMm ?? 610)}
+                          unit={specs.unit}
+                          stepMm={25}
+                          minMm={250}
+                          maxMm={1800}
+                          onChangeMm={(v) =>
+                            void onUpdateCabinet(
+                              {
+                                floatingShelfConfig: {
+                                  ...fCfg,
+                                  shape: 'l_corner',
+                                  returnLegLengthMm: Math.round(v),
+                                },
+                              },
+                              { allowDirectX: true, undoLabel: 'Resize corner shelf leg' },
+                            )
+                          }
+                        />
+                        <div>
+                          <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                            90° Turn Side
+                          </label>
+                          <div className="grid grid-cols-2 gap-1">
+                            {(['left', 'right'] as const).map((cs) => (
+                              <button
+                                key={cs}
+                                type="button"
+                                onClick={() =>
+                                  void onUpdateCabinet(
+                                    {
+                                      floatingShelfConfig: {
+                                        ...fCfg,
+                                        shape: 'l_corner',
+                                        cornerSide: cs,
+                                      },
+                                    },
+                                    { allowDirectX: true, undoLabel: `Corner turn ${cs}` },
+                                  )
+                                }
+                                className={`h-9 rounded border text-[10px] font-bold uppercase ${
+                                  (fCfg.cornerSide ?? 'right') === cs
+                                    ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                    : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                                }`}
+                              >
+                                {cs}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Wall Upper / Floating Shelf / Range Hood Vertical Elevation (Whole-mm!) */}
+              {(cab.type === 'wall' ||
+                cab.type === 'floating_shelf' ||
+                cab.type === 'range_hood') && (() => {
+                const defaultElev =
+                  cab.type === 'range_hood' ? 1676 : DEFAULT_WALL_CABINET_ELEVATION_MM;
                 const mountY = Math.round(
-                  cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM,
+                  cab.position?.y > 0 ? cab.position.y : defaultElev,
                 );
                 const counterGapMm = Math.max(0, Math.round(mountY - 914));
                 const vStep = 25;
@@ -956,6 +1351,8 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                     },
                     { allowDirectX: true, undoLabel: lbl },
                   );
+                const stdSnapMm = cab.type === 'range_hood' ? 1676 : 1372;
+                const stdSnapLbl = cab.type === 'range_hood' ? '66" Hood' : '54" Std';
                 return (
                   <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
                     <DimensionInput
@@ -985,23 +1382,29 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setY(1372, `Snap ${cab.name} to 54" Std`)}
+                        onClick={() => setY(stdSnapMm, `Snap ${cab.name} to ${stdSnapLbl}`)}
                         className={`h-7 rounded border text-[10px] font-bold ${
-                          Math.abs(mountY - 1372) <= 10
+                          Math.abs(mountY - stdSnapMm) <= 10
                             ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
                             : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
                         }`}
                       >
-                        54&quot; Std
+                        {stdSnapLbl}
                       </button>
                     </div>
                     {mountY < 2000 && (
                       <div className="text-[10px] text-zinc-500">
-                        Backsplash gap:{' '}
+                        {cab.type === 'range_hood' ? 'Above cooktop:' : 'Backsplash gap:'}{' '}
                         <strong className="font-mono">
                           {formatDimension(counterGapMm, specs.unit, 0)}
                         </strong>
-                        {counterGapMm >= 445 && counterGapMm <= 470 ? ' (18" Std ✓)' : ''}
+                        {cab.type === 'range_hood'
+                          ? counterGapMm >= 750 && counterGapMm <= 920
+                            ? ' (NKBA 30"–36" ✓)'
+                            : ''
+                          : counterGapMm >= 445 && counterGapMm <= 470
+                            ? ' (18" Std ✓)'
+                            : ''}
                       </div>
                     )}
                   </div>

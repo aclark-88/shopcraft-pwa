@@ -654,13 +654,13 @@ export async function askStudio3DCopilot(params: {
 
 COMMANDS (mm units; 1"=25.4, 24"=610, 30"=762, 36"=914, 48"=1219, 8ft=2438, 9ft=2743):
 1. flip_island_cabinets: { type:"flip_island_cabinets", rotationDeg:180|0 } (180=faces kitchen aisle; NEVER rotate perimeter_wall cabinets)
-2. update_cabinet: { type:"update_cabinet", cabinetId:"<exact id>", patch:{ name?, width?, height?, depth?, x?, y?, rotationY?, doorSwing?, leftFillerWidth?, rightFillerWidth?, leftEndTreatment?, rightEndTreatment?, backPanelTreatment?, joineryMethod?, sinkConfig?, lightingConfig? } }
+2. update_cabinet: { type:"update_cabinet", cabinetId:"<exact id>", patch:{ name?, width?, height?, depth?, x?, y?, rotationY?, doorCount?:0|1|2, doorSwing?, shelfCount?, leftFillerWidth?, rightFillerWidth?, leftEndTreatment?, rightEndTreatment?, backPanelTreatment?, joineryMethod?, sinkConfig?, lightingConfig? } }
    - Wall upper/shelf vertical move: patch.y in mm from floor (18" gap = 1372mm).
    - Sink: sinkConfig:{ enabled:true, style:"undermount_single"|"undermount_double"|"apron_farmhouse"|"prep_bar", finish:"stainless"|"white_fireclay"|"matte_black", widthMm?:762, faucetFinish?:"brushed_nickel"|"matte_black"|"brushed_brass"|"chrome" }.
    - End panels: "applied_shaker_panel"|"veneer_skin"|"finished_veneer"|"raw" (NEVER add applied panels on wall-facing or flush-neighbor internal sides; use "finished_veneer" for step-downs beside range hood uppers or tall sides).
 3. add_window: { type:"add_window", wallId?, behindCabinetId?, name?, widthMm?:1219, heightMm?:1219, sillElevationMm?:1067, style?:"casement_pair"|"double_hung"|"picture" } (pass behindCabinetId for sink windows)
 4. delete_window: { type:"delete_window", windowId:"<id or label>" }
-5. add_cabinet: { type:"add_cabinet", wallId?, presetType:"base_door"|"base_drawer_bank"|"sink_base"|"wall"|"tall"|"induction_cooktop_base"|"appliance_cabinet"|"island_feeding_niche"|"undercounter_appliance_opening"|"floating_shelf", name?, widthMm?, heightMm?, depthMm?, drawerPattern?:"three_drawer"|"four_drawer"|"one_top_drawer"|"two_deep"|"none", sinkConfig? }
+5. add_cabinet: { type:"add_cabinet", wallId?, presetType:"base_door"|"base_drawer_bank"|"sink_base"|"wall"|"tall"|"induction_cooktop_base"|"range_hood"|"appliance_cabinet"|"island_feeding_niche"|"undercounter_appliance_opening"|"floating_shelf", name?, widthMm?, heightMm?, depthMm?, drawerPattern?:"three_drawer"|"four_drawer"|"one_top_drawer"|"two_deep"|"none", sinkConfig? }
 6. delete_cabinet: { type:"delete_cabinet", cabinetId:"<exact id>" }
 7. update_specs: { type:"update_specs", patch:{ doorStyle?:"shaker"|"inset"|"beaded_inset"|"flat_panel", finishType?:"wood_grain"|"painted", woodSpecies?:"rift_white_oak"|"walnut"|"natural_maple"|"lakehouse_pine", paintColorHex?:"#hex", crownMoldingStyle?:"none"|"shaker_fascia"|"modern_cove"|"traditional_stepped", crownMoldingHeightMm?, ledPreviewOn?, countertop?:{ enabled?, material?, customColorHex?, thicknessMm?, includeBackSplashCurb? } } }
    - Paints: ${paintRef}. Countertops: ${ctRef}.

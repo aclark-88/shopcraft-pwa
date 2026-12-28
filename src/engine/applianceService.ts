@@ -90,6 +90,66 @@ export const CURATED_APPLIANCE_PRESETS: ApplianceSpecPreset[] = [
     clearanceNotes: 'Front-venting grille at toe-kick. Toggle Panel-Ready ON for matching frame door or OFF for glass front.',
   },
   {
+    id: 'app-36-induction-cooktop',
+    name: '36" Induction Cooktop + 3-Drawer Base',
+    brandModel: 'Bosch Benchmark NITP660UC / Wolf CI36560',
+    category: 'cooktop',
+    installMode: 'cabinet_cutout',
+    overallWidthMm: 914, // 36"
+    overallHeightMm: 868,
+    overallDepthMm: 610,
+    cutoutWidthMm: 886,
+    cutoutHeightMm: 140,
+    panelReadyDefault: false,
+    defaultPanelLayout: 'single',
+    defaultFinish: 'matte_black',
+    clearanceNotes: 'Flush 5-zone black glass induction cooktop over custom 3-drawer base (top false/shallow airflow zone + 2 deep pot drawers).',
+  },
+  {
+    id: 'app-30-induction-cooktop',
+    name: '30" Induction Cooktop + 3-Drawer Base',
+    brandModel: 'Bosch 800 NIT8060UC / Café CHP9030',
+    category: 'cooktop',
+    installMode: 'cabinet_cutout',
+    overallWidthMm: 762, // 30"
+    overallHeightMm: 868,
+    overallDepthMm: 610,
+    cutoutWidthMm: 733,
+    cutoutHeightMm: 140,
+    panelReadyDefault: false,
+    defaultPanelLayout: 'single',
+    defaultFinish: 'matte_black',
+    clearanceNotes: '4-zone flush black glass induction cooktop over custom 30" base with underside airflow clearance.',
+  },
+  {
+    id: 'app-36-wood-hood',
+    name: '36" Custom Wood Shaker Range Vent Hood',
+    brandModel: 'Shop-Built Wood Canopy + 600 CFM Liner Insert',
+    category: 'range_hood',
+    installMode: 'opening',
+    overallWidthMm: 914, // 36"
+    overallHeightMm: 914, // 36" canopy + chimney to ceiling
+    overallDepthMm: 533, // 21"
+    panelReadyDefault: true,
+    defaultPanelLayout: 'single',
+    defaultFinish: 'stainless',
+    clearanceNotes: 'Mounts 30" above cooktop (66" off floor). Drag & drop to snap dead-center over induction cooktop or range.',
+  },
+  {
+    id: 'app-36-stainless-hood',
+    name: '36" Stainless Wall-Mount Chimney Vent Hood',
+    brandModel: 'Zephyr / Bosch 800 Series 36" Chimney Hood',
+    category: 'range_hood',
+    installMode: 'opening',
+    overallWidthMm: 914, // 36"
+    overallHeightMm: 914,
+    overallDepthMm: 508, // 20"
+    panelReadyDefault: false,
+    defaultPanelLayout: 'single',
+    defaultFinish: 'stainless',
+    clearanceNotes: 'Brushed stainless canopy + telescoping chimney flue. Mounts 30" above cooking surface (66" off floor).',
+  },
+  {
     id: 'app-36-range',
     name: '36" Induction / Pro Slide-In Range',
     brandModel: 'Bosch / Wolf / Café 36" Slide-In Range',
@@ -415,6 +475,63 @@ export function buildCabinetFromAppliance(params: {
   } = params;
 
   const id = `cab-app-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+  if (category === 'range_hood') {
+    return {
+      id,
+      roomId,
+      wallId,
+      label,
+      name,
+      type: 'range_hood',
+      width: roundMm(widthMm),
+      height: roundMm(heightMm),
+      depth: roundMm(Math.min(610, Math.max(330, depthMm))),
+      position: { x: 0, y: 1676, z: 0, rotationY: 0 },
+      doorConfig: { count: 0 },
+      drawerStack: [],
+      shelfCount: 0,
+      joineryMethod,
+      rangeHoodConfig: {
+        style: panelReady ? 'custom_wood_shaker' : 'stainless_chimney',
+        finish: panelReady ? 'matching_cabinet' : applianceFinish === 'matte_black' ? 'matte_black' : 'stainless',
+        chimneyToCeiling: true,
+        insertCfm: widthMm >= 900 ? 600 : 400,
+      },
+      notes: clearanceNotes,
+    };
+  }
+
+  if (category === 'cooktop') {
+    const is36 = widthMm >= 850;
+    return {
+      id,
+      roomId,
+      wallId,
+      label,
+      name,
+      type: 'induction_cooktop_base',
+      width: roundMm(widthMm),
+      height: roundMm(heightMm || 868),
+      depth: roundMm(depthMm || 610),
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      doorConfig: { count: 0 },
+      drawerStack: [
+        { id: `${id}-d1`, moduleUnits32mm: 5, slotType: 'false_front', label: 'Induction Airflow Zone' },
+        { id: `${id}-d2`, moduleUnits32mm: 9, slotType: 'drawer', label: 'Mid Utensil / Pan Drawer' },
+        { id: `${id}-d3`, moduleUnits32mm: 10, slotType: 'drawer', label: 'Deep Pot Drawer' },
+      ],
+      shelfCount: 0,
+      joineryMethod,
+      inductionConfig: {
+        topZoneType: 'false_front',
+        airflowClearanceHeight: 140,
+        burnerCount: is36 ? 5 : 4,
+        cooktopWidthMm: roundMm(Math.max(580, widthMm - 28)),
+      },
+      notes: clearanceNotes,
+    };
+  }
 
   if (installMode === 'cabinet_cutout') {
     const isTall = heightMm >= 1600;

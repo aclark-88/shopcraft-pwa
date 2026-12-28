@@ -3,11 +3,13 @@ import { DEFAULT_SHOP_SPECS } from '../../types/specs';
 import type { Cabinet, Room, RoomWall } from '../../types/cabinet';
 import {
   calculateDragDropX,
+  calculateWindowDragDrop,
   detectWallCollisions,
   findNearestValidX,
   getCabinetTotalWidthMm,
   optimizeWallRun,
 } from '../layoutEngine';
+import { buildCabinet } from '../cabinetEngine';
 import { analyzeRoomTrimAndEnds } from '../trimAdvisor';
 
 const makeCab = (overrides: Partial<Cabinet>): Cabinet => ({
@@ -330,5 +332,97 @@ describe('3D Cabinet Collision Engine & Wall Filler Optimizer', () => {
     const stepRec = recs.find((r) => r.id === 'partial-exposed-up1-right');
     expect(stepRec).toBeDefined();
     expect(stepRec!.reason).toContain('Never use a full-height Shaker end panel');
+  });
+
+  it('snaps dragged windows dead-center over sink bases & standard 42" sills, and snaps vent hoods over induction cooktops', () => {
+    const wall: RoomWall = {
+      id: 'wall-1',
+      name: 'Main Wall',
+      lengthMm: 3600,
+      hasLedgestoneBacksplash: false,
+    };
+    const sinkBase = makeCab({
+      id: 'sb1',
+      label: 'SB1',
+      name: '36" Sink Base',
+      type: 'sink_base',
+      width: 914,
+      position: { x: 1000, y: 0, z: 0, rotationY: 0 }, // center = 1457mm
+    });
+    const cookBase = makeCab({
+      id: 'ic1',
+      label: 'IC1',
+      name: '36" Induction Cooktop',
+      type: 'induction_cooktop_base',
+      width: 914,
+      position: { x: 2200, y: 0, z: 0, rotationY: 0 }, // center = 2657mm
+    });
+    const hood = makeCab({
+      id: 'hd1',
+      label: 'HD1',
+      name: '36" Custom Wood Vent Hood',
+      type: 'range_hood',
+      width: 914,
+      height: 914,
+      depth: 533,
+      position: { x: 2000, y: 1676, z: 0, rotationY: 0 },
+      rangeHoodConfig: { style: 'custom_wood_shaker', finish: 'matching_cabinet', insertCfm: 600 },
+    });
+
+    // Drag a 48" (1219mm) window near center of sinkBase (1457 - 609.5 = 847.5mm) and near 42" (1067mm) sill
+    const winDrop = calculateWindowDragDrop(
+      {
+        id: 'w1',
+        label: 'WIN1',
+        name: 'Sink Window',
+        xMm: 400,
+        widthMm: 1219,
+        heightMm: 1219,
+        sillElevationMm: 1000,
+        casingWidthMm: 89,
+        style: 'casement_pair',
+      },
+      860,
+      1055,
+      wall,
+      [sinkBase, cookBase],
+      2743,
+    );
+    expect(winDrop.xMm).toBe(848);
+    expect(winDrop.sillElevationMm).toBe(1067);
+    expect(winDrop.snapReason).toContain('Centered over 36" Sink Base');
+
+    // Drag vent hood near induction cooktop -> snaps dead-center (x = 2200mm)!
+    const hoodDrop = calculateDragDropX(hood, 2225, [sinkBase, cookBase], 3600);
+    expect(hoodDrop.x).toBe(2200);
+    expect(hoodDrop.snapReason).toContain('Centered over 36" Induction Cooktop');
+
+    // Custom wood range hood & 90° L-corner floating shelf emit deterministic shop cut-list parts!
+    const hoodBuild = buildCabinet(hood, DEFAULT_SHOP_SPECS);
+    expect(hoodBuild.parts.some((p) => p.id.endsWith('-hood-apron'))).toBe(true);
+    expect(hoodBuild.parts.some((p) => p.id.endsWith('-hood-chimney'))).toBe(true);
+
+    const cornerShelf = makeCab({
+      id: 'fs-corner',
+      label: 'FS1',
+      name: '90° Corner Floating Shelf',
+      type: 'floating_shelf',
+      width: 914,
+      height: 50,
+      depth: 279,
+      position: { x: 0, y: 1473, z: 0, rotationY: 0 },
+      floatingShelfConfig: {
+        construction: 'torsion_box',
+        bracketType: 'hidden_steel_rods',
+        shelfThicknessMm: 50,
+        lightingZone: 'under_back_wash',
+        shape: 'l_corner',
+        returnLegLengthMm: 610,
+        cornerSide: 'right',
+      },
+    });
+    const shelfBuild = buildCabinet(cornerShelf, DEFAULT_SHOP_SPECS);
+    expect(shelfBuild.parts.some((p) => p.id.endsWith('-fs-corner-return-skins'))).toBe(true);
+    expect(shelfBuild.parts.some((p) => p.id.endsWith('-fs-corner-return-wrap'))).toBe(true);
   });
 });

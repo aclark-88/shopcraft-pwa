@@ -147,7 +147,7 @@ interface BoxPartProps {
   /** True when a flush neighbor cabinet sits immediately on the right (suppresses redundant crown side return) */
   hasRightNeighbor?: boolean;
   selected: boolean;
-  edgeColor?: string;
+  edgeColor?: string | null;
   map?: THREE.Texture | null;
   roughness?: number;
   metalness?: number;
@@ -179,7 +179,7 @@ function BoxPart({
       metalness={metalness}
       opacity={opacity}
       transparent={transparent}
-      edgeColor={transparent ? null : selected ? '#ffffff' : (edgeColor ?? '#3f3f46')}
+      edgeColor={transparent ? null : selected ? '#ffffff' : edgeColor === null ? null : (edgeColor ?? '#3f3f46')}
       onClick={onClick}
     />
   );
@@ -586,14 +586,19 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
       });
     };
 
-  const isWall = cabinet.type === 'wall' || cabinet.type === 'floating_shelf';
+  const isWall =
+    cabinet.type === 'wall' ||
+    cabinet.type === 'floating_shelf' ||
+    cabinet.type === 'range_hood';
   const baseElevationY =
     worldYMmOverride !== undefined
       ? worldYMmOverride
       : isWall
         ? cabinet.position?.y > 0
           ? cabinet.position.y
-          : 1372
+          : cabinet.type === 'range_hood'
+            ? 1676
+            : 1372
         : Math.max(0, cabinet.position?.y ?? 0);
 
   const ledOn = specs.ledPreviewOn !== false && !clayMode;
@@ -612,7 +617,145 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
   const carcassCenterX = leftFiller + W / 2;
   const carcassCenterZ = D / 2;
 
-  // Architectural Floating Shelf (Torsion Box or Solid Wood Slab + Integrated Recessed LED Channel)
+  // Architectural Range Vent Hood (Custom Wood Shaker Canopy, Brushed Stainless Chimney, OR Under-Cabinet Pro Insert)
+  if (cabinet.type === 'range_hood') {
+    const hCfg = cabinet.rangeHoodConfig ?? {
+      style: 'custom_wood_shaker',
+      finish: 'matching_cabinet',
+      chimneyToCeiling: true,
+      insertCfm: 600,
+    };
+    const isWood = hCfg.style === 'custom_wood_shaker';
+    const isUnderCab = hCfg.style === 'under_cabinet_insert';
+    const hoodColor = clayMode
+      ? '#f4f4f5'
+      : isWood
+        ? shakerFrameColor
+        : hCfg.finish === 'matte_black'
+          ? '#27272a'
+          : '#cbd5e1';
+    const hoodMetal = clayMode || isWood ? 0.04 : 0.72;
+    const hoodRough = clayMode ? 0.72 : isWood ? frontRoughness : 0.28;
+    const hoodMap = isWood ? frontWoodMap : null;
+
+    const canopyH = isUnderCab ? Math.min(180, H) : isWood ? Math.min(200, H * 0.24) : 82;
+    const taperH = isUnderCab ? 0 : isWood ? Math.min(260, H * 0.3) : Math.min(120, H * 0.16);
+    const chimneyH = isUnderCab ? 0 : Math.max(80, H - canopyH - taperH);
+    const chimneyW = isWood ? Math.max(280, W * 0.56) : Math.max(260, W * 0.36);
+    const chimneyD = isWood ? Math.max(260, D * 0.62) : Math.max(240, D * 0.54);
+
+    return (
+      <group
+        position={[worldXMm * S, dragLiftY * S, worldZMm * S]}
+        rotation={[0, rotationY, 0]}
+        onPointerDown={handleGroupPointerDown}
+      >
+        <group position={[carcassCenterX * S, 0, carcassCenterZ * S]}>
+          {/* Lower Main Hood Apron / Canopy */}
+          <BoxPart
+            id={`${cabinet.id}-hood-apron`}
+            pos={[0, baseElevationY + canopyH / 2, 0]}
+            size={[W, canopyH, D]}
+            color={hoodColor}
+            map={hoodMap}
+            roughness={hoodRough}
+            metalness={hoodMetal}
+            edgeColor={edgeTint}
+            selected={selectedPartId === `${cabinet.id}-hood-apron`}
+            onClick={makeClick(
+              `${cabinet.id}-hood-apron`,
+              isWood ? 'Custom Wood Hood Canopy' : 'Range Hood Canopy',
+              W,
+              canopyH,
+              D,
+            )}
+          />
+
+          {/* Decorative Bottom Rim Trim Band on Custom Wood Hood */}
+          {isWood && (
+            <BoxPart
+              id={`${cabinet.id}-hood-band`}
+              pos={[0, baseElevationY + 28, 6]}
+              size={[W + 16, 46, D + 14]}
+              color={shakerPanelColor}
+              map={frontWoodMap}
+              roughness={frontRoughness}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-hood-apron`}
+              onClick={makeClick(`${cabinet.id}-hood-apron`, 'Wood Hood Lower Trim Band', W, 46, D)}
+            />
+          )}
+
+          {/* Mid Tapered / Stepped Mantle Section */}
+          {taperH > 0 && (
+            <BoxPart
+              id={`${cabinet.id}-hood-sides`}
+              pos={[0, baseElevationY + canopyH + taperH / 2, -(D - (D + chimneyD) / 2) / 2]}
+              size={[(W + chimneyW) / 2, taperH, (D + chimneyD) / 2]}
+              color={hoodColor}
+              map={hoodMap}
+              roughness={hoodRough}
+              metalness={hoodMetal}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-hood-sides`}
+              onClick={makeClick(`${cabinet.id}-hood-sides`, 'Hood Transition Mantle', W, taperH, D)}
+            />
+          )}
+
+          {/* Upper Chimney Chase */}
+          {chimneyH > 0 && (
+            <BoxPart
+              id={`${cabinet.id}-hood-chimney`}
+              pos={[0, baseElevationY + canopyH + taperH + chimneyH / 2, -(D - chimneyD) / 2]}
+              size={[chimneyW, chimneyH, chimneyD]}
+              color={hoodColor}
+              map={hoodMap}
+              roughness={hoodRough}
+              metalness={hoodMetal}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-hood-chimney`}
+              onClick={makeClick(`${cabinet.id}-hood-chimney`, 'Hood Chimney Chase', chimneyH, chimneyW, chimneyD)}
+            />
+          )}
+
+          {/* Recessed Brushed Stainless Blower Liner + Baffle Filters Underneath */}
+          <BoxPart
+            id={`${cabinet.id}-hood-liner`}
+            pos={[0, baseElevationY + 12, 0]}
+            size={[Math.max(200, W - 76), 16, Math.max(200, D - 76)]}
+            color="#94a3b8"
+            roughness={0.32}
+            metalness={0.78}
+            edgeColor="#52525b"
+            selected={false}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectCabinet(cabinet.id);
+            }}
+          />
+
+          {/* Twin Warm LED Cooktop Task Puck Lights Under Hood */}
+          {[-W * 0.28, W * 0.28].map((lx, i) => (
+            <mesh
+              key={`hood-led-${i}`}
+              geometry={UNIT_CYLINDER_GEO}
+              material={getCachedStandardMaterial({
+                color: ledOn ? ledGlowHex : '#e2e8f0',
+                emissive: ledOn ? ledGlowHex : '#000000',
+                emissiveIntensity: ledOn ? 2.4 : 0,
+                roughness: 0.2,
+              })}
+              position={[lx * S, (baseElevationY + 2) * S, (D * 0.26) * S]}
+              scale={[26 * S, 4 * S, 26 * S]}
+              raycast={NOOP_RAYCAST}
+            />
+          ))}
+        </group>
+      </group>
+    );
+  }
+
+  // Architectural Floating Shelf (Straight OR 90° Mitered L-Corner · Torsion Box or Solid Slab + LED Channel)
   if (cabinet.type === 'floating_shelf') {
     const fCfg = cabinet.floatingShelfConfig ?? {
       construction: 'torsion_box',
@@ -627,6 +770,11 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
     const setback = fCfg.grooveSetbackMm ?? (isBackWash ? 22 : 55);
     const ledLocalZ = isBackWash ? -D / 2 + setback : D / 2 - setback;
     const stripLen = Math.max(80, W - 50);
+    const isLCorner = fCfg.shape === 'l_corner';
+    const returnLen = isLCorner ? Math.max(250, fCfg.returnLegLengthMm ?? 610) : 0;
+    const cornerAtLeft = fCfg.cornerSide === 'left';
+    const returnCenterX = cornerAtLeft ? -W / 2 + D / 2 : W / 2 - D / 2;
+    const returnCenterZ = D / 2 + returnLen / 2;
 
     return (
       <group
@@ -652,14 +800,35 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
               fCfg.construction === 'torsion_box'
                 ? `${cabinet.id}-fs-skins`
                 : `${cabinet.id}-fs-solid-slab`,
-              'Floating Shelf Slab',
+              isLCorner ? '90° Corner Floating Shelf (Primary Leg)' : 'Floating Shelf Slab',
               W,
               D,
               slabH,
             )}
           />
 
-          {/* Recessed Aluminum LED Channel + Diffuser on Underside */}
+          {/* 90° Mitered L-Corner Return Leg */}
+          {isLCorner && returnLen > 0 && (
+            <BoxPart
+              id={`${cabinet.id}-fs-corner-return-skins`}
+              pos={[returnCenterX, baseElevationY + slabH / 2, returnCenterZ]}
+              size={[D, slabH, returnLen]}
+              color={shakerFrameColor}
+              map={frontWoodMap}
+              roughness={frontRoughness}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-fs-corner-return-skins`}
+              onClick={makeClick(
+                `${cabinet.id}-fs-corner-return-skins`,
+                '90° Corner Floating Shelf (Return Leg)',
+                returnLen,
+                D,
+                slabH,
+              )}
+            />
+          )}
+
+          {/* Recessed Aluminum LED Channel + Diffuser on Underside (Primary + Optional Corner Return) */}
           {hasUnderLed && (
             <group position={[0, (baseElevationY - 0.8) * S, ledLocalZ * S]}>
               <mesh>
@@ -678,6 +847,19 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
                 </mesh>
               )}
             </group>
+          )}
+          {hasUnderLed && isLCorner && returnLen > 80 && (
+            <mesh
+              position={[returnCenterX * S, (baseElevationY - 0.8) * S, returnCenterZ * S]}
+            >
+              <boxGeometry args={[grooveW * S, 2.5 * S, Math.max(60, returnLen - 40) * S]} />
+              <meshStandardMaterial
+                color={ledOn ? ledGlowHex : '#cbd5e1'}
+                emissive={ledOn ? ledGlowHex : '#000000'}
+                emissiveIntensity={ledOn ? 2.4 : 0}
+                roughness={0.25}
+              />
+            </mesh>
           )}
 
           {/* Optional Top-Glow Recessed Channel */}
@@ -2157,6 +2339,114 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
           onClick={makeClick(`${cabinet.id}-niche-top-deck`, 'Feeding Niche Ceiling Shelf', openingW, build.interiorDepth, T)}
         />
       )}
+
+      {/* Flush Ceramic Black-Glass Induction Cooktop (Rendered directly on counter top — drags & drops with cabinet!) */}
+      {cabinet.type === 'induction_cooktop_base' && (() => {
+        const ctThick = specs.countertop?.enabled !== false ? (specs.countertop?.thicknessMm ?? 38) : 0;
+        const glassY = boxBottomY + boxH + ctThick + 4 + ex * 0.65;
+        const glassW = Math.min(W - 24, cabinet.inductionConfig?.cooktopWidthMm ?? Math.max(580, W - 28));
+        const glassD = Math.min(D - 60, 533);
+        const burners = cabinet.inductionConfig?.burnerCount ?? (W >= 850 ? 5 : 4);
+        const ringMat = getCachedStandardMaterial({
+          color: clayMode ? '#a1a1aa' : '#71717a',
+          metalness: 0.35,
+          roughness: 0.4,
+        });
+        const centerDotMat = getCachedBasicMaterial({ color: clayMode ? '#71717a' : '#ef4444' });
+        const zones: { x: number; z: number; r: number }[] =
+          burners === 5
+            ? [
+                { x: -glassW * 0.31, z: -glassD * 0.2, r: 88 },
+                { x: -glassW * 0.31, z: glassD * 0.18, r: 72 },
+                { x: 0, z: -glassD * 0.03, r: 108 },
+                { x: glassW * 0.31, z: -glassD * 0.2, r: 76 },
+                { x: glassW * 0.31, z: glassD * 0.18, r: 86 },
+              ]
+            : [
+                { x: -glassW * 0.24, z: -glassD * 0.2, r: 92 },
+                { x: -glassW * 0.24, z: glassD * 0.18, r: 74 },
+                { x: glassW * 0.24, z: -glassD * 0.2, r: 74 },
+                { x: glassW * 0.24, z: glassD * 0.18, r: 92 },
+              ];
+
+        return (
+          <group>
+            {/* Stainless Beveled Trim Frame */}
+            <BoxPart
+              id={`${cabinet.id}-induction-frame`}
+              pos={[0, glassY - 1, 14]}
+              size={[glassW + 10, 6, glassD + 10]}
+              color={clayMode ? '#d4d4d8' : '#a1a1aa'}
+              roughness={0.28}
+              metalness={0.75}
+              edgeColor="#52525b"
+              selected={false}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectCabinet(cabinet.id);
+              }}
+            />
+            {/* Sleek Black Ceramic Induction Glass Surface */}
+            <BoxPart
+              id={`${cabinet.id}-induction-glass`}
+              pos={[0, glassY + 2.5, 14]}
+              size={[glassW, 4, glassD]}
+              color={clayMode ? '#27272a' : '#09090b'}
+              roughness={0.12}
+              metalness={0.22}
+              edgeColor="#27272a"
+              selected={false}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectCabinet(cabinet.id);
+              }}
+            />
+            {/* Front Touch-Slider Control Strip */}
+            <BoxPart
+              id={`${cabinet.id}-induction-controls`}
+              pos={[0, glassY + 5, 14 + glassD / 2 - 34]}
+              size={[glassW * 0.48, 1.5, 22]}
+              color={clayMode ? '#71717a' : '#27272a'}
+              roughness={0.35}
+              edgeColor={null}
+              selected={false}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectCabinet(cabinet.id);
+              }}
+            />
+            {/* Induction Cooking Zones */}
+            {zones.map((z, i) => (
+              <group key={`ind-zone-${i}`} position={[z.x * S, (glassY + 5.2) * S, (14 + z.z) * S]}>
+                <mesh
+                  geometry={UNIT_CYLINDER_GEO}
+                  material={ringMat}
+                  scale={[z.r * S, 1.4 * S, z.r * S]}
+                  raycast={NOOP_RAYCAST}
+                />
+                <mesh
+                  geometry={UNIT_CYLINDER_GEO}
+                  material={getCachedStandardMaterial({
+                    color: clayMode ? '#27272a' : '#09090b',
+                    roughness: 0.14,
+                    metalness: 0.2,
+                  })}
+                  position={[0, 0.0005, 0]}
+                  scale={[(z.r - 6) * S, 1.5 * S, (z.r - 6) * S]}
+                  raycast={NOOP_RAYCAST}
+                />
+                <mesh
+                  geometry={UNIT_CYLINDER_GEO}
+                  material={centerDotMat}
+                  position={[0, 0.001, 0]}
+                  scale={[8 * S, 1.6 * S, 8 * S]}
+                  raycast={NOOP_RAYCAST}
+                />
+              </group>
+            ))}
+          </group>
+        );
+      })()}
 
       {/* Adjustable Shelves (trimmed −20mm at back when backlit rear channels are active!) */}
       {cabinet.shelfCount > 0 &&

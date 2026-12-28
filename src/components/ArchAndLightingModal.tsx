@@ -96,6 +96,9 @@ const SHELF_PRESETS: {
   elevationMm: number;
   construction: FloatingShelfConstruction;
   lightingZone: ShelfLedZone;
+  shape?: 'straight' | 'l_corner';
+  returnLegLengthMm?: number;
+  cornerSide?: 'left' | 'right';
 }[] = [
   {
     name: '36" × 10" × 2" Under-Lit Shelf',
@@ -105,6 +108,7 @@ const SHELF_PRESETS: {
     elevationMm: 1473,
     construction: 'torsion_box',
     lightingZone: 'under_front_task',
+    shape: 'straight',
   },
   {
     name: '48" × 12" × 2" Stone Wall-Wash Shelf',
@@ -114,15 +118,19 @@ const SHELF_PRESETS: {
     elevationMm: 1473,
     construction: 'torsion_box',
     lightingZone: 'under_back_wash',
+    shape: 'straight',
   },
   {
-    name: '36" × 10" × 2" Upper Stacked Shelf',
+    name: '90° L-Corner Floating Shelf (36" × 24")',
     widthMm: 914,
-    depthMm: 254,
+    depthMm: 279,
     thicknessMm: 50,
-    elevationMm: 1829,
+    elevationMm: 1473,
     construction: 'torsion_box',
     lightingZone: 'under_back_wash',
+    shape: 'l_corner',
+    returnLegLengthMm: 610,
+    cornerSide: 'right',
   },
   {
     name: '60" × 11" × 2.5" Solid Timber Beam',
@@ -132,6 +140,7 @@ const SHELF_PRESETS: {
     elevationMm: 1524,
     construction: 'solid_slab',
     lightingZone: 'top_and_under',
+    shape: 'straight',
   },
 ];
 
@@ -180,6 +189,9 @@ export function ArchAndLightingModal({
   const [shelfBracket, setShelfBracket] =
     useState<FloatingShelfBracket>('hidden_steel_rods');
   const [shelfLedZone, setShelfLedZone] = useState<ShelfLedZone>('under_back_wash');
+  const [shelfShape, setShelfShape] = useState<'straight' | 'l_corner'>('straight');
+  const [shelfReturnLenMm, setShelfReturnLenMm] = useState(610);
+  const [shelfCornerSide, setShelfCornerSide] = useState<'left' | 'right'>('right');
 
   useEffect(() => {
     if (open) {
@@ -257,6 +269,10 @@ export function ArchAndLightingModal({
         bracketType: shelfBracket,
         shelfThicknessMm,
         lightingZone: shelfLedZone,
+        shape: shelfShape,
+        ...(shelfShape === 'l_corner'
+          ? { returnLegLengthMm: shelfReturnLenMm, cornerSide: shelfCornerSide }
+          : {}),
       },
     };
     const validPos = findNearestValidX(
@@ -403,6 +419,74 @@ export function ArchAndLightingModal({
                   </div>
                 </div>
 
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                      Shelf Shape
+                    </label>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          ['straight', 'Straight'],
+                          ['l_corner', '90° L-Corner'],
+                        ] as const
+                      ).map(([sh, lbl]) => (
+                        <button
+                          key={sh}
+                          type="button"
+                          onClick={() => setShelfShape(sh)}
+                          className={`h-9 rounded border text-[11px] font-bold ${
+                            shelfShape === sh
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {shelfShape === 'l_corner' ? (
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                        Corner Turn Side
+                      </label>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(['left', 'right'] as const).map((cs) => (
+                          <button
+                            key={cs}
+                            type="button"
+                            onClick={() => setShelfCornerSide(cs)}
+                            className={`h-9 rounded border text-[11px] font-bold uppercase ${
+                              shelfCornerSide === cs
+                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                            }`}
+                          >
+                            {cs} 90°
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-end pb-1 text-[10px] text-zinc-500">
+                      Tip: Drag any shelf across walls or up/down directly in 3D.
+                    </div>
+                  )}
+                </div>
+
+                {shelfShape === 'l_corner' && (
+                  <DimensionInput
+                    compact
+                    label="90° Corner Return Leg Length"
+                    valueMm={shelfReturnLenMm}
+                    unit={specs.unit}
+                    minMm={250}
+                    maxMm={1800}
+                    onChangeMm={setShelfReturnLenMm}
+                  />
+                )}
+
                 <div className="grid grid-cols-2 gap-2.5">
                   <DimensionInput
                     compact
@@ -541,6 +625,9 @@ export function ArchAndLightingModal({
                         setShelfElevationMm(p.elevationMm);
                         setShelfConstruction(p.construction);
                         setShelfLedZone(p.lightingZone);
+                        setShelfShape(p.shape ?? 'straight');
+                        if (p.returnLegLengthMm) setShelfReturnLenMm(p.returnLegLengthMm);
+                        if (p.cornerSide) setShelfCornerSide(p.cornerSide);
                       }}
                       className="rounded border border-zinc-200 bg-zinc-50 p-2 text-left text-[11px] font-semibold hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950"
                     >
@@ -582,6 +669,74 @@ export function ArchAndLightingModal({
                     />
                   </div>
                 </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                      Shelf Shape
+                    </label>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          ['straight', 'Straight'],
+                          ['l_corner', '90° L-Corner'],
+                        ] as const
+                      ).map(([sh, lbl]) => (
+                        <button
+                          key={sh}
+                          type="button"
+                          onClick={() => setShelfShape(sh)}
+                          className={`h-9 rounded border text-[11px] font-bold ${
+                            shelfShape === sh
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {shelfShape === 'l_corner' ? (
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                        Corner Turn Side
+                      </label>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(['left', 'right'] as const).map((cs) => (
+                          <button
+                            key={cs}
+                            type="button"
+                            onClick={() => setShelfCornerSide(cs)}
+                            className={`h-9 rounded border text-[11px] font-bold uppercase ${
+                              shelfCornerSide === cs
+                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                            }`}
+                          >
+                            {cs} 90°
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-end pb-1 text-[10px] text-zinc-500">
+                      Tip: Drag any shelf across walls or up/down directly in 3D.
+                    </div>
+                  )}
+                </div>
+
+                {shelfShape === 'l_corner' && (
+                  <DimensionInput
+                    compact
+                    label="90° Corner Return Leg Length"
+                    valueMm={shelfReturnLenMm}
+                    unit={specs.unit}
+                    minMm={250}
+                    maxMm={1800}
+                    onChangeMm={setShelfReturnLenMm}
+                  />
+                )}
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <DimensionInput
