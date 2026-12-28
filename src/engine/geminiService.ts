@@ -24,7 +24,10 @@ export type GeminiArchitectModel =
   | 'gemini-helium'
   | 'gemini-4-neon'
   | 'gemini-4-carbon';
-export type GeminiImageModel = 'gemini-nano-banana-3' | 'gemini-nano-banana-2.1';
+export type GeminiImageModel =
+  | 'gemini-nano-banana-2.1'
+  | 'gemini-nano-banana-3'
+  | 'gemini-3.1-flash-lite-image';
 
 export interface GeminiConnectionTestResult {
   ok: boolean;
@@ -546,9 +549,39 @@ CRITICAL RULES:
   };
 }
 
+const discoveredImageModelsCache = new Map<string, string[]>();
+
+async function discoverAccountImageModels(apiKey: string): Promise<string[]> {
+  const cached = discoveredImageModelsCache.get(apiKey);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100', {
+      headers: { 'x-goog-api-key': apiKey },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const ids = (data.models ?? [])
+      .filter((m) =>
+        (m.supportedGenerationMethods ?? []).some(
+          (method) => method === 'generateContent' || method === 'createInteraction',
+        ),
+      )
+      .map((m) => (m.name ?? '').replace(/^models\//, ''))
+      .filter((id) => /nano-banana|image/i.test(id) && !/imagen/i.test(id));
+    discoveredImageModelsCache.set(apiKey, ids);
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Transforms a clean 3D clay/CAD screenshot PNG into a photorealistic architectural render
- * using Gemini Nano Banana 3 (or Nano Banana 2.1) via the Interactions API.
+ * using Gemini Nano Banana (2.1 / 3 / 3.1 Flash-Lite Image) via the stable v1 Interactions API
+ * (NO v1beta-only `response_modalities` field!) with automatic account-tier model discovery & fallback.
  */
 export async function generatePhotorealisticRender(params: {
   apiKey: string;
@@ -561,8 +594,16 @@ export async function generatePhotorealisticRender(params: {
   ceilingAndLighting: string;
   extraNotes?: string;
 }): Promise<{ imageDataUrl: string; caption?: string }> {
+  const cleanKey = params.apiKey.trim();
+  if (!cleanKey) {
+    throw new Error('No Gemini API key set. Open Shop Specs and paste your AIza... key first.');
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Your device is offline. Connect to Wi-Fi to generate a photorealistic render.');
+  }
+
   const ai = new GoogleGenAI({
-    apiKey: params.apiKey,
+    apiKey: cleanKey,
     httpOptions: { timeout: 300_000 },
   });
 
@@ -578,39 +619,139 @@ ${params.extraNotes ? `- Additional details: ${params.extraNotes}` : ''}
 
 Photorealistic architectural digest photography, natural shadows, crisp 3mm frameless European cabinet reveals, realistic wood grain and stone texture, high dynamic range.`;
 
-  const interaction = await ai.interactions.create({
-    model: params.model,
-    input: [
-      {
-        type: 'image',
-        data: img.data,
-        mime_type: 'image/png',
-      },
-      {
-        type: 'text',
-        text: prompt,
-      },
-    ],
-    response_modalities: ['text', 'image'],
-    response_format: {
-      type: 'image',
-      aspect_ratio: '16:9',
-      image_size: '2K',
-    },
-  });
+  const tryInteractionsRender = async (modelId: string, withFormat: boolean) => {
+    const interaction = await ai.interactions.create({
+      model: modelId,
+      input: [
+        {
+          type: 'image',
+          data: img.data,
+          mime_type: img.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png',
+        },
+        {
+          type: 'text',
+          text: prompt,
+        },
+      ],
+      ...(withFormat
+        ? {
+            response_format: {
+              type: 'image',
+              aspect_ratio: '16:9',
+              image_size: '2K',
+            },
+          }
+        : {}),
+    });
 
-  const outImg = interaction.output_image;
-  if (!outImg?.data) {
-    throw new Error(
-      interaction.output_text || 'Gemini did not return an image. Check API tier and model availability.',
-    );
+    const outImg = interaction.output_image;
+    if (outImg?.data) {
+      const mime = outImg.mime_type || 'image/png';
+      return {
+        imageDataUrl: `data:${mime};base64,${outImg.data}`,
+        caption: interaction.output_text ?? undefined,
+      };
+    }
+    return null;
+  };
+
+  const tryGenerateContentRender = async (modelId: string) => {
+    const res = await ai.models.generateContent({
+      model: modelId,
+      contents: [
+        {
+          inlineData: {
+            data: img.data,
+            mimeType: img.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png',
+          },
+        },
+        { text: prompt },
+      ],
+      config: {
+        responseModalities: ['TEXT', 'IMAGE'],
+      },
+    });
+
+    const parts = res.candidates?.[0]?.content?.parts ?? [];
+    for (const part of parts) {
+      const inline = (part as { inlineData?: { data?: string; mimeType?: string } }).inlineData;
+      if (inline?.data) {
+        const mime = inline.mimeType || 'image/png';
+        return {
+          imageDataUrl: `data:${mime};base64,${inline.data}`,
+          caption: res.text ?? undefined,
+        };
+      }
+    }
+    return null;
+  };
+
+  let lastError: unknown;
+
+  // Attempt 1: Preferred model on stable v1 Interactions API (NO response_modalities field!)
+  try {
+    const direct = await tryInteractionsRender(params.model, true);
+    if (direct) return direct;
+  } catch (err) {
+    lastError = err;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (isAuthError(msg)) {
+      throw new Error('Gemini API key was rejected (401/403). Verify your key in Google AI Studio.');
+    }
   }
 
-  const mime = outImg.mime_type || 'image/png';
-  return {
-    imageDataUrl: `data:${mime};base64,${outImg.data}`,
-    caption: interaction.output_text ?? undefined,
+  // Attempt 2: Auto-discover active image models on this user's API key & fall back cleanly
+  const accountImgModels = await discoverAccountImageModels(cleanKey);
+  const priority = [
+    params.model,
+    'gemini-nano-banana-2.1',
+    'gemini-3.1-flash-lite-image',
+    'gemini-nano-banana-3',
+    'gemini-3.1-flash-image-preview',
+    'gemini-2.5-flash-image',
+    'gemini-2.5-flash-image-preview',
+  ];
+  const candidates: string[] = [];
+  const addUnique = (m: string) => {
+    if (m && !candidates.includes(m)) candidates.push(m);
   };
+  if (accountImgModels.length > 0) {
+    for (const p of priority) {
+      if (accountImgModels.includes(p)) addUnique(p);
+    }
+    for (const m of accountImgModels) addUnique(m);
+  }
+  for (const p of priority.slice(0, 4)) addUnique(p);
+
+  for (const cand of candidates.slice(0, 4)) {
+    try {
+      const r1 = await tryInteractionsRender(cand, false);
+      if (r1) return r1;
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isAuthError(msg)) {
+        throw new Error('Gemini API key was rejected (401/403). Verify your key in Google AI Studio.');
+      }
+    }
+
+    try {
+      const r2 = await tryGenerateContentRender(cand);
+      if (r2) return r2;
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isAuthError(msg)) {
+        throw new Error('Gemini API key was rejected (401/403). Verify your key in Google AI Studio.');
+      }
+    }
+  }
+
+  const finalMsg =
+    lastError instanceof Error
+      ? lastError.message
+      : String(lastError ?? 'Gemini did not return a rendered image.');
+  throw new Error(`Photorealistic render failed: ${finalMsg}`);
 }
 
 export interface Studio3DCopilotResponse {

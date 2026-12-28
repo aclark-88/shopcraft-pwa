@@ -91,7 +91,7 @@ export function AiArchitectTab({
     attachedClayPng ? 'render' : 'chat',
   );
   const [model, setModel] = useState<GeminiArchitectModel>('gemini-helium');
-  const [imageModel, setImageModel] = useState<GeminiImageModel>('gemini-nano-banana-3');
+  const [imageModel, setImageModel] = useState<GeminiImageModel>('gemini-nano-banana-2.1');
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
@@ -346,8 +346,9 @@ export function AiArchitectTab({
               onChange={(e) => setImageModel(e.target.value as GeminiImageModel)}
               className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
             >
-              <option value="gemini-nano-banana-3">Nano Banana 3 (Paid · 2K Architectural)</option>
-              <option value="gemini-nano-banana-2.1">Nano Banana 2.1 (Fast Image Edit)</option>
+              <option value="gemini-nano-banana-2.1">Nano Banana 2.1 (Recommended · 2K Render)</option>
+              <option value="gemini-3.1-flash-lite-image">Nano Banana 2 Lite (Fastest Render)</option>
+              <option value="gemini-nano-banana-3">Nano Banana 3 (Paid · Max Precision)</option>
             </select>
           )}
 
