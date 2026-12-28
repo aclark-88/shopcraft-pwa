@@ -68,6 +68,8 @@ interface WallPlacement3D {
   trackLengthMm: number;
   originXMm: number;
   originZMm: number;
+  /** For islands: clear perpendicular walkway (mm) from back perimeter base cabinet fronts */
+  aisleMm?: number;
   rotationY: number;
   isIsland: boolean;
 }
@@ -82,8 +84,13 @@ interface ActiveDragState {
   cabinetId: string;
   cabinetLabel: string;
   wallId: string;
+  isIsland: boolean;
   grabOffsetMm: number;
+  grabStartWorldZMm?: number;
+  initialAisleMm?: number;
   previewX: number;
+  previewAisleMm?: number;
+  aisleSnapLabel?: string;
   mode: 'place' | 'swap';
   snapReason?: string;
   swapTargetId?: string;
@@ -93,6 +100,62 @@ interface ActiveDragState {
 const S = 0.001; // mm -> meters
 const LONG_PRESS_MS = 300;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 12;
+const DEFAULT_ISLAND_AISLE_MM = 1140; // ~45" clear walkway
+const MIN_ISLAND_AISLE_MM = 762; // 30"
+const MAX_ISLAND_AISLE_MM = 2438; // 96"
+const NKBA_AISLE_PRESETS = [
+  { label: '36"', mm: 914, note: 'Min' },
+  { label: '42"', mm: 1067, note: '1-Cook' },
+  { label: '48"', mm: 1219, note: '2-Cook' },
+  { label: '54"', mm: 1372, note: 'Wide' },
+  { label: '60"', mm: 1524, note: 'Open' },
+] as const;
+
+function snapIslandAisleMm(
+  rawAisleMm: number,
+  initialAisleMm: number,
+): { aisleMm: number; label?: string } {
+  const clamped = roundMm(
+    Math.max(MIN_ISLAND_AISLE_MM, Math.min(MAX_ISLAND_AISLE_MM, rawAisleMm)),
+  );
+  // Keep alleyway rock-steady during pure left/right drags unless intentionally pulled >38mm
+  if (Math.abs(clamped - initialAisleMm) < 38) {
+    return { aisleMm: initialAisleMm };
+  }
+  for (const preset of NKBA_AISLE_PRESETS) {
+    if (Math.abs(clamped - preset.mm) <= 25) {
+      return { aisleMm: preset.mm, label: `NKBA ${preset.label} (${preset.note})` };
+    }
+  }
+  return { aisleMm: clamped };
+}
+
+/**
+ * Projects a screen pointer coordinate onto a horizontal XZ plane at `planeYMm`.
+ * Used for 2-axis (parallel X + perpendicular alleyway Z) island dragging.
+ */
+function projectPointerToHorizontalXZMm(
+  clientX: number,
+  clientY: number,
+  planeYMm: number,
+  camera: THREE.Camera,
+  domElement: HTMLCanvasElement,
+): { xMm: number; zMm: number } | null {
+  const rect = domElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+
+  const ndc = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  const raycaster = new THREE.Raycaster();
+  raycaster.setFromCamera(ndc, camera);
+
+  const horizPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeYMm * S);
+  const hit = new THREE.Vector3();
+  if (!raycaster.ray.intersectPlane(horizPlane, hit)) return null;
+  return { xMm: roundMm(hit.x / S), zMm: roundMm(hit.z / S) };
+}
 
 /**
  * Projects a screen pointer coordinate (clientX, clientY) onto a wall's local X axis (in mm).
@@ -399,14 +462,17 @@ export function Viewer3DTab({
       }
     });
 
-    // Island runs parallel to the full primary back wall with a fixed, stable origin (never shifts mid-drag!)
+    // Island runs parallel to the full primary back wall with configurable perpendicular alleyway clearance!
     islandWalls.forEach((wall, idx) => {
       const trackLengthMm = Math.max(wall.lengthMm, primaryLen);
+      const aisleMm = wall.islandAisleMm ?? DEFAULT_ISLAND_AISLE_MM;
       placements.push({
         wall,
         trackLengthMm,
         originXMm: -trackLengthMm / 2,
-        originZMm: backWallZ + 1750 + idx * 1200,
+        // Perimeter base cabinets protrude 610mm from backWallZ -> clear alleyway = aisleMm
+        originZMm: backWallZ + 610 + aisleMm + idx * 1200,
+        aisleMm,
         rotationY: 0,
         isIsland: true,
       });
@@ -438,12 +504,36 @@ export function Viewer3DTab({
     [wallMetrics, activeCabinetWall.id],
   );
 
-  // Commit final drop (either snapped X placement OR clean same-tier swap)
+  const updateIslandAisleMm = useCallback(
+    async (wallId: string, nextAisleMm: number) => {
+      if (!room) return;
+      const clamped = roundMm(
+        Math.max(MIN_ISLAND_AISLE_MM, Math.min(MAX_ISLAND_AISLE_MM, nextAisleMm)),
+      );
+      const nextWalls = room.walls.map((w) =>
+        w.id === wallId ? { ...w, islandAisleMm: clamped } : w,
+      );
+      await db.rooms.put({ ...room, walls: nextWalls, updatedAt: Date.now() });
+    },
+    [room],
+  );
+
+  // Commit final drop (either snapped X placement, perpendicular island alleyway Z, OR clean same-tier swap)
   const commitDragDrop = useCallback(
     async (drag: ActiveDragState) => {
       const draggedCab = cabinets.find((c) => c.id === drag.cabinetId);
       if (!draggedCab) return;
       const wall = walls.find((w) => w.id === drag.wallId) ?? walls[0];
+
+      // Save updated perpendicular alleyway clearance if island was moved forward/back
+      const aisleChanged =
+        drag.isIsland &&
+        drag.previewAisleMm !== undefined &&
+        drag.initialAisleMm !== undefined &&
+        Math.abs(drag.previewAisleMm - drag.initialAisleMm) >= 1;
+      if (aisleChanged && drag.previewAisleMm !== undefined) {
+        await updateIslandAisleMm(drag.wallId, drag.previewAisleMm);
+      }
 
       if (drag.mode === 'swap' && drag.swapTargetId) {
         const isWallType = draggedCab.type === 'wall';
@@ -491,19 +581,34 @@ export function Viewer3DTab({
       }
 
       // Standard collision-free snapped drop
-      if (Math.abs((draggedCab.position?.x ?? 0) - drag.previewX) >= 0.5) {
+      const xChanged = Math.abs((draggedCab.position?.x ?? 0) - drag.previewX) >= 0.5;
+      if (xChanged) {
         await db.cabinets.put({
           ...draggedCab,
           position: { ...draggedCab.position, x: drag.previewX },
         });
-        showToast(
-          `Moved ${draggedCab.label} → ${formatDimension(drag.previewX, specs.unit, 0)}${
-            drag.snapReason ? ` (${drag.snapReason})` : ''
-          }`,
-        );
+      }
+
+      if (xChanged || aisleChanged) {
+        const parts: string[] = [];
+        if (xChanged) {
+          parts.push(
+            `${draggedCab.label} → ${formatDimension(drag.previewX, specs.unit, 0)}${
+              drag.snapReason ? ` (${drag.snapReason})` : ''
+            }`,
+          );
+        }
+        if (aisleChanged && drag.previewAisleMm !== undefined) {
+          parts.push(
+            `Alleyway → ${formatDimension(drag.previewAisleMm, specs.unit, 0)}${
+              drag.aisleSnapLabel ? ` (${drag.aisleSnapLabel})` : ''
+            }`,
+          );
+        }
+        showToast(parts.join(' · '));
       }
     },
-    [cabinets, walls, specs.unit, showToast, getWallTrackLengthMm],
+    [cabinets, walls, specs.unit, showToast, getWallTrackLengthMm, updateIslandAisleMm],
   );
 
   // Handle long-press (300ms hold) or immediate Drag-Mode pointer down on any 3D cabinet
@@ -542,15 +647,34 @@ export function Viewer3DTab({
         if (started) return;
         const api = sceneApiRef.current;
         if (!api) return;
-        const hitX = projectPointerToWallLocalXMm(
-          cx,
-          cy,
-          wp,
-          cabCenterYMm,
-          cab.depth,
-          api.camera,
-          api.domElement,
-        );
+
+        let hitX: number | null = null;
+        let startWorldZ: number | undefined;
+
+        if (wp.isIsland && activeWallScope === 'all') {
+          const horizHit = projectPointerToHorizontalXZMm(
+            cx,
+            cy,
+            cabCenterYMm,
+            api.camera,
+            api.domElement,
+          );
+          if (horizHit) {
+            hitX = roundMm(horizHit.xMm - wp.originXMm);
+            startWorldZ = horizHit.zMm;
+          }
+        }
+        if (hitX === null) {
+          hitX = projectPointerToWallLocalXMm(
+            cx,
+            cy,
+            wp,
+            cabCenterYMm,
+            cab.depth,
+            api.camera,
+            api.domElement,
+          );
+        }
         if (hitX === null) return;
 
         started = true;
@@ -566,14 +690,24 @@ export function Viewer3DTab({
         if (orbitRef.current) orbitRef.current.enabled = false;
         navigator.vibrate?.(15);
 
+        const initAisle = wp.isIsland
+          ? (wp.aisleMm ?? wp.wall.islandAisleMm ?? DEFAULT_ISLAND_AISLE_MM)
+          : undefined;
+
         const initialDrag: ActiveDragState = {
           cabinetId: cab.id,
           cabinetLabel: cab.label,
           wallId,
+          isIsland: wp.isIsland && activeWallScope === 'all',
           grabOffsetMm: roundMm(hitX - (cab.position?.x ?? 0)),
+          grabStartWorldZMm: startWorldZ,
+          initialAisleMm: initAisle,
           previewX: roundMm(cab.position?.x ?? 0),
+          previewAisleMm: initAisle,
           mode: 'place',
-          snapReason: 'Slide along wall · Release to drop',
+          snapReason: wp.isIsland
+            ? 'Slide left/right OR forward/back to adjust alleyway'
+            : 'Slide along wall · Release to drop',
         };
         activeDragRef.current = initialDrag;
         setActiveDrag(initialDrag);
@@ -597,15 +731,41 @@ export function Viewer3DTab({
         const api = sceneApiRef.current;
         if (!currentDrag || !api) return;
 
-        const hitX = projectPointerToWallLocalXMm(
-          ev.clientX,
-          ev.clientY,
-          wp,
-          cabCenterYMm,
-          cab.depth,
-          api.camera,
-          api.domElement,
-        );
+        let hitX: number | null = null;
+        let nextAisleMm = currentDrag.previewAisleMm;
+        let nextAisleLabel: string | undefined;
+
+        if (currentDrag.isIsland && currentDrag.grabStartWorldZMm !== undefined && currentDrag.initialAisleMm !== undefined) {
+          const horizHit = projectPointerToHorizontalXZMm(
+            ev.clientX,
+            ev.clientY,
+            cabCenterYMm,
+            api.camera,
+            api.domElement,
+          );
+          if (horizHit) {
+            hitX = roundMm(horizHit.xMm - wp.originXMm);
+            const deltaZ = horizHit.zMm - currentDrag.grabStartWorldZMm;
+            const snappedAisle = snapIslandAisleMm(
+              currentDrag.initialAisleMm + deltaZ,
+              currentDrag.initialAisleMm,
+            );
+            nextAisleMm = snappedAisle.aisleMm;
+            nextAisleLabel = snappedAisle.label;
+          }
+        }
+
+        if (hitX === null) {
+          hitX = projectPointerToWallLocalXMm(
+            ev.clientX,
+            ev.clientY,
+            wp,
+            cabCenterYMm,
+            cab.depth,
+            api.camera,
+            api.domElement,
+          );
+        }
         if (hitX === null) return;
 
         const rawTargetX = roundMm(hitX - currentDrag.grabOffsetMm);
@@ -620,6 +780,8 @@ export function Viewer3DTab({
         const nextDrag: ActiveDragState = {
           ...currentDrag,
           previewX: drop.x,
+          previewAisleMm: nextAisleMm,
+          aisleSnapLabel: nextAisleLabel,
           mode: drop.mode,
           snapReason: drop.snapReason,
           swapTargetId: drop.swapTargetId,
@@ -666,7 +828,7 @@ export function Viewer3DTab({
         }, LONG_PRESS_MS);
       }
     },
-    [isolated, exploded, cabinets, walls, wallPlacements, dragMode, commitDragDrop],
+    [isolated, exploded, cabinets, walls, wallPlacements, dragMode, commitDragDrop, activeWallScope],
   );
 
   const handleExportClayPng = () => {
@@ -1098,6 +1260,11 @@ export function Viewer3DTab({
                   <span>
                     Moving {activeDrag.cabinetLabel} · X:{' '}
                     {formatDimension(activeDrag.previewX, specs.unit, 0)}
+                    {activeDrag.isIsland && activeDrag.previewAisleMm !== undefined
+                      ? ` · Alleyway: ${formatDimension(activeDrag.previewAisleMm, specs.unit, 0)}${
+                          activeDrag.aisleSnapLabel ? ` (${activeDrag.aisleSnapLabel})` : ''
+                        }`
+                      : ''}
                     {activeDrag.snapReason ? ` · ${activeDrag.snapReason}` : ''}
                   </span>
                 )}
@@ -1147,7 +1314,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.fauxInsetBaseRailHeight}-${specs.fauxInsetUpperTopRailHeight}-${specs.fauxInsetUpperBottomRailHeight}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}`).join('|')}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.fauxInsetBaseRailHeight}-${specs.fauxInsetUpperTopRailHeight}-${specs.fauxInsetUpperBottomRailHeight}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -1195,13 +1362,23 @@ export function Viewer3DTab({
                   (b) => (b.cabinet.wallId ?? walls[0].id) === wp.wall.id,
                 );
                 const isDragWall = activeDrag?.wallId === wp.wall.id;
+                const liveAisleMm =
+                  wp.isIsland && isDragWall && activeDrag?.previewAisleMm !== undefined
+                    ? activeDrag.previewAisleMm
+                    : (wp.aisleMm ?? wp.wall.islandAisleMm ?? DEFAULT_ISLAND_AISLE_MM);
+                const aisleDeltaMm =
+                  wp.isIsland && isDragWall && activeDrag?.previewAisleMm !== undefined && activeDrag?.initialAisleMm !== undefined
+                    ? activeDrag.previewAisleMm - activeDrag.initialAisleMm
+                    : 0;
+                const liveOriginZMm = wp.originZMm + aisleDeltaMm;
+
                 return (
                   <group
                     key={wp.wall.id}
-                    position={[wp.originXMm * S, 0, wp.originZMm * S]}
+                    position={[wp.originXMm * S, 0, liveOriginZMm * S]}
                     rotation={[0, wp.rotationY, 0]}
                   >
-                    {/* Architectural Wall Plane & End-of-Wall Guides (or Parallel Island Floor Track) */}
+                    {/* Architectural Wall Plane & End-of-Wall Guides (or Parallel Island Track + Perpendicular Alleyway Guide) */}
                     {!wp.isIsland ? (
                       <group>
                         <mesh
@@ -1231,7 +1408,7 @@ export function Viewer3DTab({
                       </group>
                     ) : (
                       <group>
-                        {/* Subtle Island Parallel Floor Runway Track (full length of parallel main wall) */}
+                        {/* Parallel Island Floor Runway Track */}
                         <mesh
                           position={[(wp.trackLengthMm / 2) * S, 0.003, 0.305]}
                           rotation={[-Math.PI / 2, 0, 0]}
@@ -1251,6 +1428,47 @@ export function Viewer3DTab({
                           <boxGeometry args={[0.01, 0.008, 0.64]} />
                           <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
                         </mesh>
+                        {/* Perpendicular Alleyway Clearance Guide Line (connects perimeter base front to island back) */}
+                        {activeWallScope === 'all' && (
+                          <group>
+                            <mesh position={[(wp.trackLengthMm / 2) * S, 0.007, -(liveAisleMm / 2) * S]}>
+                              <boxGeometry args={[0.012, 0.006, liveAisleMm * S]} />
+                              <meshBasicMaterial
+                                color={
+                                  liveAisleMm < 914
+                                    ? '#dc2626'
+                                    : isDragWall || activeCabinetWall.id === wp.wall.id
+                                      ? '#059669'
+                                      : '#a1a1aa'
+                                }
+                              />
+                            </mesh>
+                            <mesh position={[(wp.trackLengthMm / 2) * S, 0.007, -liveAisleMm * S]}>
+                              <boxGeometry args={[0.24, 0.006, 0.012]} />
+                              <meshBasicMaterial
+                                color={
+                                  liveAisleMm < 914
+                                    ? '#dc2626'
+                                    : isDragWall || activeCabinetWall.id === wp.wall.id
+                                      ? '#059669'
+                                      : '#a1a1aa'
+                                }
+                              />
+                            </mesh>
+                            <mesh position={[(wp.trackLengthMm / 2) * S, 0.007, 0]}>
+                              <boxGeometry args={[0.24, 0.006, 0.012]} />
+                              <meshBasicMaterial
+                                color={
+                                  liveAisleMm < 914
+                                    ? '#dc2626'
+                                    : isDragWall || activeCabinetWall.id === wp.wall.id
+                                      ? '#059669'
+                                      : '#a1a1aa'
+                                }
+                              />
+                            </mesh>
+                          </group>
+                        )}
                       </group>
                     )}
 
@@ -1714,6 +1932,65 @@ export function Viewer3DTab({
                     }
                   />
                 )}
+
+                {/* Perpendicular Island Alleyway Clearance Control (shown whenever an island cabinet is selected) */}
+                {activeCabinetWall.name.toLowerCase().includes('island') && (() => {
+                  const curAisle = activeCabinetWall.islandAisleMm ?? DEFAULT_ISLAND_AISLE_MM;
+                  const statusColor =
+                    curAisle < 914
+                      ? 'text-rose-600'
+                      : curAisle < 1067
+                        ? 'text-amber-600'
+                        : 'text-emerald-700 dark:text-emerald-400';
+                  const statusLabel =
+                    curAisle < 914
+                      ? 'Tight (<36" NKBA min)'
+                      : curAisle < 1067
+                        ? 'Compact (36"–41")'
+                        : curAisle >= 1219
+                          ? 'NKBA 2-Cook Optimal (≥48")'
+                          : 'NKBA 1-Cook Optimal (42"+)';
+                  return (
+                    <div className="space-y-2 border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
+                          Island Alleyway (Perpendicular Axis)
+                        </span>
+                        <span className={`font-mono text-[10px] font-bold ${statusColor}`}>
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <DimensionInput
+                        compact
+                        label="Clear Walkway to Back Cabinets"
+                        valueMm={curAisle}
+                        unit={specs.unit}
+                        minMm={MIN_ISLAND_AISLE_MM}
+                        maxMm={MAX_ISLAND_AISLE_MM}
+                        onChangeMm={(v) => void updateIslandAisleMm(activeCabinetWall.id, v)}
+                      />
+                      <div className="grid grid-cols-5 gap-1">
+                        {NKBA_AISLE_PRESETS.map((p) => {
+                          const active = Math.abs(curAisle - p.mm) <= 8;
+                          return (
+                            <button
+                              key={p.label}
+                              type="button"
+                              onClick={() => void updateIslandAisleMm(activeCabinetWall.id, p.mm)}
+                              className={`min-h-8 rounded border font-mono text-[10px] font-bold transition ${
+                                active
+                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                  : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Per-Cabinet Joinery Method Selector */}
                 <div className="pt-1">

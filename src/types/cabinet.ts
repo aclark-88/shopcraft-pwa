@@ -148,6 +148,8 @@ export interface RoomWall {
   name: string;
   lengthMm: number;
   hasLedgestoneBacksplash?: boolean;
+  /** Perpendicular alleyway/walkway clearance (mm) between perimeter base fronts and an island run */
+  islandAisleMm?: number;
 }
 
 export interface Room {

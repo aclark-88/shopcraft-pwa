@@ -490,6 +490,21 @@ export function ProjectRoomManagerModal({
                               void handleUpdateWall(w.id, { lengthMm: v })
                             }
                           />
+                          {w.name.toLowerCase().includes('island') && (
+                            <div className="mt-1.5">
+                              <DimensionInput
+                                compact
+                                label="Alleyway (Aisle)"
+                                valueMm={w.islandAisleMm ?? 1140}
+                                unit={specs.unit}
+                                minMm={762}
+                                maxMm={2438}
+                                onChangeMm={(v) =>
+                                  void handleUpdateWall(w.id, { islandAisleMm: v })
+                                }
+                              />
+                            </div>
+                          )}
                         </div>
                         <div className="flex items-center justify-between gap-2 pb-1 sm:col-span-3">
                           <label className="flex cursor-pointer items-center gap-1.5 text-[10px] font-semibold text-zinc-600 dark:text-zinc-400">
