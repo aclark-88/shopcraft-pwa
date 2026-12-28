@@ -2,6 +2,88 @@ import type { JoineryMethod } from './cabinet';
 
 export type UnitSystem = 'mm' | 'in';
 
+export type DoorStyle = 'shaker' | 'inset' | 'beaded_inset' | 'flat_panel';
+export type CabinetFinishType = 'wood_grain' | 'painted';
+export type WoodSpecies = 'rift_white_oak' | 'walnut' | 'natural_maple' | 'lakehouse_pine';
+
+export const DOOR_STYLE_OPTIONS: {
+  id: DoorStyle;
+  label: string;
+  shortLabel: string;
+  detail: string;
+}[] = [
+  {
+    id: 'shaker',
+    label: '5-Piece Shaker',
+    shortLabel: 'Shaker',
+    detail: 'Router table tenon & groove stiles/rails + recessed panel',
+  },
+  {
+    id: 'inset',
+    label: 'Flush Inset Shaker',
+    shortLabel: 'Inset',
+    detail: 'Doors framed flush inside crisp surrounding stiles/rails',
+  },
+  {
+    id: 'beaded_inset',
+    label: 'Beaded Inset Shaker',
+    shortLabel: 'Beaded Inset',
+    detail: 'Flush inset with 1/4" quarter-round beaded opening profile',
+  },
+  {
+    id: 'flat_panel',
+    label: 'Modern Flat Slab',
+    shortLabel: 'Flat Panel',
+    detail: '1-piece edge-banded modern slab doors & drawer fronts',
+  },
+];
+
+export const WOOD_SPECIES_OPTIONS: {
+  id: WoodSpecies;
+  label: string;
+  frameHex: string;
+  panelHex: string;
+  grainHex: string;
+}[] = [
+  {
+    id: 'rift_white_oak',
+    label: 'Rift White Oak',
+    frameHex: '#d5ba92',
+    panelHex: '#c8ab80',
+    grainHex: '#a9895b',
+  },
+  {
+    id: 'walnut',
+    label: 'Natural Walnut',
+    frameHex: '#7d5b42',
+    panelHex: '#6c4d36',
+    grainHex: '#4b3322',
+  },
+  {
+    id: 'natural_maple',
+    label: 'Clear Hard Maple',
+    frameHex: '#e6d2b0',
+    panelHex: '#dbc39b',
+    grainHex: '#c4a678',
+  },
+  {
+    id: 'lakehouse_pine',
+    label: 'Lakehouse Alder / Pine',
+    frameHex: '#cfa36e',
+    panelHex: '#c2935c',
+    grainHex: '#9a6d3b',
+  },
+];
+
+export const PAINT_COLOR_PRESETS: { name: string; hex: string }[] = [
+  { name: 'Alabaster White', hex: '#f3f1ea' },
+  { name: 'Warm Putty', hex: '#d6d0c4' },
+  { name: 'Sage Green', hex: '#869784' },
+  { name: 'Lakehouse Slate', hex: '#435869' },
+  { name: 'Deep Navy', hex: '#28384a' },
+  { name: 'Charcoal Iron', hex: '#34373c' },
+];
+
 export const JOINERY_OPTIONS: {
   id: JoineryMethod;
   label: string;
@@ -171,6 +253,16 @@ export interface ShopSpecs {
   fauxInsetUpperBottomRailHeight: number;
   /** Flush top/bottom framing rail height on base & tall units (default 22mm / 7/8") */
   fauxInsetBaseRailHeight: number;
+
+  // --- Door Style & Finish Look (Live 3D + Cut List) ---
+  /** Active door & drawer front architectural profile */
+  doorStyle: DoorStyle;
+  /** Wood grain vs painted enamel finish */
+  finishType: CabinetFinishType;
+  /** Wood species when finishType === 'wood_grain' */
+  woodSpecies: WoodSpecies;
+  /** Paint color hex when finishType === 'painted' */
+  paintColorHex: string;
 
   // --- Blum Undermount Slide Engine ---
   /** Active Blum slide series */
@@ -379,6 +471,12 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   fauxInsetUpperTopRailHeight: 38,
   fauxInsetUpperBottomRailHeight: 38,
   fauxInsetBaseRailHeight: 22,
+
+  // Door style & finish defaults
+  doorStyle: 'shaker',
+  finishType: 'wood_grain',
+  woodSpecies: 'rift_white_oak',
+  paintColorHex: '#f3f1ea',
 
   // Blum slides
   blumSlideSeries: 'tandem_563h',

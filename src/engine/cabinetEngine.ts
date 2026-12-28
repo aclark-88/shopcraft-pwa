@@ -66,6 +66,42 @@ function appendShakerParts(
   specs: ShopSpecs,
   quantity: number,
 ): void {
+  // Flat Panel Slab door style -> emit 1-piece edge-banded slab front instead of 5-piece stiles/rails
+  if (specs.doorStyle === 'flat_panel') {
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-${calc.id}-stiles`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: `${calc.label} — Flat Slab Panel`,
+        category: 'shaker_front',
+        materialGroup: 'carcass_ply',
+        materialLabel: `Flat Slab Front (${specs.shakerThickness}mm)`,
+        length: calc.frontHeight,
+        width: calc.frontWidth,
+        thickness: calc.frameThickness,
+        quantity,
+        grainLocked: true,
+        edgeBanding: { length1: true, length2: true, width1: true, width2: true },
+        millingNotes: [
+          `1-piece modern flat slab front (edge-band all 4 sides at ${specs.edgeBandingThickness}mm)`,
+        ],
+        finishTags: [
+          specs.finishType === 'painted'
+            ? `Painted (${specs.paintColorHex})`
+            : `Wood Grain (${specs.woodSpecies})`,
+        ],
+      }),
+    );
+    return;
+  }
+
+  const insetNote =
+    specs.doorStyle === 'beaded_inset'
+      ? 'Beaded Inset profile: add 1/4" quarter-round bead around surrounding frame opening'
+      : specs.doorStyle === 'inset'
+        ? 'Flush Inset style: fit flush inside surrounding frame with uniform reveal'
+        : null;
   const stileGrooveNote = `Router table groove bit: ${specs.shakerPanelThickness}mm W × ${specs.shakerGrooveDepth}mm D full-length inside edge`;
   const railTenonNote = `Router table tenon & groove bits: ${specs.shakerPanelThickness}mm groove + ${specs.shakerGrooveDepth}mm stub tenon on both ends (cut length includes +${roundMm(2 * specs.shakerGrooveDepth)}mm for tenons)`;
   const narrowNote = calc.usedNarrowRail
@@ -86,7 +122,7 @@ function appendShakerParts(
       thickness: calc.frameThickness,
       quantity: 2 * quantity,
       grainLocked: true,
-      millingNotes: [stileGrooveNote],
+      millingNotes: insetNote ? [stileGrooveNote, insetNote] : [stileGrooveNote],
       finishTags: [],
     }),
   );
@@ -566,6 +602,83 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
 
     addFillers(cabinet.height);
 
+    // Panel-Ready Custom Appliance Overlay Front(s) (Dishwasher, Integrated Fridge, Wine Cooler, etc.)
+    if (cfg.panelReady) {
+      const panelH = roundMm(Math.max(200, cabinet.height - specs.toeKickHeight - specs.revealGap));
+      const fullW = roundMm(Math.max(200, cabinet.width - specs.revealGap));
+      const layout = cfg.panelLayout ?? 'single';
+
+      if (layout === 'french_door') {
+        const upperH = roundMm(panelH * 0.67 - specs.revealGap / 2);
+        const lowerH = roundMm(panelH - upperH - specs.revealGap);
+        const halfW = roundMm((cabinet.width - specs.revealGap * 2) / 2);
+        const upperPair = calculateShakerFront({
+          id: 'appliance-panel-upper',
+          label: `${cfg.applianceName} — Upper French Door Panels`,
+          kind: 'door',
+          frontWidth: halfW,
+          frontHeight: upperH,
+          specs,
+        });
+        const lowerDrawer = calculateShakerFront({
+          id: 'appliance-panel-lower',
+          label: `${cfg.applianceName} — Bottom Freezer Panel`,
+          kind: 'drawer_front',
+          frontWidth: fullW,
+          frontHeight: lowerH,
+          specs,
+        });
+        shakerFronts.push(upperPair, lowerDrawer);
+        appendShakerParts(parts, cabinet, upperPair, specs, 2);
+        appendShakerParts(parts, cabinet, lowerDrawer, specs, 1);
+      } else if (layout === 'bottom_freezer') {
+        const upperH = roundMm(panelH * 0.67 - specs.revealGap / 2);
+        const lowerH = roundMm(panelH - upperH - specs.revealGap);
+        const upperDoor = calculateShakerFront({
+          id: 'appliance-panel-upper',
+          label: `${cfg.applianceName} — Upper Door Panel`,
+          kind: 'door',
+          frontWidth: fullW,
+          frontHeight: upperH,
+          specs,
+        });
+        const lowerDrawer = calculateShakerFront({
+          id: 'appliance-panel-lower',
+          label: `${cfg.applianceName} — Bottom Freezer Panel`,
+          kind: 'drawer_front',
+          frontWidth: fullW,
+          frontHeight: lowerH,
+          specs,
+        });
+        shakerFronts.push(upperDoor, lowerDrawer);
+        appendShakerParts(parts, cabinet, upperDoor, specs, 1);
+        appendShakerParts(parts, cabinet, lowerDrawer, specs, 1);
+      } else if (layout === 'drawer_split') {
+        const eachH = roundMm((panelH - specs.revealGap) / 2);
+        const drawerPair = calculateShakerFront({
+          id: 'appliance-panel-drawers',
+          label: `${cfg.applianceName} — Stacked Drawer Panels`,
+          kind: 'drawer_front',
+          frontWidth: fullW,
+          frontHeight: eachH,
+          specs,
+        });
+        shakerFronts.push(drawerPair);
+        appendShakerParts(parts, cabinet, drawerPair, specs, 2);
+      } else {
+        const singlePanel = calculateShakerFront({
+          id: 'appliance-panel-single',
+          label: `${cfg.applianceName} — Custom Overlay Panel`,
+          kind: 'door',
+          frontWidth: fullW,
+          frontHeight: panelH,
+          specs,
+        });
+        shakerFronts.push(singlePanel);
+        appendShakerParts(parts, cabinet, singlePanel, specs, 1);
+      }
+    }
+
     const totalEdgeBandingLinearMm = roundMm(
       parts.reduce((sum, p) => sum + p.edgeBandingLinearMm * p.quantity, 0),
     );
@@ -581,7 +694,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       hingeOverlayExceeded: false,
       parts,
       drawers: [],
-      shakerFronts: [],
+      shakerFronts,
       systemHoles: null,
       hardware: {
         hingesCount: 0,
@@ -1061,6 +1174,19 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       }),
     );
     joineryJoints += 2;
+
+    if (appCfg.panelReady) {
+      const panelCalc = calculateShakerFront({
+        id: 'appliance-cutout-panel',
+        label: `${appCfg.applianceName} — Concealed Overlay Panel`,
+        kind: 'door',
+        frontWidth: roundMm(cabinet.width - specs.revealGap),
+        frontHeight: roundMm(appCfg.cutoutHeight + T - specs.revealGap),
+        specs,
+      });
+      shakerFronts.push(panelCalc);
+      appendShakerParts(parts, cabinet, panelCalc, specs, 1);
+    }
   }
 
   if (cabinet.type === 'island_feeding_niche') {

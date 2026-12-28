@@ -44,8 +44,29 @@ export interface InductionCooktopConfig {
   airflowClearanceHeight: number;
 }
 
+export type ApplianceCategory =
+  | 'dishwasher'
+  | 'refrigerator'
+  | 'wine_fridge'
+  | 'range'
+  | 'cooktop'
+  | 'coffee_machine'
+  | 'wall_oven'
+  | 'microwave_drawer'
+  | 'range_hood'
+  | 'other';
+
+export type AppliancePanelLayout =
+  | 'single'
+  | 'french_door'
+  | 'bottom_freezer'
+  | 'drawer_split';
+
 export interface ApplianceCabinetConfig {
   applianceName: string;
+  applianceCategory?: ApplianceCategory;
+  brandModel?: string;
+  sourceUrl?: string;
   cutoutWidth: number;
   cutoutHeight: number;
   /** Distance from interior bottom deck (or cabinet box bottom) to support shelf top (mm) */
@@ -54,6 +75,11 @@ export interface ApplianceCabinetConfig {
   ventilatedBack: boolean;
   /** Reinforced 3/4" (carcassThickness) support shelf under appliance */
   reinforcedShelf: boolean;
+  /** Whether a custom matching cabinet panel covers the appliance face */
+  panelReady?: boolean;
+  panelLayout?: AppliancePanelLayout;
+  applianceFinish?: 'stainless' | 'black_stainless' | 'matte_black';
+  clearanceNotes?: string;
 }
 
 export interface FeedingNicheConfig {
@@ -69,12 +95,20 @@ export interface FeedingNicheConfig {
 
 export interface UndercounterApplianceConfig {
   applianceName: string;
+  applianceCategory?: ApplianceCategory;
+  brandModel?: string;
+  sourceUrl?: string;
   /** Include full-height 3/4" flanking left end panel */
   leftEndPanel: boolean;
   /** Include full-height 3/4" flanking right end panel */
   rightEndPanel: boolean;
   /** Optional depth override for end panels (defaults to cabinet depth) */
   endPanelDepth?: number;
+  /** Panel-ready custom matching cabinet front over this appliance */
+  panelReady?: boolean;
+  panelLayout?: AppliancePanelLayout;
+  applianceFinish?: 'stainless' | 'black_stainless' | 'matte_black';
+  clearanceNotes?: string;
 }
 
 export type CustomCabinetShape =

@@ -7,6 +7,10 @@ import {
   buildCabinetFromCatalog,
   CABINET_CATALOG,
 } from '../cabinetCatalog';
+import {
+  buildCabinetFromAppliance,
+  parseApplianceOfflineFallback,
+} from '../applianceService';
 import { analyzeRoomTrimAndEnds } from '../trimAdvisor';
 
 describe('Standard Kitchen Cabinet Library & Auto-Math Customizer', () => {
@@ -150,5 +154,48 @@ describe('Kitchen Trim, Exposed End & Joinery Advisor', () => {
     expect(recs.some((r) => r.kind === 'crown_molding')).toBe(true);
     expect(recs.some((r) => r.kind === 'light_rail')).toBe(true);
     expect(recs.some((r) => r.kind === 'toe_kick_skin')).toBe(true);
+  });
+});
+
+describe('Panel-Ready Appliances, Home Depot/Lowes URL Parser & Door Style Modes', () => {
+  it('generates custom French-Door overlay panels on a panel-ready refrigerator and 1-piece slabs in flat_panel mode', () => {
+    const fridge = buildCabinetFromAppliance({
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'REF1',
+      name: '36" Integrated French-Door Fridge',
+      brandModel: 'Sub-Zero DET3650CI',
+      category: 'refrigerator',
+      installMode: 'opening',
+      widthMm: 914,
+      heightMm: 2134,
+      depthMm: 635,
+      leftEndPanel: true,
+      rightEndPanel: true,
+      panelReady: true,
+      panelLayout: 'french_door',
+      applianceFinish: 'stainless',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+
+    const shakerBuild = buildCabinet(fridge, DEFAULT_SHOP_SPECS);
+    expect(shakerBuild.shakerFronts).toHaveLength(2); // Upper French pair + Lower freezer drawer
+    expect(shakerBuild.parts.some((p) => p.name.includes('Upper French Door Panels — Stiles'))).toBe(true);
+    expect(shakerBuild.parts.some((p) => p.name.includes('Bottom Freezer Panel — Rails'))).toBe(true);
+
+    // Switch to Flat Panel Slab mode -> emits 1-piece slab panels instead of stiles/rails
+    const flatBuild = buildCabinet(fridge, { ...DEFAULT_SHOP_SPECS, doorStyle: 'flat_panel' });
+    expect(flatBuild.parts.some((p) => p.name.includes('Flat Slab Panel'))).toBe(true);
+    expect(flatBuild.parts.some((p) => p.name.includes('— Rails'))).toBe(false);
+  });
+
+  it('parses Home Depot / Lowes appliance URLs offline cleanly', () => {
+    const parsed = parseApplianceOfflineFallback(
+      'https://www.homedepot.com/p/Bosch-800-Series-24-in-Custom-Panel-Ready-Dishwasher-SHV78CM3N/325891234',
+    );
+    expect(parsed.category).toBe('dishwasher');
+    expect(parsed.overallWidthMm).toBe(610); // 24"
+    expect(parsed.panelReadyCapable).toBe(true);
   });
 });

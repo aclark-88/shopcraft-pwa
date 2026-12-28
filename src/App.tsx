@@ -585,6 +585,7 @@ export function App() {
             room={activeRoom}
             cabinets={activeRoomCabinets}
             specs={specs}
+            geminiApiKey={settings?.geminiApiKey ?? ''}
             forcedMode={activeTab === 'elevations' ? 'elevations' : '3d'}
             onUpdateSpecs={(patch) => void handleUpdateSpecs(patch)}
             onSendClayToRender={(png) => {

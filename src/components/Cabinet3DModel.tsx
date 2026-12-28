@@ -3,8 +3,70 @@ import type { ThreeEvent } from '@react-three/fiber';
 import { Edges } from '@react-three/drei';
 import * as THREE from 'three';
 import type { CabinetBuildResult, CutPart } from '../types/cabinet';
-import type { ShopSpecs } from '../types/specs';
+import {
+  type DoorStyle,
+  type ShopSpecs,
+  WOOD_SPECIES_OPTIONS,
+  type WoodSpecies,
+} from '../types/specs';
 import { getCustomGeometryMetrics } from '../engine/cabinetEngine';
+
+const woodTextureCache = new Map<string, THREE.CanvasTexture>();
+
+function getWoodGrainTexture(species: WoodSpecies): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const cached = woodTextureCache.get(species);
+  if (cached) return cached;
+
+  const meta =
+    WOOD_SPECIES_OPTIONS.find((w) => w.id === species) ?? WOOD_SPECIES_OPTIONS[0];
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = meta.frameHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Clean architectural rift/quarter-sawn grain lines
+  ctx.strokeStyle = meta.grainHex;
+  for (let i = 0; i < 95; i++) {
+    const x = (i * 256) / 95 + Math.sin(i * 1.7) * 2.2;
+    ctx.globalAlpha = 0.08 + ((i * 37) % 10) * 0.018;
+    ctx.lineWidth = i % 5 === 0 ? 1.6 : 0.8;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.bezierCurveTo(
+      x + Math.sin(i) * 2.5,
+      85,
+      x - Math.cos(i) * 2.5,
+      170,
+      x + Math.sin(i * 0.6) * 1.8,
+      256,
+    );
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  woodTextureCache.set(species, tex);
+  return tex;
+}
+
+function shadeHex(hex: string, amount: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const num = parseInt(clean, 16);
+  const clamp = (v: number) => Math.max(0, Math.min(255, v));
+  const r = clamp(((num >> 16) & 255) + amount);
+  const g = clamp(((num >> 8) & 255) + amount);
+  const b = clamp((num & 255) + amount);
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
 
 export interface SelectedPartInfo {
   cabinetLabel: string;
@@ -63,6 +125,9 @@ interface BoxPartProps {
   color: string;
   selected: boolean;
   edgeColor?: string;
+  map?: THREE.Texture | null;
+  roughness?: number;
+  metalness?: number;
   opacity?: number;
   transparent?: boolean;
   onClick: (e: ThreeEvent<MouseEvent>) => void;
@@ -74,6 +139,9 @@ function BoxPart({
   color,
   selected,
   edgeColor,
+  map = null,
+  roughness = 0.72,
+  metalness = 0.02,
   opacity = 1,
   transparent = false,
   onClick,
@@ -88,9 +156,10 @@ function BoxPart({
     >
       <boxGeometry args={[size[0] * S, size[1] * S, size[2] * S]} />
       <meshStandardMaterial
-        color={selected ? '#18181b' : color}
-        roughness={0.74}
-        metalness={0.02}
+        color={selected ? '#18181b' : map ? '#ffffff' : color}
+        map={selected ? null : map}
+        roughness={roughness}
+        metalness={metalness}
         opacity={opacity}
         transparent={transparent}
       />
@@ -165,13 +234,19 @@ interface ShakerPanel3DProps {
   panelThickness: number;
   colorFrame: string;
   colorPanel: string;
+  doorStyle?: DoorStyle;
+  woodMap?: THREE.Texture | null;
+  roughness?: number;
   selectedPartId: string | null;
   onSelect: (e: ThreeEvent<MouseEvent>) => void;
 }
 
 /**
- * True 5-piece Shaker door/drawer front geometry:
- * 2 vertical stiles + 2 horizontal rails + recessed 1/4" center panel.
+ * Multi-style door/drawer front geometry:
+ * - 'shaker': 5-piece stiles/rails + recessed 1/4" center panel
+ * - 'inset': flush-framed 5-piece Shaker with crisp shadow perimeter
+ * - 'beaded_inset': flush inset Shaker + 3D inner quarter-round bead molding
+ * - 'flat_panel': clean 1-piece modern European slab front
  */
 function ShakerPanel3D({
   idPrefix,
@@ -186,57 +261,181 @@ function ShakerPanel3D({
   panelThickness,
   colorFrame,
   colorPanel,
+  doorStyle = 'shaker',
+  woodMap = null,
+  roughness = 0.65,
   selectedPartId,
   onSelect,
 }: ShakerPanel3DProps) {
-  const innerW = Math.max(10, width - 2 * stileWidth);
-  const innerH = Math.max(10, height - 2 * railWidth);
   const isSel = selectedPartId === idPrefix;
+
+  // Modern Flat Slab Door / Drawer Front
+  if (doorStyle === 'flat_panel') {
+    return (
+      <BoxPart
+        id={`${idPrefix}-slab`}
+        pos={[centerX, centerY, centerZ]}
+        size={[width, height, thickness]}
+        color={colorFrame}
+        map={woodMap}
+        roughness={roughness}
+        selected={isSel}
+        onClick={onSelect}
+      />
+    );
+  }
+
+  const isInsetLike = doorStyle === 'inset' || doorStyle === 'beaded_inset';
+  const frameInset = isInsetLike ? 14 : 0; // visual surrounding frame border for inset styles
+  const doorW = Math.max(40, width - frameInset * 2);
+  const doorH = Math.max(40, height - frameInset * 2);
+  const effStile = Math.min(stileWidth, doorW * 0.32);
+  const effRail = Math.min(railWidth, doorH * 0.32);
+  const innerW = Math.max(10, doorW - 2 * effStile);
+  const innerH = Math.max(10, doorH - 2 * effRail);
+  const doorZ = isInsetLike ? centerZ - 1.5 : centerZ;
 
   return (
     <group>
+      {/* Surrounding Flush Face Frame (Inset / Beaded Inset styles) */}
+      {isInsetLike && (
+        <group>
+          <BoxPart
+            id={`${idPrefix}-if-l`}
+            pos={[centerX - width / 2 + frameInset / 2, centerY, centerZ]}
+            size={[frameInset, height, thickness]}
+            color={colorFrame}
+            map={woodMap}
+            roughness={roughness}
+            selected={isSel}
+            onClick={onSelect}
+          />
+          <BoxPart
+            id={`${idPrefix}-if-r`}
+            pos={[centerX + width / 2 - frameInset / 2, centerY, centerZ]}
+            size={[frameInset, height, thickness]}
+            color={colorFrame}
+            map={woodMap}
+            roughness={roughness}
+            selected={isSel}
+            onClick={onSelect}
+          />
+          <BoxPart
+            id={`${idPrefix}-if-t`}
+            pos={[centerX, centerY + height / 2 - frameInset / 2, centerZ]}
+            size={[width - frameInset * 2, frameInset, thickness]}
+            color={colorFrame}
+            map={woodMap}
+            roughness={roughness}
+            selected={isSel}
+            onClick={onSelect}
+          />
+          <BoxPart
+            id={`${idPrefix}-if-b`}
+            pos={[centerX, centerY - height / 2 + frameInset / 2, centerZ]}
+            size={[width - frameInset * 2, frameInset, thickness]}
+            color={colorFrame}
+            map={woodMap}
+            roughness={roughness}
+            selected={isSel}
+            onClick={onSelect}
+          />
+          {/* Quarter-Round Beaded Inset Inner Molding Ring */}
+          {doorStyle === 'beaded_inset' && (
+            <>
+              <BoxPart
+                id={`${idPrefix}-bead-l`}
+                pos={[centerX - doorW / 2 - 2.5, centerY, centerZ + thickness / 2 - 3]}
+                size={[5, doorH + 4, 6]}
+                color={colorPanel}
+                roughness={roughness}
+                selected={isSel}
+                onClick={onSelect}
+              />
+              <BoxPart
+                id={`${idPrefix}-bead-r`}
+                pos={[centerX + doorW / 2 + 2.5, centerY, centerZ + thickness / 2 - 3]}
+                size={[5, doorH + 4, 6]}
+                color={colorPanel}
+                roughness={roughness}
+                selected={isSel}
+                onClick={onSelect}
+              />
+              <BoxPart
+                id={`${idPrefix}-bead-t`}
+                pos={[centerX, centerY + doorH / 2 + 2.5, centerZ + thickness / 2 - 3]}
+                size={[doorW + 4, 5, 6]}
+                color={colorPanel}
+                roughness={roughness}
+                selected={isSel}
+                onClick={onSelect}
+              />
+              <BoxPart
+                id={`${idPrefix}-bead-b`}
+                pos={[centerX, centerY - doorH / 2 - 2.5, centerZ + thickness / 2 - 3]}
+                size={[doorW + 4, 5, 6]}
+                color={colorPanel}
+                roughness={roughness}
+                selected={isSel}
+                onClick={onSelect}
+              />
+            </>
+          )}
+        </group>
+      )}
+
       {/* Left Stile */}
       <BoxPart
         id={`${idPrefix}-ls`}
-        pos={[centerX - width / 2 + stileWidth / 2, centerY, centerZ]}
-        size={[stileWidth, height, thickness]}
+        pos={[centerX - doorW / 2 + effStile / 2, centerY, doorZ]}
+        size={[effStile, doorH, thickness]}
         color={colorFrame}
+        map={woodMap}
+        roughness={roughness}
         selected={isSel}
         onClick={onSelect}
       />
       {/* Right Stile */}
       <BoxPart
         id={`${idPrefix}-rs`}
-        pos={[centerX + width / 2 - stileWidth / 2, centerY, centerZ]}
-        size={[stileWidth, height, thickness]}
+        pos={[centerX + doorW / 2 - effStile / 2, centerY, doorZ]}
+        size={[effStile, doorH, thickness]}
         color={colorFrame}
+        map={woodMap}
+        roughness={roughness}
         selected={isSel}
         onClick={onSelect}
       />
       {/* Top Rail */}
       <BoxPart
         id={`${idPrefix}-tr`}
-        pos={[centerX, centerY + height / 2 - railWidth / 2, centerZ]}
-        size={[innerW, railWidth, thickness]}
+        pos={[centerX, centerY + doorH / 2 - effRail / 2, doorZ]}
+        size={[innerW, effRail, thickness]}
         color={colorFrame}
+        map={woodMap}
+        roughness={roughness}
         selected={isSel}
         onClick={onSelect}
       />
       {/* Bottom Rail */}
       <BoxPart
         id={`${idPrefix}-br`}
-        pos={[centerX, centerY - height / 2 + railWidth / 2, centerZ]}
-        size={[innerW, railWidth, thickness]}
+        pos={[centerX, centerY - doorH / 2 + effRail / 2, doorZ]}
+        size={[innerW, effRail, thickness]}
         color={colorFrame}
+        map={woodMap}
+        roughness={roughness}
         selected={isSel}
         onClick={onSelect}
       />
       {/* Recessed Center Panel */}
       <BoxPart
         id={`${idPrefix}-cp`}
-        pos={[centerX, centerY, centerZ - (thickness - panelThickness) / 4]}
+        pos={[centerX, centerY, doorZ - (thickness - panelThickness) / 4]}
         size={[innerW + 2, innerH + 2, panelThickness]}
         color={colorPanel}
+        map={woodMap}
+        roughness={roughness + 0.04}
         selected={isSel}
         onClick={onSelect}
       />
@@ -273,7 +472,25 @@ export function Cabinet3DModel({
   const ex = exploded ? 95 : 0;
   const dragLiftY = isDragging ? 22 : 0;
 
-  // Architectural Studio Color Palette (Warm Rift White Oak / Birch CAD Look vs Pure Clay)
+  // Live Studio Material & Finish Palette (Wood Grain Species vs Painted Enamel vs Pure Clay)
+  const activeDoorStyle: DoorStyle = specs.doorStyle ?? 'shaker';
+  const isPainted = specs.finishType === 'painted';
+  const activeWoodMeta =
+    WOOD_SPECIES_OPTIONS.find((w) => w.id === (specs.woodSpecies ?? 'rift_white_oak')) ??
+    WOOD_SPECIES_OPTIONS[0];
+  const basePaintHex = specs.paintColorHex || '#f3f1ea';
+  const frontWoodMap = useMemo(
+    () =>
+      !clayMode && !isPainted && !isColliding && !isDragging && !isSwapTarget
+        ? getWoodGrainTexture(specs.woodSpecies ?? 'rift_white_oak')
+        : null,
+    [clayMode, isPainted, isColliding, isDragging, isSwapTarget, specs.woodSpecies],
+  );
+  const frontRoughness = isPainted ? 0.56 : 0.72;
+
+  const baseFrameHex = isPainted ? basePaintHex : activeWoodMeta.frameHex;
+  const basePanelHex = isPainted ? shadeHex(basePaintHex, -12) : activeWoodMeta.panelHex;
+
   const plyColor = isColliding
     ? '#fecaca'
     : isSwapTarget
@@ -301,8 +518,8 @@ export function Cabinet3DModel({
         : clayMode
           ? '#faf9f7'
           : selected
-            ? '#c4a476'
-            : '#d5ba92';
+            ? shadeHex(baseFrameHex, -14)
+            : baseFrameHex;
   const shakerPanelColor = isColliding
     ? '#f87171'
     : isSwapTarget
@@ -312,15 +529,15 @@ export function Cabinet3DModel({
         : clayMode
           ? '#eceae4'
           : selected
-            ? '#b89668'
-            : '#c8ab80';
+            ? shadeHex(basePanelHex, -14)
+            : basePanelHex;
   const fillerColor = isColliding
     ? '#ef4444'
     : isDragging
       ? '#34d399'
       : clayMode
         ? '#e4e2dc'
-        : '#b89b72';
+        : baseFrameHex;
   const toeKickColor = clayMode ? '#d4d4d8' : '#78716c';
   const nicheLinerColor = clayMode ? '#e4e4e7' : '#d6d3d1';
   const edgeTint = isColliding
@@ -369,9 +586,24 @@ export function Cabinet3DModel({
   const carcassCenterX = leftFiller + W / 2;
   const carcassCenterZ = D / 2;
 
-  // Undercounter Appliance Opening (Zero Carcass Box)
+  // Zero-Carcass Appliance Opening (Dishwasher, Integrated Fridge, Wine Cooler, Slide-In Range — Stainless OR Panel-Ready!)
   if (!build.hasCarcassBox) {
     const cfg = cabinet.undercounterConfig;
+    const isPanelReady = Boolean(cfg?.panelReady);
+    const panelLayout = cfg?.panelLayout ?? 'single';
+    const appFinish = cfg?.applianceFinish ?? 'stainless';
+    const metalColor =
+      appFinish === 'matte_black'
+        ? '#27272a'
+        : appFinish === 'black_stainless'
+          ? '#3f3f46'
+          : '#cbd5e1';
+    const bumper = specs.doorBumperGap ?? 2;
+    const panelH = Math.max(200, H - specs.toeKickHeight - specs.revealGap);
+    const panelBottomY = specs.toeKickHeight + specs.revealGap / 2;
+    const panelFrontZ = D / 2 + specs.shakerThickness / 2 + bumper + ex * 1.4;
+    const fullW = Math.max(200, W - specs.revealGap);
+
     return (
       <group
         position={[worldXMm * S, dragLiftY * S, worldZMm * S]}
@@ -382,9 +614,11 @@ export function Cabinet3DModel({
           {cfg?.leftEndPanel && (
             <BoxPart
               id={`${cabinet.id}-end-panel-left`}
-              pos={[-W / 2 - T / 2 - ex, H / 2, 0]}
-              size={[T, H, D]}
+              pos={[-W / 2 - T / 2 - ex, H / 2, specs.fauxInsetMode ? (specs.shakerThickness + bumper) / 2 : 0]}
+              size={[T, H, specs.fauxInsetMode ? D + specs.shakerThickness + bumper : D]}
               color={shakerFrameColor}
+              map={frontWoodMap}
+              roughness={frontRoughness}
               edgeColor={edgeTint}
               selected={selectedPartId === `${cabinet.id}-end-panel-left`}
               onClick={makeClick(`${cabinet.id}-end-panel-left`, 'Left Flanking End Panel', H, D, T)}
@@ -393,9 +627,11 @@ export function Cabinet3DModel({
           {cfg?.rightEndPanel && (
             <BoxPart
               id={`${cabinet.id}-end-panel-right`}
-              pos={[W / 2 + T / 2 + ex, H / 2, 0]}
-              size={[T, H, D]}
+              pos={[W / 2 + T / 2 + ex, H / 2, specs.fauxInsetMode ? (specs.shakerThickness + bumper) / 2 : 0]}
+              size={[T, H, specs.fauxInsetMode ? D + specs.shakerThickness + bumper : D]}
               color={shakerFrameColor}
+              map={frontWoodMap}
+              roughness={frontRoughness}
               edgeColor={edgeTint}
               selected={selectedPartId === `${cabinet.id}-end-panel-right`}
               onClick={makeClick(`${cabinet.id}-end-panel-right`, 'Right Flanking End Panel', H, D, T)}
@@ -404,51 +640,312 @@ export function Cabinet3DModel({
           {leftFiller > 0 && (
             <BoxPart
               id={`${cabinet.id}-filler-left`}
-              pos={[-W / 2 - leftFiller / 2 - ex * 0.6, H / 2, D / 2 - specs.shakerThickness / 2]}
+              pos={[-W / 2 - leftFiller / 2 - ex * 0.6, H / 2, D / 2 + (specs.fauxInsetMode ? bumper + specs.shakerThickness / 2 : -specs.shakerThickness / 2)]}
               size={[leftFiller, H, specs.shakerThickness]}
               color={fillerColor}
+              map={frontWoodMap}
+              roughness={frontRoughness}
               edgeColor={edgeTint}
               selected={selectedPartId === `${cabinet.id}-filler-left`}
-              onClick={makeClick(
-                `${cabinet.id}-filler-left`,
-                'Left Wall/Scribe Filler',
-                H,
-                leftFiller,
-                specs.shakerThickness,
-              )}
+              onClick={makeClick(`${cabinet.id}-filler-left`, 'Left Wall/Scribe Filler', H, leftFiller, specs.shakerThickness)}
             />
           )}
           {rightFiller > 0 && (
             <BoxPart
               id={`${cabinet.id}-filler-right`}
-              pos={[W / 2 + rightFiller / 2 + ex * 0.6, H / 2, D / 2 - specs.shakerThickness / 2]}
+              pos={[W / 2 + rightFiller / 2 + ex * 0.6, H / 2, D / 2 + (specs.fauxInsetMode ? bumper + specs.shakerThickness / 2 : -specs.shakerThickness / 2)]}
               size={[rightFiller, H, specs.shakerThickness]}
               color={fillerColor}
+              map={frontWoodMap}
+              roughness={frontRoughness}
               edgeColor={edgeTint}
               selected={selectedPartId === `${cabinet.id}-filler-right`}
-              onClick={makeClick(
-                `${cabinet.id}-filler-right`,
-                'Right Wall/Scribe Filler',
-                H,
-                rightFiller,
-                specs.shakerThickness,
-              )}
+              onClick={makeClick(`${cabinet.id}-filler-right`, 'Right Wall/Scribe Filler', H, rightFiller, specs.shakerThickness)}
             />
           )}
-          {/* Translucent beverage fridge clearance volume */}
+
+          {/* Appliance Chassis Body */}
           <BoxPart
-            id={`${cabinet.id}-fridge-zone`}
-            pos={[0, (H - 12) / 2, -10]}
-            size={[W - 12, H - 12, D - 25]}
-            color={isColliding ? '#ef4444' : '#38bdf8'}
-            opacity={0.22}
-            transparent
+            id={`${cabinet.id}-appliance-chassis`}
+            pos={[0, (H - specs.toeKickHeight) / 2 + specs.toeKickHeight, -16]}
+            size={[W - 10, Math.max(200, H - specs.toeKickHeight - 6), D - 32]}
+            color={isColliding ? '#ef4444' : isPanelReady ? '#3f3f46' : metalColor}
+            roughness={isPanelReady ? 0.7 : 0.34}
+            metalness={isPanelReady ? 0.1 : 0.55}
             selected={false}
             onClick={(e) => {
               e.stopPropagation();
               onSelectCabinet(cabinet.id);
             }}
           />
+          {/* Appliance Toe-Kick Grille */}
+          <BoxPart
+            id={`${cabinet.id}-appliance-tk`}
+            pos={[0, specs.toeKickHeight / 2, D / 2 - specs.toeKickDepth]}
+            size={[W - 8, specs.toeKickHeight, 24]}
+            color="#27272a"
+            selected={false}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectCabinet(cabinet.id);
+            }}
+          />
+
+          {/* Panel-Ready Custom Matching Cabinet Doors OR Stainless/Glass Appliance Face */}
+          {!hideDoors && isPanelReady ? (
+            <group>
+              {panelLayout === 'french_door' ? (
+                <>
+                  {(() => {
+                    const upperH = panelH * 0.67 - specs.revealGap / 2;
+                    const lowerH = panelH - upperH - specs.revealGap;
+                    const halfW = (W - specs.revealGap * 2) / 2;
+                    const halfShift = halfW / 2 + specs.revealGap / 2;
+                    return (
+                      <>
+                        <ShakerPanel3D
+                          idPrefix={`${cabinet.id}-appliance-panel-upper-stiles`}
+                          centerX={-halfShift}
+                          centerY={panelBottomY + lowerH + specs.revealGap + upperH / 2}
+                          centerZ={panelFrontZ}
+                          width={halfW}
+                          height={upperH}
+                          thickness={specs.shakerThickness}
+                          stileWidth={specs.shakerStileWidth}
+                          railWidth={specs.shakerRailWidth}
+                          panelThickness={specs.shakerPanelThickness}
+                          colorFrame={shakerFrameColor}
+                          colorPanel={shakerPanelColor}
+                          doorStyle={activeDoorStyle}
+                          woodMap={frontWoodMap}
+                          roughness={frontRoughness}
+                          selectedPartId={selectedPartId}
+                          onSelect={makeClick(`${cabinet.id}-appliance-panel-upper-stiles`, 'Upper French Door Panel (L)', upperH, halfW, specs.shakerThickness)}
+                        />
+                        <ShakerPanel3D
+                          idPrefix={`${cabinet.id}-appliance-panel-upper-stiles`}
+                          centerX={halfShift}
+                          centerY={panelBottomY + lowerH + specs.revealGap + upperH / 2}
+                          centerZ={panelFrontZ}
+                          width={halfW}
+                          height={upperH}
+                          thickness={specs.shakerThickness}
+                          stileWidth={specs.shakerStileWidth}
+                          railWidth={specs.shakerRailWidth}
+                          panelThickness={specs.shakerPanelThickness}
+                          colorFrame={shakerFrameColor}
+                          colorPanel={shakerPanelColor}
+                          doorStyle={activeDoorStyle}
+                          woodMap={frontWoodMap}
+                          roughness={frontRoughness}
+                          selectedPartId={selectedPartId}
+                          onSelect={makeClick(`${cabinet.id}-appliance-panel-upper-stiles`, 'Upper French Door Panel (R)', upperH, halfW, specs.shakerThickness)}
+                        />
+                        <ShakerPanel3D
+                          idPrefix={`${cabinet.id}-appliance-panel-lower-stiles`}
+                          centerX={0}
+                          centerY={panelBottomY + lowerH / 2}
+                          centerZ={panelFrontZ}
+                          width={fullW}
+                          height={lowerH}
+                          thickness={specs.shakerThickness}
+                          stileWidth={specs.shakerStileWidth}
+                          railWidth={specs.shakerRailWidth}
+                          panelThickness={specs.shakerPanelThickness}
+                          colorFrame={shakerFrameColor}
+                          colorPanel={shakerPanelColor}
+                          doorStyle={activeDoorStyle}
+                          woodMap={frontWoodMap}
+                          roughness={frontRoughness}
+                          selectedPartId={selectedPartId}
+                          onSelect={makeClick(`${cabinet.id}-appliance-panel-lower-stiles`, 'Bottom Freezer Panel', lowerH, fullW, specs.shakerThickness)}
+                        />
+                      </>
+                    );
+                  })()}
+                </>
+              ) : panelLayout === 'bottom_freezer' ? (
+                (() => {
+                  const upperH = panelH * 0.67 - specs.revealGap / 2;
+                  const lowerH = panelH - upperH - specs.revealGap;
+                  return (
+                    <>
+                      <ShakerPanel3D
+                        idPrefix={`${cabinet.id}-appliance-panel-upper-stiles`}
+                        centerX={0}
+                        centerY={panelBottomY + lowerH + specs.revealGap + upperH / 2}
+                        centerZ={panelFrontZ}
+                        width={fullW}
+                        height={upperH}
+                        thickness={specs.shakerThickness}
+                        stileWidth={specs.shakerStileWidth}
+                        railWidth={specs.shakerRailWidth}
+                        panelThickness={specs.shakerPanelThickness}
+                        colorFrame={shakerFrameColor}
+                        colorPanel={shakerPanelColor}
+                        doorStyle={activeDoorStyle}
+                        woodMap={frontWoodMap}
+                        roughness={frontRoughness}
+                        selectedPartId={selectedPartId}
+                        onSelect={makeClick(`${cabinet.id}-appliance-panel-upper-stiles`, 'Upper Appliance Door Panel', upperH, fullW, specs.shakerThickness)}
+                      />
+                      <ShakerPanel3D
+                        idPrefix={`${cabinet.id}-appliance-panel-lower-stiles`}
+                        centerX={0}
+                        centerY={panelBottomY + lowerH / 2}
+                        centerZ={panelFrontZ}
+                        width={fullW}
+                        height={lowerH}
+                        thickness={specs.shakerThickness}
+                        stileWidth={specs.shakerStileWidth}
+                        railWidth={specs.shakerRailWidth}
+                        panelThickness={specs.shakerPanelThickness}
+                        colorFrame={shakerFrameColor}
+                        colorPanel={shakerPanelColor}
+                        doorStyle={activeDoorStyle}
+                        woodMap={frontWoodMap}
+                        roughness={frontRoughness}
+                        selectedPartId={selectedPartId}
+                        onSelect={makeClick(`${cabinet.id}-appliance-panel-lower-stiles`, 'Bottom Freezer Panel', lowerH, fullW, specs.shakerThickness)}
+                      />
+                    </>
+                  );
+                })()
+              ) : panelLayout === 'drawer_split' ? (
+                (() => {
+                  const eachH = (panelH - specs.revealGap) / 2;
+                  return (
+                    <>
+                      <ShakerPanel3D
+                        idPrefix={`${cabinet.id}-appliance-panel-drawers-stiles`}
+                        centerX={0}
+                        centerY={panelBottomY + eachH + specs.revealGap + eachH / 2}
+                        centerZ={panelFrontZ}
+                        width={fullW}
+                        height={eachH}
+                        thickness={specs.shakerThickness}
+                        stileWidth={specs.shakerStileWidth}
+                        railWidth={specs.shakerRailWidth}
+                        panelThickness={specs.shakerPanelThickness}
+                        colorFrame={shakerFrameColor}
+                        colorPanel={shakerPanelColor}
+                        doorStyle={activeDoorStyle}
+                        woodMap={frontWoodMap}
+                        roughness={frontRoughness}
+                        selectedPartId={selectedPartId}
+                        onSelect={makeClick(`${cabinet.id}-appliance-panel-drawers-stiles`, 'Top Appliance Drawer Panel', eachH, fullW, specs.shakerThickness)}
+                      />
+                      <ShakerPanel3D
+                        idPrefix={`${cabinet.id}-appliance-panel-drawers-stiles`}
+                        centerX={0}
+                        centerY={panelBottomY + eachH / 2}
+                        centerZ={panelFrontZ}
+                        width={fullW}
+                        height={eachH}
+                        thickness={specs.shakerThickness}
+                        stileWidth={specs.shakerStileWidth}
+                        railWidth={specs.shakerRailWidth}
+                        panelThickness={specs.shakerPanelThickness}
+                        colorFrame={shakerFrameColor}
+                        colorPanel={shakerPanelColor}
+                        doorStyle={activeDoorStyle}
+                        woodMap={frontWoodMap}
+                        roughness={frontRoughness}
+                        selectedPartId={selectedPartId}
+                        onSelect={makeClick(`${cabinet.id}-appliance-panel-drawers-stiles`, 'Bottom Appliance Drawer Panel', eachH, fullW, specs.shakerThickness)}
+                      />
+                    </>
+                  );
+                })()
+              ) : (
+                <ShakerPanel3D
+                  idPrefix={`${cabinet.id}-appliance-panel-single-stiles`}
+                  centerX={0}
+                  centerY={panelBottomY + panelH / 2}
+                  centerZ={panelFrontZ}
+                  width={fullW}
+                  height={panelH}
+                  thickness={specs.shakerThickness}
+                  stileWidth={specs.shakerStileWidth}
+                  railWidth={specs.shakerRailWidth}
+                  panelThickness={specs.shakerPanelThickness}
+                  colorFrame={shakerFrameColor}
+                  colorPanel={shakerPanelColor}
+                  doorStyle={activeDoorStyle}
+                  woodMap={frontWoodMap}
+                  roughness={frontRoughness}
+                  selectedPartId={selectedPartId}
+                  onSelect={makeClick(`${cabinet.id}-appliance-panel-single-stiles`, 'Custom Appliance Overlay Panel', panelH, fullW, specs.shakerThickness)}
+                />
+              )}
+            </group>
+          ) : (
+            /* Non-Panel Stainless / Glass Architectural Appliance Front */
+            <group>
+              {cfg?.applianceCategory === 'wine_fridge' ? (
+                <>
+                  {/* Dark Tinted Glass Wine Door Frame */}
+                  <BoxPart
+                    id={`${cabinet.id}-wine-glass`}
+                    pos={[0, panelBottomY + panelH / 2, D / 2 + 6]}
+                    size={[fullW - 24, panelH - 24, 14]}
+                    color="#0f172a"
+                    opacity={0.72}
+                    transparent
+                    selected={false}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectCabinet(cabinet.id);
+                    }}
+                  />
+                  {/* Horizontal Bar Pull */}
+                  <BoxPart
+                    id={`${cabinet.id}-app-handle`}
+                    pos={[fullW / 2 - 36, panelBottomY + panelH / 2, D / 2 + 26]}
+                    size={[14, Math.min(360, panelH * 0.55), 18]}
+                    color="#e2e8f0"
+                    roughness={0.25}
+                    metalness={0.8}
+                    selected={false}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectCabinet(cabinet.id);
+                    }}
+                  />
+                </>
+              ) : (
+                <>
+                  {/* Stainless / Matte Black Appliance Door Face + Bar Pull */}
+                  <BoxPart
+                    id={`${cabinet.id}-app-face`}
+                    pos={[0, panelBottomY + panelH / 2, D / 2 + 6]}
+                    size={[fullW, panelH, 18]}
+                    color={metalColor}
+                    roughness={0.3}
+                    metalness={0.62}
+                    selected={false}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectCabinet(cabinet.id);
+                    }}
+                  />
+                  <BoxPart
+                    id={`${cabinet.id}-app-handle`}
+                    pos={[0, panelBottomY + panelH - 72, D / 2 + 28]}
+                    size={[Math.min(480, fullW * 0.72), 14, 18]}
+                    color="#f1f5f9"
+                    roughness={0.22}
+                    metalness={0.85}
+                    selected={false}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectCabinet(cabinet.id);
+                    }}
+                  />
+                </>
+              )}
+            </group>
+          )}
         </group>
       </group>
     );
@@ -676,6 +1173,9 @@ export function Cabinet3DModel({
                 panelThickness={specs.shakerPanelThickness}
                 colorFrame={shakerFrameColor}
                 colorPanel={shakerPanelColor}
+                doorStyle={activeDoorStyle}
+                woodMap={frontWoodMap}
+                roughness={frontRoughness}
                 selectedPartId={selectedPartId}
                 onSelect={makeClick(
                   `${cabinet.id}-${doorShaker.id}-stiles`,
@@ -700,6 +1200,9 @@ export function Cabinet3DModel({
                   panelThickness={specs.shakerPanelThickness}
                   colorFrame={shakerFrameColor}
                   colorPanel={shakerPanelColor}
+                  doorStyle={activeDoorStyle}
+                  woodMap={frontWoodMap}
+                  roughness={frontRoughness}
                   selectedPartId={selectedPartId}
                   onSelect={makeClick(
                     `${cabinet.id}-${doorShaker.id}-stiles`,
@@ -722,6 +1225,9 @@ export function Cabinet3DModel({
                   panelThickness={specs.shakerPanelThickness}
                   colorFrame={shakerFrameColor}
                   colorPanel={shakerPanelColor}
+                  doorStyle={activeDoorStyle}
+                  woodMap={frontWoodMap}
+                  roughness={frontRoughness}
                   selectedPartId={selectedPartId}
                   onSelect={makeClick(
                     `${cabinet.id}-${doorShaker.id}-stiles`,
@@ -1271,32 +1777,66 @@ export function Cabinet3DModel({
             selected={selectedPartId === `${cabinet.id}-appliance-header-shelf`}
             onClick={makeClick(`${cabinet.id}-appliance-header-shelf`, 'Appliance Cutout Top Divider', openingW, build.interiorDepth, T)}
           />
-          {/* Appliance Cutout Silhouette */}
-          <BoxPart
-            id={`${cabinet.id}-appliance-body`}
-            pos={[
-              0,
-              boxBottomY +
+          {/* Appliance Cutout Silhouette OR Concealed Panel-Ready Door */}
+          {!hideDoors && cabinet.applianceConfig.panelReady ? (
+            <ShakerPanel3D
+              idPrefix={`${cabinet.id}-appliance-cutout-panel-stiles`}
+              centerX={0}
+              centerY={
+                boxBottomY +
                 T +
                 cabinet.applianceConfig.cutoutElevationFromBottom +
                 T / 2 +
-                cabinet.applianceConfig.cutoutHeight / 2,
-              20,
-            ]}
-            size={[
-              Math.min(openingW - 6, cabinet.applianceConfig.cutoutWidth),
-              cabinet.applianceConfig.cutoutHeight - 8,
-              build.interiorDepth - 40,
-            ]}
-            color="#1e293b"
-            opacity={0.75}
-            transparent
-            selected={false}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectCabinet(cabinet.id);
-            }}
-          />
+                cabinet.applianceConfig.cutoutHeight / 2
+              }
+              centerZ={D / 2 + specs.shakerThickness / 2 + (specs.doorBumperGap ?? 2) + ex * 1.9}
+              width={W - specs.revealGap}
+              height={cabinet.applianceConfig.cutoutHeight + T - specs.revealGap}
+              thickness={specs.shakerThickness}
+              stileWidth={specs.shakerStileWidth}
+              railWidth={specs.shakerRailWidth}
+              panelThickness={specs.shakerPanelThickness}
+              colorFrame={shakerFrameColor}
+              colorPanel={shakerPanelColor}
+              doorStyle={activeDoorStyle}
+              woodMap={frontWoodMap}
+              roughness={frontRoughness}
+              selectedPartId={selectedPartId}
+              onSelect={makeClick(
+                `${cabinet.id}-appliance-cutout-panel-stiles`,
+                `${cabinet.applianceConfig.applianceName} — Concealed Panel`,
+                cabinet.applianceConfig.cutoutHeight + T - specs.revealGap,
+                W - specs.revealGap,
+                specs.shakerThickness,
+              )}
+            />
+          ) : (
+            <BoxPart
+              id={`${cabinet.id}-appliance-body`}
+              pos={[
+                0,
+                boxBottomY +
+                  T +
+                  cabinet.applianceConfig.cutoutElevationFromBottom +
+                  T / 2 +
+                  cabinet.applianceConfig.cutoutHeight / 2,
+                20,
+              ]}
+              size={[
+                Math.min(openingW - 6, cabinet.applianceConfig.cutoutWidth),
+                cabinet.applianceConfig.cutoutHeight - 8,
+                build.interiorDepth - 40,
+              ]}
+              color="#1e293b"
+              opacity={0.82}
+              transparent
+              selected={false}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectCabinet(cabinet.id);
+              }}
+            />
+          )}
         </>
       )}
 
@@ -1492,6 +2032,9 @@ export function Cabinet3DModel({
               panelThickness={specs.shakerPanelThickness}
               colorFrame={shakerFrameColor}
               colorPanel={shakerPanelColor}
+              doorStyle={activeDoorStyle}
+              woodMap={frontWoodMap}
+              roughness={frontRoughness}
               selectedPartId={selectedPartId}
               onSelect={makeClick(
                 `${cabinet.id}-${shakerCalc.id}-stiles`,
@@ -1530,6 +2073,9 @@ export function Cabinet3DModel({
                   panelThickness={specs.shakerPanelThickness}
                   colorFrame={shakerFrameColor}
                   colorPanel={shakerPanelColor}
+                  doorStyle={activeDoorStyle}
+                  woodMap={frontWoodMap}
+                  roughness={frontRoughness}
                   selectedPartId={selectedPartId}
                   onSelect={makeClick(
                     `${cabinet.id}-${doorShaker.id}-stiles`,
@@ -1558,6 +2104,9 @@ export function Cabinet3DModel({
                   panelThickness={specs.shakerPanelThickness}
                   colorFrame={shakerFrameColor}
                   colorPanel={shakerPanelColor}
+                  doorStyle={activeDoorStyle}
+                  woodMap={frontWoodMap}
+                  roughness={frontRoughness}
                   selectedPartId={selectedPartId}
                   onSelect={makeClick(
                     `${cabinet.id}-${doorShaker.id}-stiles`,
@@ -1580,6 +2129,9 @@ export function Cabinet3DModel({
                   panelThickness={specs.shakerPanelThickness}
                   colorFrame={shakerFrameColor}
                   colorPanel={shakerPanelColor}
+                  doorStyle={activeDoorStyle}
+                  woodMap={frontWoodMap}
+                  roughness={frontRoughness}
                   selectedPartId={selectedPartId}
                   onSelect={makeClick(
                     `${cabinet.id}-${doorShaker.id}-stiles`,

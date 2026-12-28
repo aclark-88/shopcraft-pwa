@@ -22,18 +22,28 @@ import {
   Focus,
   Layers,
   MoveHorizontal,
+  Palette,
+  Refrigerator,
   Sparkles,
   Trash2,
   Wand2,
 } from 'lucide-react';
 import { db } from '../db/database';
 import type {
+  AppliancePanelLayout,
   Cabinet,
   ExposedEndTreatment,
   Room,
   RoomWall,
 } from '../types/cabinet';
-import { formatJoineryShort, JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
+import {
+  DOOR_STYLE_OPTIONS,
+  formatJoineryShort,
+  JOINERY_OPTIONS,
+  PAINT_COLOR_PRESETS,
+  type ShopSpecs,
+  WOOD_SPECIES_OPTIONS,
+} from '../types/specs';
 import { buildCabinet } from '../engine/cabinetEngine';
 import {
   analyzeRoomWalls,
@@ -46,6 +56,7 @@ import {
 } from '../engine/layoutEngine';
 import { analyzeRoomTrimAndEnds } from '../engine/trimAdvisor';
 import { formatDimension, roundMm } from '../utils/units';
+import { ApplianceModal } from './ApplianceModal';
 import { Cabinet3DModel, type SelectedPartInfo } from './Cabinet3DModel';
 import { CabinetLibraryModal } from './CabinetLibraryModal';
 import { Elevations2DView } from './Elevations2DView';
@@ -57,6 +68,7 @@ interface Viewer3DTabProps {
   room: Room | undefined;
   cabinets: Cabinet[];
   specs: ShopSpecs;
+  geminiApiKey?: string;
   forcedMode?: '3d' | 'elevations';
   onUpdateSpecs?: (patch: Partial<ShopSpecs>) => void;
   onSendClayToRender: (pngDataUrl: string) => void;
@@ -307,6 +319,7 @@ export function Viewer3DTab({
   room,
   cabinets,
   specs,
+  geminiApiKey = '',
   forcedMode = '3d',
   onUpdateSpecs,
   onSendClayToRender,
@@ -325,6 +338,8 @@ export function Viewer3DTab({
   const [dragMode, setDragMode] = useState(false);
   const [activeDrag, setActiveDrag] = useState<ActiveDragState | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [applianceModalOpen, setApplianceModalOpen] = useState(false);
+  const [stylePopoverOpen, setStylePopoverOpen] = useState(false);
   const [canvasKey, setCanvasKey] = useState(0);
   const [contextLost, setContextLost] = useState(false);
   const [layoutToast, setLayoutToast] = useState<string | null>(null);
@@ -1158,18 +1173,189 @@ export function Viewer3DTab({
                 {isolated ? 'All' : 'Isolate'}
               </button>
 
-              <button
-                type="button"
-                onClick={() => onUpdateSpecs?.({ fauxInsetMode: !specs.fauxInsetMode })}
-                title="Toggle Faux-Inset flush trim rails, flush fillers & flush end panels"
-                className={`min-h-9 rounded border px-3 text-xs font-semibold shadow-2xs transition ${
-                  specs.fauxInsetMode
-                    ? 'border-zinc-900 bg-zinc-900 text-white'
-                    : 'border-zinc-300 bg-white/95 text-zinc-800 hover:border-zinc-500'
-                }`}
-              >
-                Faux-Inset
-              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setStylePopoverOpen((v) => !v)}
+                  title="Switch Door Style (Shaker / Inset / Beaded Inset / Flat Slab) & Finish (Wood Grain vs Painted)"
+                  className={`flex min-h-9 items-center gap-1.5 rounded border px-3 text-xs font-semibold shadow-2xs transition ${
+                    stylePopoverOpen
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-zinc-300 bg-white/95 text-zinc-800 hover:border-zinc-500'
+                  }`}
+                >
+                  <Palette className="h-3.5 w-3.5" />
+                  <span>
+                    {DOOR_STYLE_OPTIONS.find((d) => d.id === (specs.doorStyle ?? 'shaker'))
+                      ?.shortLabel ?? 'Shaker'}
+                  </span>
+                  <span
+                    className="h-3 w-3 rounded-full border border-zinc-400"
+                    style={{
+                      backgroundColor:
+                        specs.finishType === 'painted'
+                          ? specs.paintColorHex || '#f3f1ea'
+                          : WOOD_SPECIES_OPTIONS.find(
+                              (w) => w.id === (specs.woodSpecies ?? 'rift_white_oak'),
+                            )?.frameHex ?? '#d5ba92',
+                    }}
+                  />
+                </button>
+
+                {stylePopoverOpen && (
+                  <div className="absolute top-11 left-0 z-40 w-80 space-y-3 rounded-lg border border-zinc-200 bg-white p-3.5 text-zinc-900 shadow-2xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
+                    <div>
+                      <div className="mb-1.5 text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+                        Door &amp; Drawer Style
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {DOOR_STYLE_OPTIONS.map((st) => {
+                          const active = (specs.doorStyle ?? 'shaker') === st.id;
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => onUpdateSpecs?.({ doorStyle: st.id })}
+                              className={`min-h-8 rounded border px-2 text-left text-[11px] font-bold transition ${
+                                active
+                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                  : 'border-zinc-300 bg-zinc-50 text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                              }`}
+                            >
+                              {st.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+                          Cabinet Finish
+                        </span>
+                        <div className="flex gap-1">
+                          {(
+                            [
+                              ['wood_grain', 'Wood Grain'],
+                              ['painted', 'Painted'],
+                            ] as const
+                          ).map(([ft, lbl]) => (
+                            <button
+                              key={ft}
+                              type="button"
+                              onClick={() => onUpdateSpecs?.({ finishType: ft })}
+                              className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                                (specs.finishType ?? 'wood_grain') === ft
+                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                  : 'border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {(specs.finishType ?? 'wood_grain') === 'wood_grain' ? (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {WOOD_SPECIES_OPTIONS.map((sp) => {
+                            const active = (specs.woodSpecies ?? 'rift_white_oak') === sp.id;
+                            return (
+                              <button
+                                key={sp.id}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateSpecs?.({ finishType: 'wood_grain', woodSpecies: sp.id })
+                                }
+                                className={`flex items-center gap-2 rounded border px-2 py-1.5 text-[11px] font-semibold ${
+                                  active
+                                    ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                    : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                                }`}
+                              >
+                                <span
+                                  className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
+                                  style={{ backgroundColor: sp.frameHex }}
+                                />
+                                <span className="truncate">{sp.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {PAINT_COLOR_PRESETS.map((sw) => {
+                              const active =
+                                (specs.paintColorHex ?? '#f3f1ea').toLowerCase() ===
+                                sw.hex.toLowerCase();
+                              return (
+                                <button
+                                  key={sw.hex}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateSpecs?.({
+                                      finishType: 'painted',
+                                      paintColorHex: sw.hex,
+                                    })
+                                  }
+                                  className={`flex items-center gap-1.5 rounded border px-2 py-1.5 text-[10px] font-semibold ${
+                                    active
+                                      ? 'border-zinc-900 ring-1 ring-zinc-900 dark:border-white dark:ring-white'
+                                      : 'border-zinc-300 dark:border-zinc-700'
+                                  }`}
+                                >
+                                  <span
+                                    className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
+                                    style={{ backgroundColor: sw.hex }}
+                                  />
+                                  <span className="truncate">{sw.name}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <label className="flex items-center justify-between text-[10px] font-semibold text-zinc-500">
+                            <span>Custom Paint Color</span>
+                            <input
+                              type="color"
+                              value={specs.paintColorHex ?? '#f3f1ea'}
+                              onChange={(e) =>
+                                onUpdateSpecs?.({
+                                  finishType: 'painted',
+                                  paintColorHex: e.target.value,
+                                })
+                              }
+                              className="h-7 w-12 cursor-pointer rounded border border-zinc-300"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-zinc-200 pt-2 dark:border-zinc-800">
+                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(specs.fauxInsetMode)}
+                          onChange={(e) =>
+                            onUpdateSpecs?.({ fauxInsetMode: e.target.checked })
+                          }
+                          className="h-4 w-4 accent-zinc-900"
+                        />
+                        Faux-Inset Flush Trim
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setStylePopoverOpen(false)}
+                        className="rounded bg-zinc-900 px-2.5 py-1 text-[10px] font-bold text-white uppercase dark:bg-white dark:text-zinc-950"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -1314,7 +1500,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}`).join('|')}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.fauxInsetBaseRailHeight}-${specs.fauxInsetUpperTopRailHeight}-${specs.fauxInsetUpperBottomRailHeight}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}`).join('|')}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -1574,14 +1760,24 @@ export function Viewer3DTab({
             <div className="text-xs text-zinc-500">Long-press in 3D to drag &amp; snap</div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setLibraryOpen(true)}
-            className="flex h-9 items-center gap-1.5 rounded bg-zinc-900 px-3 text-[11px] font-bold tracking-wider text-white uppercase hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            + Library
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setApplianceModalOpen(true)}
+              className="flex h-9 items-center gap-1 rounded border border-zinc-900 bg-white px-2 text-[10px] font-bold tracking-wider text-zinc-900 uppercase hover:bg-zinc-100 dark:border-zinc-500 dark:bg-zinc-900 dark:text-white"
+            >
+              <Refrigerator className="h-3.5 w-3.5" />
+              + Appl.
+            </button>
+            <button
+              type="button"
+              onClick={() => setLibraryOpen(true)}
+              className="flex h-9 items-center gap-1 rounded bg-zinc-900 px-2.5 text-[10px] font-bold tracking-wider text-white uppercase hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              + Library
+            </button>
+          </div>
         </div>
 
         {/* Cabinet List */}
@@ -1992,6 +2188,105 @@ export function Viewer3DTab({
                   );
                 })()}
 
+                {/* Panel-Ready Toggle (Available on EVERY Appliance Unit!) */}
+                {(activeBuild.cabinet.type === 'undercounter_appliance_opening' ||
+                  activeBuild.cabinet.type === 'appliance_cabinet') && (() => {
+                  const isOpening =
+                    activeBuild.cabinet.type === 'undercounter_appliance_opening';
+                  const isPaneled = isOpening
+                    ? Boolean(activeBuild.cabinet.undercounterConfig?.panelReady)
+                    : Boolean(activeBuild.cabinet.applianceConfig?.panelReady);
+                  const curLayout: AppliancePanelLayout =
+                    (isOpening
+                      ? activeBuild.cabinet.undercounterConfig?.panelLayout
+                      : activeBuild.cabinet.applianceConfig?.panelLayout) ?? 'single';
+
+                  const togglePanel = (next: boolean) => {
+                    if (isOpening && activeBuild.cabinet.undercounterConfig) {
+                      void updateSelectedCabinet(
+                        {
+                          undercounterConfig: {
+                            ...activeBuild.cabinet.undercounterConfig,
+                            panelReady: next,
+                          },
+                        },
+                        { allowDirectX: true },
+                      );
+                    } else if (activeBuild.cabinet.applianceConfig) {
+                      void updateSelectedCabinet(
+                        {
+                          applianceConfig: {
+                            ...activeBuild.cabinet.applianceConfig,
+                            panelReady: next,
+                          },
+                        },
+                        { allowDirectX: true },
+                      );
+                    }
+                  };
+
+                  const setLayout = (nextLayout: AppliancePanelLayout) => {
+                    if (isOpening && activeBuild.cabinet.undercounterConfig) {
+                      void updateSelectedCabinet(
+                        {
+                          undercounterConfig: {
+                            ...activeBuild.cabinet.undercounterConfig,
+                            panelReady: true,
+                            panelLayout: nextLayout,
+                          },
+                        },
+                        { allowDirectX: true },
+                      );
+                    }
+                  };
+
+                  return (
+                    <div className="space-y-2 border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                      <label className="flex cursor-pointer items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[11px] font-bold text-zinc-900 dark:text-white">
+                            Panel-Ready Custom Front
+                          </div>
+                          <div className="text-[10px] text-zinc-500">
+                            Matches active Door Style &amp; Finish + adds cut parts
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={isPaneled}
+                          onChange={(e) => togglePanel(e.target.checked)}
+                          className="h-4 w-4 accent-emerald-600"
+                        />
+                      </label>
+                      {isOpening && isPaneled && (
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              ['single', 'Single Panel'],
+                              ['french_door', 'French Door'],
+                              ['bottom_freezer', 'Top + Freezer'],
+                              ['drawer_split', '2-Drawer'],
+                            ] as const
+                          ).map(([lid, lbl]) => (
+                            <button
+                              key={lid}
+                              type="button"
+                              onClick={() => setLayout(lid)}
+                              className={`h-7 rounded border text-[10px] font-bold ${
+                                curLayout === lid
+                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                  : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {/* Per-Cabinet Joinery Method Selector */}
                 <div className="pt-1">
                   <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
@@ -2219,6 +2514,21 @@ export function Viewer3DTab({
           existingCabinets={cabinets}
           specs={specs}
           onAddCabinet={handleAddFromLibrary}
+        />
+      )}
+
+      {/* Appliance Studio + Home Depot / Lowe's Auto-Spec Lookup + Panel-Ready Configurator */}
+      {room && (
+        <ApplianceModal
+          open={applianceModalOpen}
+          onClose={() => setApplianceModalOpen(false)}
+          roomId={room.id}
+          walls={walls}
+          defaultWallId={activeWallScope !== 'all' ? activeWallScope : walls[0].id}
+          existingCabinets={cabinets}
+          specs={specs}
+          geminiApiKey={geminiApiKey}
+          onAddAppliance={handleAddFromLibrary}
         />
       )}
     </div>
