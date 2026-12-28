@@ -1264,9 +1264,10 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
   const usesFullTop =
     isWall || cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet';
 
-  // Compute drawer vertical center positions top-to-bottom
+  // Compute drawer vertical center positions top-to-bottom (Tall pantries NEVER render exterior sky-high drawers!)
   let cursorTopY = boxBottomY + boxH;
-  const drawerVisuals = cabinet.drawerStack.map((slot, idx) => {
+  const visibleDrawerStack = cabinet.type === 'tall' ? [] : cabinet.drawerStack;
+  const drawerVisuals = visibleDrawerStack.map((slot, idx) => {
     const slotH = slot.moduleUnits32mm * specs.systemGrid;
     const centerY = cursorTopY - slotH / 2;
     cursorTopY -= slotH;

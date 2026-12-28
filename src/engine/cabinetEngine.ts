@@ -1699,7 +1699,10 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   }
 
   // --- Drawer Stack, False Fronts & Blum Undermount Boxes ---
-  const totalDrawerModulesHeight = cabinet.drawerStack.reduce(
+  // Real-world cabinetry rule: Tall Pantry cabinets ALWAYS use tall doors + adjustable shelves
+  // (NEVER exterior drawers stacked at window/vent-hood height — any legacy drawerStack is stripped!).
+  const effectiveDrawerStack = cabinet.type === 'tall' ? [] : cabinet.drawerStack;
+  const totalDrawerModulesHeight = effectiveDrawerStack.reduce(
     (sum, slot) => sum + slot.moduleUnits32mm * specs.systemGrid,
     0,
   );
@@ -1707,7 +1710,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   // For full drawer banks / induction bases, verify stack matches boxHeight
   if (
     (cabinet.type === 'base_drawer_bank' || cabinet.type === 'induction_cooktop_base') &&
-    cabinet.drawerStack.length > 0 &&
+    effectiveDrawerStack.length > 0 &&
     Math.abs(totalDrawerModulesHeight - boxHeight) > 2
   ) {
     issues.push({
@@ -1738,12 +1741,12 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
 
   const drawerFrontWidth = roundMm(cabinet.width - specs.revealGap);
 
-  cabinet.drawerStack.forEach((slot, index) => {
+  effectiveDrawerStack.forEach((slot, index) => {
     const slotLabel = slot.label ?? `Drawer ${index + 1}`;
     const frontHeight = calculate32mmFrontHeight(slot.moduleUnits32mm, specs);
     const isTopSlot = index === 0;
     const isBottomSlot =
-      index === cabinet.drawerStack.length - 1 &&
+      index === effectiveDrawerStack.length - 1 &&
       cabinet.doorConfig.count === 0 &&
       cabinet.type !== 'island_feeding_niche';
 

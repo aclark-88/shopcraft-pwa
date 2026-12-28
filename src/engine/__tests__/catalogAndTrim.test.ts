@@ -1147,4 +1147,40 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     expect(recs.some((r) => r.cabinetId === fridge.id && r.side === 'left' && r.kind === 'exposed_end_panel')).toBe(true);
     expect(recs.some((r) => r.cabinetId === islandCab.id && (r.kind === 'exposed_end_panel' || r.kind === 'exposed_joinery_end'))).toBe(true);
   });
+
+  it('builds 24" Tall Pantry cabinets with full-height tall doors ONLY (zero exterior drawers) and self-heals legacy pantry drawers', () => {
+    const tallPreset = CABINET_CATALOG.find((p) => p.id === 'std-tall-pantry')!;
+    expect(tallPreset.defaultDrawerPattern).toBe('none');
+    expect(tallPreset.allowedPatterns).toEqual(['none']);
+
+    const pantry = buildCabinetFromCatalog({
+      preset: tallPreset,
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'P1',
+      widthMm: 610,
+      heightMm: 2148,
+      depthMm: 610,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    expect(pantry.drawerStack).toHaveLength(0);
+    expect(pantry.doorConfig.count).toBe(1);
+
+    // Even if an older saved pantry in IndexedDB had legacy sky-high drawers attached, buildCabinet ignores them and gives full-height tall doors!
+    const legacyPantry: Cabinet = {
+      ...pantry,
+      drawerStack: [
+        { id: 'old-1', moduleUnits32mm: 10, slotType: 'drawer', label: 'Legacy Top Drawer' },
+        { id: 'old-2', moduleUnits32mm: 10, slotType: 'drawer', label: 'Legacy Drawer 2' },
+      ],
+    };
+    const built = buildCabinet(legacyPantry, DEFAULT_SHOP_SPECS);
+    expect(built.drawers).toHaveLength(0);
+    expect(built.shakerFronts.some((f) => f.kind === 'drawer_front')).toBe(false);
+    const tallDoor = built.shakerFronts.find((f) => f.id === 'doors')!;
+    expect(tallDoor).toBeDefined();
+    expect(tallDoor.frontHeight).toBe(built.boxHeight - DEFAULT_SHOP_SPECS.revealGap);
+  });
 });

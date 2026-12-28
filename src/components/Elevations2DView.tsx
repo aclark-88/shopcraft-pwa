@@ -31,7 +31,8 @@ export function Elevations2DView({ build, specs }: Elevations2DViewProps) {
   const sideH = cabinet.height + pad * 2;
 
   let cursorY = pad;
-  const drawerFrontRects = cabinet.drawerStack.map((slot) => {
+  const visibleDrawerStack = cabinet.type === 'tall' ? [] : cabinet.drawerStack;
+  const drawerFrontRects = visibleDrawerStack.map((slot) => {
     const slotH = slot.moduleUnits32mm * specs.systemGrid;
     const frontHSlot = slotH - specs.revealGap;
     const y = cursorY + specs.revealGap / 2;

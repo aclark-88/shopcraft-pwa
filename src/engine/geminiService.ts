@@ -813,6 +813,7 @@ COMMANDS (mm units; 1"=25.4, 24"=610, 30"=762, 36"=914, 48"=1219, 8ft=2438, 9ft=
 CUSTOM CABINETRY RULES:
 - Custom cabinetry adjusts box widths cleanly to fit non-standard walls & wrap symmetrically around windows instead of slapping stock boxes with giant gaps/fillers.
 - Never trap tall towers inside a 90° countertop corner; keep 3" filler for fridge/range against walls, 1.5" for wall-adjacent drawers/doors, >=30" (66" off floor) above cooktops.
+- Tall pantry cabinets (type:"tall") ALWAYS use full-height tall doors + adjustable shelves with drawerPattern:"none" — NEVER put exterior drawers on tall pantry cabinets!
 - If user says "this"/"selected", use selectedCabinetId.
 
 RETURN ONLY ONE RAW JSON OBJECT: {"reply":"...","commands":[...]}`;
