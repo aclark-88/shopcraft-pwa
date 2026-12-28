@@ -11,6 +11,8 @@ import {
   getNormalizedRotationDeg,
   getWallInsideCornerReserves,
   getWindowOuterBox,
+  isElevatedWallUnit,
+  isFixedWidthApplianceCabinet,
   isIslandWall,
 } from './layoutEngine';
 import { computeRoomCountertops } from './countertopEngine';
@@ -21,6 +23,7 @@ export type TrimAdviceKind =
   | 'exposed_joinery_end'
   | 'exposed_end_panel'
   | 'wall_scribe_filler'
+  | 'small_gap_filler'
   | 'inside_corner_clearance'
   | 'tall_blocks_corner'
   | 'layout_gotcha'
@@ -228,6 +231,37 @@ export function analyzeRoomTrimAndEnds(
 
     const cornerReserves = getWallInsideCornerReserves(room, wall);
     const boxes = onWall.map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
+
+    // Determine whether an intersecting return wall at the start or end of THIS wall has floor cabinets
+    // so we don't emit duplicate generic corner-start/corner-end cards on top of `checkInsideCornerPair`!
+    const roomPerimeter = room.walls.filter((w) => !isIslandWall(w));
+    const roomLayout =
+      room.layoutPreset ??
+      (roomPerimeter.length >= 3 ? 'u_shape' : roomPerimeter.length === 2 ? 'l_shape_right' : 'single_wall');
+    const wallPerimIdx = roomPerimeter.findIndex((w) => w.id === wall.id);
+    const hasFloorCabsOn = (w?: typeof wall) =>
+      Boolean(w) &&
+      cabinets.some(
+        (c) => (c.wallId ?? room.walls[0]?.id) === w!.id && !isElevatedWallUnit(c),
+      );
+    const joinedStartReturnHasFloor =
+      !isIsland &&
+      roomLayout !== 'single_wall' &&
+      roomLayout !== 'galley' &&
+      ((wallPerimIdx === 0 &&
+        hasFloorCabsOn(
+          roomLayout === 'l_shape_left' ? roomPerimeter[1] : roomPerimeter[2],
+        )) ||
+        (wallPerimIdx === 1 && roomLayout !== 'l_shape_left' && hasFloorCabsOn(roomPerimeter[0])));
+    const joinedEndReturnHasFloor =
+      !isIsland &&
+      roomLayout !== 'single_wall' &&
+      roomLayout !== 'galley' &&
+      ((wallPerimIdx === 0 &&
+        roomLayout !== 'l_shape_left' &&
+        hasFloorCabsOn(roomPerimeter[1])) ||
+        (((wallPerimIdx === 1 && roomLayout === 'l_shape_left') || wallPerimIdx === 2) &&
+          hasFloorCabsOn(roomPerimeter[0])));
 
     // Island Decorative Wrap Check (real islands have functional cabinets on work side + decorative paneling on seating side!)
     if (isIsland) {
@@ -486,8 +520,15 @@ export function analyzeRoomTrimAndEnds(
                   : Math.abs(ob.minX - edgeX) <= 60;
               return touches && ob.maxY >= box.maxY - 150;
             });
+            // Never suggest a decorative Shaker end panel inside a crack between the fridge and another cabinet on the same wall!
+            const hasUnitBeyondOnSide = boxes.some(({ cab: o, box: ob }) => {
+              if (o.id === cab.id) return false;
+              const vertOv = Math.min(box.maxY, ob.maxY) - Math.max(box.minY, ob.minY);
+              if (vertOv < 100) return false;
+              return side === 'left' ? ob.maxX <= edgeX + 20 : ob.minX >= edgeX - 20;
+            });
 
-            if (!inCorner && !nearWall && !coveredByTallNeighbor) {
+            if (!inCorner && !nearWall && !coveredByTallNeighbor && !hasUnitBeyondOnSide) {
               recs.push({
                 id: `fridge-end-panel-${cab.id}-${side}`,
                 severity: 'recommended',
@@ -574,13 +615,17 @@ export function analyzeRoomTrimAndEnds(
       }
 
       // Check real-world 90° Inside Corner Clearance at BOTH Start (Left) AND End (Right) of joined L/U walls!
+      // Keep physical `neededStartCorner`/`neededEndCorner` accurate for `inInsideCorner` & `againstWall` sightline rules,
+      // while deferring generic base corner cards to `checkInsideCornerPair` whenever the return wall also has floor cabinets!
       const neededStartCorner = isWallUpper
         ? cornerReserves.startUpperMm
         : cornerReserves.startBaseMm;
       const neededEndCorner = isWallUpper
         ? cornerReserves.endUpperMm
         : cornerReserves.endBaseMm;
-      if (neededStartCorner > 0 && box.minX < neededStartCorner - 80) {
+      const emitGenericStartCorner = isWallUpper || !joinedStartReturnHasFloor;
+      const emitGenericEndCorner = isWallUpper || !joinedEndReturnHasFloor;
+      if (emitGenericStartCorner && neededStartCorner > 0 && box.minX < neededStartCorner - 80) {
         const cFiller = isWallUpper ? 50 : 76;
         recs.push({
           id: `corner-start-${cab.id}`,
@@ -619,7 +664,7 @@ export function analyzeRoomTrimAndEnds(
           ],
         });
       }
-      if (neededEndCorner > 0 && wall.lengthMm - box.maxX < neededEndCorner - 80) {
+      if (emitGenericEndCorner && neededEndCorner > 0 && wall.lengthMm - box.maxX < neededEndCorner - 80) {
         const cFiller = isWallUpper ? 50 : 76;
         const targetEndX = Math.max(
           0,
@@ -1028,42 +1073,61 @@ export function analyzeRoomTrimAndEnds(
           return;
         }
 
-        // 1D. DRAWER / DOOR ADJACENT TO PROTRUDING APPLIANCE HANDLE (Range, Fridge, Oven, Dishwasher)!
+        // 1D. STRAIGHT-WALL DOOR SWING NEXT TO DEEP-PROJECTING FRIDGE OR WALL OVEN ONLY!
+        // Real-world cabinetry rule: base drawers and cabinets butt DEAD-FLUSH against ranges, dishwashers & ovens
+        // on a straight wall (drawers pull straight out parallel to the range and never hit its handle!).
+        // Only flag when a cabinet door explicitly hinged ON the deep-fridge/oven side would swing past 90° into the protruding box.
         if (neighbor) {
           const nCab = neighbor.cab;
           const nProf = getApplianceClearanceProfile(nCab);
-          const nProtrudes =
-            nProf.isAppliance &&
-            (nProf.handleProjectionMm >= 55 || nCab.depth > cab.depth + 8);
+          const isDeepSideProjection =
+            (nProf.category === 'refrigerator' || nProf.category === 'wall_oven') &&
+            (nCab.depth > cab.depth + 25 || nProf.handleProjectionMm >= 80);
           const combinedGapBetween =
             fillerW + (side === 'left' ? (nCab.rightFillerWidth ?? 0) : (nCab.leftFillerWidth ?? 0));
 
-          if (nProtrudes && (hasDrawers || doorOpensTowardWall || cab.doorConfig.count > 0) && combinedGapBetween < 38) {
+          if (isDeepSideProjection && doorOpensTowardWall && combinedGapBetween < 25) {
             recs.push({
               id: `app-handle-clash-${cab.id}-${side}`,
-              severity: 'action',
-              kind: 'handle_clearance',
+              severity: 'recommended',
+              kind: 'door_swing_clash',
               wallId: wall.id,
               wallName: wall.name,
               cabinetId: cab.id,
               cabinetLabel: cab.label,
               cabinetName: friendlyName,
-              locationHint: `${sideLabel} side next to ${nCab.name}`,
+              locationHint: `${sideLabel} hinge beside ${nCab.name}`,
               side,
-              title: `${friendlyName} may hit ${nCab.name} handle`,
-              reason: `${nCab.name} projects ~${formatDimension(nProf.handleProjectionMm, u, 1)} forward with its handle/door. Pulling drawers or swinging doors on ${friendlyName} directly beside it risks scraping or catching the handle.`,
-              recommendation: `Add a 1½" (38mm) clearance filler strip on the ${side} edge between ${friendlyName} and ${nCab.name}.`,
+              title: `${friendlyName} door swings into protruding ${nCab.name}`,
+              reason: `${nCab.name} projects further forward than ${friendlyName}. Because this door is hinged on the ${side} edge right beside ${nCab.name}, opening it past 90° will knock the door/handle against ${nCab.name}.`,
+              recommendation:
+                cab.doorConfig.count === 1
+                  ? `Flip ${friendlyName}'s hinge swing to the opposite side (best — zero filler needed) or add a 1½" spacer.`
+                  : `Add a 1½" (38mm) clearance filler on the ${side} edge beside ${nCab.name}.`,
               preview3D: {
                 cabinetId: cab.id,
                 wallId: wall.id,
                 side,
-                visualKind: 'handle_clearance',
+                visualKind: 'swing_clash',
                 previewWidthMm: 38,
-                changeSummary: `Inserts 1½" (38mm) filler between ${friendlyName} and ${nCab.name} for handle clearance`,
+                changeSummary: `Prevents ${friendlyName} door from swinging into ${nCab.name}`,
               },
               quickFixes: [
+                ...(cab.doorConfig.count === 1
+                  ? [
+                      {
+                        label: `Flip Hinge Swing (${side === 'left' ? 'Right' : 'Left'})`,
+                        patch: {
+                          doorConfig: {
+                            ...cab.doorConfig,
+                            swing: (side === 'left' ? 'right' : 'left') as 'left' | 'right',
+                          },
+                        },
+                      },
+                    ]
+                  : []),
                 {
-                  label: '+ 1½" Handle Clearance Filler',
+                  label: '+ 1½" Door-Swing Filler',
                   patch:
                     side === 'left'
                       ? { leftFillerWidth: 38, leftEndTreatment: 'raw' }
@@ -1344,6 +1408,484 @@ export function analyzeRoomTrimAndEnds(
       checkSide('right');
     }
 
+    // INTELLIGENT SMALL-GAP DETECTOR (Perimeter Walls — Wall Ends & Between Adjacent Cabinets!)
+    // Catches annoying 1/2"–7" gaps at closed side walls or between cabinets and offers real custom-cabinetry fixes:
+    // (1) Widen custom cabinet (best — zero ugly filler!), (2) Close with exact real filler strip, or (3) Slide flush.
+    if (!isIsland) {
+      const floorBoxes = boxes
+        .filter(({ cab }) => !isElevatedWallUnit(cab))
+        .sort((a, b) => a.box.minX - b.box.minX);
+
+      // A1. Floor / Tall Tier: Left Wall-End Small Gap (12mm..200mm, not a 90° inside corner)
+      if (floorBoxes.length > 0 && cornerReserves.startBaseMm === 0) {
+        const first = floorBoxes[0];
+        const leftGap = roundMm(first.box.minX);
+        if (leftGap >= 12 && leftGap <= 200) {
+          const curF = first.cab.leftFillerWidth ?? 0;
+          const totalToWall = roundMm(leftGap + curF);
+          const fName = first.cab.name || first.cab.label;
+          const fResizable = !isFixedWidthApplianceCabinet(first.cab);
+          const fProf = getApplianceClearanceProfile(first.cab);
+          const minWallF =
+            fProf.category === 'refrigerator' || fProf.category === 'range' ? 76 : 38;
+          const fixes: NonNullable<TrimRecommendation['quickFixes']> = [];
+
+          if (fResizable && totalToWall >= 50) {
+            const addBoxW = roundMm(totalToWall - 38);
+            fixes.push({
+              label: `Widen ${fName} +${formatDimension(addBoxW, u, 0)} & 1½" Scribe`,
+              patch: {
+                position: { ...first.cab.position, x: 0 },
+                width: roundMm(first.cab.width + addBoxW),
+                leftFillerWidth: 38,
+                leftEndTreatment: 'raw',
+                againstWallSide: 'left',
+              },
+            });
+          }
+          if (totalToWall <= 127) {
+            fixes.push({
+              label: `Close Gap with ${formatDimension(totalToWall, u, 0)} Scribe`,
+              patch: {
+                position: { ...first.cab.position, x: 0 },
+                leftFillerWidth: totalToWall,
+                leftEndTreatment: 'raw',
+                againstWallSide: 'left',
+              },
+            });
+          }
+          if (fixes.length === 0 || (!fResizable && totalToWall > 127)) {
+            fixes.push({
+              label: `Slide ${fName} Flush to Left Wall`,
+              patch: {
+                position: { ...first.cab.position, x: 0 },
+                leftFillerWidth: Math.max(curF, minWallF),
+                leftEndTreatment: 'raw',
+                againstWallSide: 'left',
+              },
+            });
+          }
+
+          recs.push({
+            id: `small-gap-wall-left-${first.cab.id}`,
+            severity: 'recommended',
+            kind: 'small_gap_filler',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: first.cab.id,
+            cabinetLabel: first.cab.label,
+            cabinetName: fName,
+            locationHint: `Left Wall Gap (${formatDimension(leftGap, u, 0)}) · ${wall.name}`,
+            side: 'left',
+            title: `Open ${formatDimension(leftGap, u, 0)} gap between ${fName} & left wall`,
+            reason: `${fName} sits ${formatDimension(leftGap, u, 0)} off the left wall — too narrow for a cabinet, leaving an unfinished shadow crack.`,
+            recommendation: fResizable && totalToWall >= 50
+              ? `Best custom fit: widen ${fName} to absorb the extra space with a crisp 1½" scribe, or bridge the exact ${formatDimension(totalToWall, u, 0)} with a wall scribe strip.`
+              : `Close the ${formatDimension(leftGap, u, 0)} wall gap cleanly with a flush scribe filler strip (included in Cut List & Material Calculator).`,
+            preview3D: {
+              cabinetId: first.cab.id,
+              wallId: wall.id,
+              side: 'left',
+              visualKind: 'add_scribe_filler',
+              previewWidthMm: Math.min(127, totalToWall),
+              changeSummary: `Closes the ${formatDimension(leftGap, u, 0)} left wall gap on ${fName}`,
+            },
+            quickFixes: fixes,
+          });
+        }
+      }
+
+      // A2. Floor / Tall Tier: Right Wall-End Small Gap (12mm..200mm, not a 90° inside corner)
+      if (floorBoxes.length > 0 && cornerReserves.endBaseMm === 0) {
+        const last = floorBoxes[floorBoxes.length - 1];
+        const rightGap = roundMm(wall.lengthMm - last.box.maxX);
+        if (rightGap >= 12 && rightGap <= 200) {
+          const curF = last.cab.rightFillerWidth ?? 0;
+          const totalToWall = roundMm(rightGap + curF);
+          const lName = last.cab.name || last.cab.label;
+          const lResizable = !isFixedWidthApplianceCabinet(last.cab);
+          const lProf = getApplianceClearanceProfile(last.cab);
+          const minWallF =
+            lProf.category === 'refrigerator' || lProf.category === 'range' ? 76 : 38;
+          const fixes: NonNullable<TrimRecommendation['quickFixes']> = [];
+
+          if (lResizable && totalToWall >= 50) {
+            const addBoxW = roundMm(totalToWall - 38);
+            fixes.push({
+              label: `Widen ${lName} +${formatDimension(addBoxW, u, 0)} & 1½" Scribe`,
+              patch: {
+                width: roundMm(last.cab.width + addBoxW),
+                rightFillerWidth: 38,
+                rightEndTreatment: 'raw',
+                againstWallSide: 'right',
+              },
+            });
+          }
+          if (totalToWall <= 127) {
+            fixes.push({
+              label: `Close Gap with ${formatDimension(totalToWall, u, 0)} Scribe`,
+              patch: {
+                rightFillerWidth: totalToWall,
+                rightEndTreatment: 'raw',
+                againstWallSide: 'right',
+              },
+            });
+          }
+          if (fixes.length === 0 || (!lResizable && totalToWall > 127)) {
+            const nextF = Math.max(curF, minWallF);
+            const targetX = Math.max(
+              0,
+              roundMm(wall.lengthMm - last.cab.width - (last.cab.leftFillerWidth ?? 0) - nextF),
+            );
+            fixes.push({
+              label: `Slide ${lName} Flush to Right Wall`,
+              patch: {
+                position: { ...last.cab.position, x: targetX },
+                rightFillerWidth: nextF,
+                rightEndTreatment: 'raw',
+                againstWallSide: 'right',
+              },
+            });
+          }
+
+          recs.push({
+            id: `small-gap-wall-right-${last.cab.id}`,
+            severity: 'recommended',
+            kind: 'small_gap_filler',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: last.cab.id,
+            cabinetLabel: last.cab.label,
+            cabinetName: lName,
+            locationHint: `Right Wall Gap (${formatDimension(rightGap, u, 0)}) · ${wall.name}`,
+            side: 'right',
+            title: `Open ${formatDimension(rightGap, u, 0)} gap between ${lName} & right wall`,
+            reason: `${lName} stops ${formatDimension(rightGap, u, 0)} short of the right wall — leaving an awkward open gap at the end of the run.`,
+            recommendation: lResizable && totalToWall >= 50
+              ? `Best custom fit: widen ${lName} to absorb the extra space with a crisp 1½" scribe, or close the ${formatDimension(totalToWall, u, 0)} space with a wall scribe strip.`
+              : `Close the ${formatDimension(rightGap, u, 0)} right wall gap cleanly with a flush scribe filler strip.`,
+            preview3D: {
+              cabinetId: last.cab.id,
+              wallId: wall.id,
+              side: 'right',
+              visualKind: 'add_scribe_filler',
+              previewWidthMm: Math.min(127, totalToWall),
+              changeSummary: `Closes the ${formatDimension(rightGap, u, 0)} right wall gap on ${lName}`,
+            },
+            quickFixes: fixes,
+          });
+        }
+      }
+
+      // A3. Floor / Tall Tier: Small Gaps Between Adjacent Cabinets (10mm..180mm)
+      for (let i = 0; i < floorBoxes.length - 1; i++) {
+        const left = floorBoxes[i];
+        const right = floorBoxes[i + 1];
+        const gap = roundMm(right.box.minX - left.box.maxX);
+        if (gap < 10 || gap > 180) continue;
+
+        const leftName = left.cab.name || left.cab.label;
+        const rightName = right.cab.name || right.cab.label;
+        const leftResizable = !isFixedWidthApplianceCabinet(left.cab);
+        const rightResizable = !isFixedWidthApplianceCabinet(right.cab);
+        // Prefer applying the fix to a resizable cabinet (so "Widen Cabinet" works with zero filler!)
+        const useLeft = leftResizable || !rightResizable;
+        const target = useLeft ? left : right;
+        const tName = useLeft ? leftName : rightName;
+        const tSide: 'left' | 'right' = useLeft ? 'right' : 'left';
+        const fixes: NonNullable<TrimRecommendation['quickFixes']> = [];
+
+        if (useLeft) {
+          if (leftResizable) {
+            fixes.push({
+              label: `Widen ${leftName} +${formatDimension(gap, u, 0)} (Seamless)`,
+              patch: { width: roundMm(left.cab.width + gap) },
+            });
+          }
+          if (gap <= 127) {
+            fixes.push({
+              label: `Fill with ${formatDimension(gap, u, 0)} Filler Strip`,
+              patch: {
+                rightFillerWidth: roundMm((left.cab.rightFillerWidth ?? 0) + gap),
+                rightEndTreatment: 'raw',
+              },
+            });
+          }
+          fixes.push({
+            label: `Slide ${leftName} Flush to ${rightName}`,
+            patch: { position: { ...left.cab.position, x: roundMm(left.cab.position.x + gap) } },
+          });
+        } else {
+          if (rightResizable) {
+            fixes.push({
+              label: `Widen ${rightName} +${formatDimension(gap, u, 0)} (Seamless)`,
+              patch: {
+                position: { ...right.cab.position, x: roundMm(left.box.maxX) },
+                width: roundMm(right.cab.width + gap),
+              },
+            });
+          }
+          if (gap <= 127) {
+            fixes.push({
+              label: `Fill with ${formatDimension(gap, u, 0)} Filler Strip`,
+              patch: {
+                position: { ...right.cab.position, x: roundMm(left.box.maxX) },
+                leftFillerWidth: roundMm((right.cab.leftFillerWidth ?? 0) + gap),
+                leftEndTreatment: 'raw',
+              },
+            });
+          }
+          fixes.push({
+            label: `Slide ${rightName} Flush to ${leftName}`,
+            patch: { position: { ...right.cab.position, x: roundMm(left.box.maxX) } },
+          });
+        }
+
+        recs.push({
+          id: `small-gap-between-${left.cab.id}-${right.cab.id}`,
+          severity: 'action',
+          kind: 'small_gap_filler',
+          wallId: wall.id,
+          wallName: wall.name,
+          cabinetId: target.cab.id,
+          cabinetLabel: target.cab.label,
+          cabinetName: tName,
+          locationHint: `Gap (${formatDimension(gap, u, 0)}) · ${leftName} ↔ ${rightName}`,
+          side: tSide,
+          title: `Unfilled ${formatDimension(gap, u, 0)} gap between ${leftName} & ${rightName}`,
+          reason: `There is an open ${formatDimension(gap, u, 0)} gap between ${leftName} and ${rightName} on ${wall.name}.`,
+          recommendation:
+            leftResizable || rightResizable
+              ? `Widen ${tName} by ${formatDimension(gap, u, 0)} for a seamless custom fit, fill with a ${formatDimension(gap, u, 0)} filler strip, or slide flush.`
+              : `Slide flush or bridge the ${formatDimension(gap, u, 0)} gap with a matching filler strip.`,
+          preview3D: {
+            cabinetId: target.cab.id,
+            wallId: wall.id,
+            side: tSide,
+            visualKind: 'add_scribe_filler',
+            previewWidthMm: Math.min(127, gap),
+            changeSummary: `Closes the ${formatDimension(gap, u, 0)} gap between ${leftName} & ${rightName}`,
+          },
+          quickFixes: fixes,
+        });
+      }
+
+      // B. Primary Wall-Upper Tier Small Gaps (skipping windows, range hoods, tall blockers & over-fridge bridges!)
+      const upperBlockers = [
+        ...(wall.windows ?? []).map((w) => getWindowOuterBox(w, wall.id)),
+        ...boxes
+          .filter(({ cab }) => cab.type === 'range_hood' || (!isElevatedWallUnit(cab) && cab.height > 1250))
+          .map(({ box }) => box),
+      ];
+      const isUpperSpanBlocked = (x1: number, x2: number, yMin: number, yMax: number) =>
+        upperBlockers.some(
+          (b) => b.minX < x2 - 8 && b.maxX > x1 + 8 && b.minY < yMax - 30 && b.maxY > yMin + 30,
+        );
+
+      const primaryUppers = boxes
+        .filter(({ cab, box }) => {
+          if (cab.type !== 'wall') return false;
+          // Exclude stacked high transoms (>=2150mm) and short over-fridge bridges sitting over tall units
+          if (box.minY >= 2100) return false;
+          const sitsOverTall = floorBoxes.some(
+            (fl) =>
+              fl.cab.height >= 1700 &&
+              box.minY >= fl.cab.height - 60 &&
+              Math.min(box.maxX, fl.box.maxX) - Math.max(box.minX, fl.box.minX) > cab.width * 0.45,
+          );
+          return !sitsOverTall;
+        })
+        .sort((a, b) => a.box.minX - b.box.minX);
+
+      // B1. Upper Left Wall-End Small Gap
+      if (primaryUppers.length > 0 && cornerReserves.startUpperMm === 0) {
+        const firstU = primaryUppers[0];
+        const gap = roundMm(firstU.box.minX);
+        if (gap >= 12 && gap <= 180 && !isUpperSpanBlocked(0, firstU.box.minX, firstU.box.minY, firstU.box.maxY)) {
+          const curF = firstU.cab.leftFillerWidth ?? 0;
+          const totalToWall = roundMm(gap + curF);
+          const uName = firstU.cab.name || firstU.cab.label;
+          const fixes: NonNullable<TrimRecommendation['quickFixes']> = [];
+          if (totalToWall >= 50 && firstU.cab.width + (totalToWall - 38) <= 1067) {
+            const addW = roundMm(totalToWall - 38);
+            fixes.push({
+              label: `Widen ${uName} +${formatDimension(addW, u, 0)} & 1½" Scribe`,
+              patch: {
+                position: { ...firstU.cab.position, x: 0 },
+                width: roundMm(firstU.cab.width + addW),
+                leftFillerWidth: 38,
+                leftEndTreatment: 'raw',
+                againstWallSide: 'left',
+              },
+            });
+          }
+          if (totalToWall <= 127) {
+            fixes.push({
+              label: `Close Gap with ${formatDimension(totalToWall, u, 0)} Scribe`,
+              patch: {
+                position: { ...firstU.cab.position, x: 0 },
+                leftFillerWidth: totalToWall,
+                leftEndTreatment: 'raw',
+                againstWallSide: 'left',
+              },
+            });
+          }
+          if (fixes.length > 0) {
+            recs.push({
+              id: `small-gap-upper-wall-left-${firstU.cab.id}`,
+              severity: 'recommended',
+              kind: 'small_gap_filler',
+              wallId: wall.id,
+              wallName: wall.name,
+              cabinetId: firstU.cab.id,
+              cabinetLabel: firstU.cab.label,
+              cabinetName: uName,
+              locationHint: `Left Upper Wall Gap (${formatDimension(gap, u, 0)}) · ${wall.name}`,
+              side: 'left',
+              title: `Open ${formatDimension(gap, u, 0)} gap between ${uName} & left wall`,
+              reason: `${uName} sits ${formatDimension(gap, u, 0)} off the left wall with no window or obstruction in between.`,
+              recommendation: `Widen ${uName} to fit cleanly with a 1½" scribe or close the gap with a flush upper wall scribe strip.`,
+              preview3D: {
+                cabinetId: firstU.cab.id,
+                wallId: wall.id,
+                side: 'left',
+                visualKind: 'add_scribe_filler',
+                previewWidthMm: Math.min(127, totalToWall),
+                changeSummary: `Closes the ${formatDimension(gap, u, 0)} upper wall gap on ${uName}`,
+              },
+              quickFixes: fixes,
+            });
+          }
+        }
+      }
+
+      // B2. Upper Right Wall-End Small Gap
+      if (primaryUppers.length > 0 && cornerReserves.endUpperMm === 0) {
+        const lastU = primaryUppers[primaryUppers.length - 1];
+        const gap = roundMm(wall.lengthMm - lastU.box.maxX);
+        if (gap >= 12 && gap <= 180 && !isUpperSpanBlocked(lastU.box.maxX, wall.lengthMm, lastU.box.minY, lastU.box.maxY)) {
+          const curF = lastU.cab.rightFillerWidth ?? 0;
+          const totalToWall = roundMm(gap + curF);
+          const uName = lastU.cab.name || lastU.cab.label;
+          const fixes: NonNullable<TrimRecommendation['quickFixes']> = [];
+          if (totalToWall >= 50 && lastU.cab.width + (totalToWall - 38) <= 1067) {
+            const addW = roundMm(totalToWall - 38);
+            fixes.push({
+              label: `Widen ${uName} +${formatDimension(addW, u, 0)} & 1½" Scribe`,
+              patch: {
+                width: roundMm(lastU.cab.width + addW),
+                rightFillerWidth: 38,
+                rightEndTreatment: 'raw',
+                againstWallSide: 'right',
+              },
+            });
+          }
+          if (totalToWall <= 127) {
+            fixes.push({
+              label: `Close Gap with ${formatDimension(totalToWall, u, 0)} Scribe`,
+              patch: {
+                rightFillerWidth: totalToWall,
+                rightEndTreatment: 'raw',
+                againstWallSide: 'right',
+              },
+            });
+          }
+          if (fixes.length > 0) {
+            recs.push({
+              id: `small-gap-upper-wall-right-${lastU.cab.id}`,
+              severity: 'recommended',
+              kind: 'small_gap_filler',
+              wallId: wall.id,
+              wallName: wall.name,
+              cabinetId: lastU.cab.id,
+              cabinetLabel: lastU.cab.label,
+              cabinetName: uName,
+              locationHint: `Right Upper Wall Gap (${formatDimension(gap, u, 0)}) · ${wall.name}`,
+              side: 'right',
+              title: `Open ${formatDimension(gap, u, 0)} gap between ${uName} & right wall`,
+              reason: `${uName} stops ${formatDimension(gap, u, 0)} short of the right wall with no window or hood in between.`,
+              recommendation: `Widen ${uName} to fit cleanly with a 1½" scribe or close the gap with a flush upper wall scribe strip.`,
+              preview3D: {
+                cabinetId: lastU.cab.id,
+                wallId: wall.id,
+                side: 'right',
+                visualKind: 'add_scribe_filler',
+                previewWidthMm: Math.min(127, totalToWall),
+                changeSummary: `Closes the ${formatDimension(gap, u, 0)} upper wall gap on ${uName}`,
+              },
+              quickFixes: fixes,
+            });
+          }
+        }
+      }
+
+      // B3. Between Adjacent Wall Uppers Small Gap (ONLY when no window, hood, or tall cabinet sits in between!)
+      for (let i = 0; i < primaryUppers.length - 1; i++) {
+        const leftU = primaryUppers[i];
+        const rightU = primaryUppers[i + 1];
+        if (Math.abs(leftU.box.minY - rightU.box.minY) > 100) continue;
+        const gap = roundMm(rightU.box.minX - leftU.box.maxX);
+        if (gap < 10 || gap > 150) continue;
+        if (
+          isUpperSpanBlocked(
+            leftU.box.maxX,
+            rightU.box.minX,
+            Math.min(leftU.box.minY, rightU.box.minY),
+            Math.max(leftU.box.maxY, rightU.box.maxY),
+          )
+        ) {
+          continue;
+        }
+        const lName = leftU.cab.name || leftU.cab.label;
+        const rName = rightU.cab.name || rightU.cab.label;
+        const fixes: NonNullable<TrimRecommendation['quickFixes']> = [];
+        if (leftU.cab.width + gap <= 1067) {
+          fixes.push({
+            label: `Widen ${lName} +${formatDimension(gap, u, 0)} (Seamless)`,
+            patch: { width: roundMm(leftU.cab.width + gap) },
+          });
+        }
+        if (gap <= 127) {
+          fixes.push({
+            label: `Fill with ${formatDimension(gap, u, 0)} Filler Strip`,
+            patch: {
+              rightFillerWidth: roundMm((leftU.cab.rightFillerWidth ?? 0) + gap),
+              rightEndTreatment: 'raw',
+            },
+          });
+        }
+        fixes.push({
+          label: `Slide ${lName} Flush to ${rName}`,
+          patch: { position: { ...leftU.cab.position, x: roundMm(leftU.cab.position.x + gap) } },
+        });
+
+        recs.push({
+          id: `small-gap-upper-between-${leftU.cab.id}-${rightU.cab.id}`,
+          severity: 'recommended',
+          kind: 'small_gap_filler',
+          wallId: wall.id,
+          wallName: wall.name,
+          cabinetId: leftU.cab.id,
+          cabinetLabel: leftU.cab.label,
+          cabinetName: lName,
+          locationHint: `Upper Gap (${formatDimension(gap, u, 0)}) · ${lName} ↔ ${rName}`,
+          side: 'right',
+          title: `Unfilled ${formatDimension(gap, u, 0)} gap between ${lName} & ${rName}`,
+          reason: `There is an open ${formatDimension(gap, u, 0)} gap between ${lName} and ${rName} with no window or hood between them.`,
+          recommendation: `Widen ${lName} seamlessly to close the gap, slide flush, or add a ${formatDimension(gap, u, 0)} filler strip.`,
+          preview3D: {
+            cabinetId: leftU.cab.id,
+            wallId: wall.id,
+            side: 'right',
+            visualKind: 'add_scribe_filler',
+            previewWidthMm: Math.min(127, gap),
+            changeSummary: `Closes the ${formatDimension(gap, u, 0)} gap between ${lName} & ${rName}`,
+          },
+          quickFixes: fixes,
+        });
+      }
+    }
+
     // Ledgestone backsplash note on stone walls
     if (
       wall.hasLedgestoneBacksplash &&
@@ -1519,11 +2061,13 @@ export function analyzeRoomTrimAndEnds(
         (primarySide === 'right' ? (pCorner.cab.leftFillerWidth ?? 0) : (pCorner.cab.rightFillerWidth ?? 0));
 
       const pHasClash =
+        !(pIsTall && !rIsTall) &&
         (hasActiveDrawers(pCorner.cab) || pCorner.cab.doorConfig.count > 0) &&
         (pActualFaceDistFromCorner < pNeededClearanceMm ||
           (hasActiveDrawers(pCorner.cab) && hasActiveDrawers(rCorner.cab) && pCornerFiller < 76));
       // Also flag if there is an open visible gap between Return Wall's front (610mm) and Primary Wall's corner cabinet/filler!
       const pHasUnsealedCornerGap =
+        !(pIsTall && !rIsTall) &&
         !pHasClash &&
         pDistFromCornerWall > rReturnDepth + 6 &&
         pActualFaceDistFromCorner <= rReturnDepth + 420;
@@ -1599,10 +2143,12 @@ export function analyzeRoomTrimAndEnds(
         pPrimaryDepth + Math.max(76, pProfile.handleProjectionMm + 32),
       );
       const rNeedsPullClearance =
+        !(rIsTall && !pIsTall) &&
         (hasActiveDrawers(rCorner.cab) || rCorner.cab.doorConfig.count > 0) &&
         (rActualFaceDistFromCorner < rNeededClearanceMm ||
           (hasActiveDrawers(rCorner.cab) && hasActiveDrawers(pCorner.cab) && rCornerFiller < 76));
       const rHasUnsealedCornerGap =
+        !(rIsTall && !pIsTall) &&
         !rNeedsPullClearance &&
         rDistFromCornerWall > pPrimaryDepth + 6 &&
         rActualFaceDistFromCorner <= pPrimaryDepth + 420;
@@ -1846,16 +2392,26 @@ export function analyzeRoomTrimAndEnds(
   // (Fridge doors into adjacent oven/range handles, extended drawers/trash pull-outs hitting perpendicular units,
   //  cross-aisle opposing oven/dishwasher/fridge/island drawer collisions, island stools overhang, landing zones!)
   const dynamicWorkflowRecs = analyzeDynamicClearancesAndWorkflow(room, cabinets, specs);
-  const existingCornerPairs = new Set(
+  const existingCornerCabinetIds = new Set(
     recs
-      .filter((r) => r.id.startsWith('corner-pull-clash-') || r.id.startsWith('corner-app-clash-'))
-      .map((r) => r.id.replace(/^corner-(?:pull|app)-clash-/, '')),
+      .filter(
+        (r) =>
+          r.id.startsWith('corner-pull-clash-') ||
+          r.id.startsWith('corner-app-clash-') ||
+          r.id.startsWith('corner-gap-seal-') ||
+          r.id.startsWith('tall-blocks-corner-'),
+      )
+      .map((r) => r.cabinetId)
+      .filter((id): id is string => Boolean(id)),
   );
   for (const dyn of dynamicWorkflowRecs) {
-    // Avoid duplicating a 90° corner clash that already has a 1-tap corner filler quick-fix
-    if (dyn.id.startsWith('workflow-sweep-hit-')) {
-      const suffix = dyn.id.replace(/^workflow-sweep-hit-/, '');
-      if (existingCornerPairs.has(suffix)) continue;
+    // Avoid duplicating a 90° corner clash that already has a 1-tap corner filler / tall-corner quick-fix
+    if (
+      dyn.id.startsWith('workflow-sweep-hit-') &&
+      dyn.cabinetId &&
+      existingCornerCabinetIds.has(dyn.cabinetId)
+    ) {
+      continue;
     }
     recs.push(dyn);
   }

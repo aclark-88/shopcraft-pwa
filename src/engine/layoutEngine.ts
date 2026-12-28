@@ -322,7 +322,7 @@ export interface OptimizeWallOptions {
   customFitWidths?: boolean;
 }
 
-function isFixedWidthApplianceCabinet(cab: Cabinet): boolean {
+export function isFixedWidthApplianceCabinet(cab: Cabinet): boolean {
   return (
     cab.type === 'undercounter_appliance_opening' ||
     cab.type === 'appliance_cabinet' ||
@@ -337,6 +337,17 @@ function isRefrigeratorCabinet(cab: Cabinet): boolean {
     cab.type === 'undercounter_appliance_opening' &&
     cab.undercounterConfig?.applianceCategory === 'refrigerator'
   );
+}
+
+function isOvenOrRangeCabinet(cab: Cabinet): boolean {
+  if (cab.type === 'undercounter_appliance_opening') {
+    return cab.undercounterConfig?.applianceCategory === 'range';
+  }
+  if (cab.type === 'appliance_cabinet') {
+    const cat = cab.applianceConfig?.applianceCategory;
+    return cat === 'wall_oven' || cab.name.toLowerCase().includes('oven');
+  }
+  return false;
 }
 
 function isDeepHandleAppliance(cab: Cabinet): boolean {
@@ -577,6 +588,8 @@ export function applyCabinetPatchCollisionFree(
  * Proportionally custom-sizes resizable cabinets inside a contiguous wall zone [zoneStart..zoneEnd]
  * so custom boxes fit dead-flush with zero awkward gaps and minimal scribes.
  * Fixed-width appliances keep their exact manufacturer widths.
+ * If a small leftover gap remains (e.g. fixed-appliance-only zone or max-width cap hit),
+ * absorbs it cleanly into eligible wall/corner end fillers so ZERO floating gaps remain!
  */
 function customFitCabinetsInZone(
   cabsInZone: Cabinet[],
@@ -584,10 +597,11 @@ function customFitCabinetsInZone(
   zoneEndMm: number,
   minCustomWidthMm = 305,
   maxCustomWidthMm = 1372,
-): { usedEndMm: number; resizedCount: number } {
-  if (cabsInZone.length === 0) return { usedEndMm: zoneStartMm, resizedCount: 0 };
+  padEnds?: { allowLeft?: boolean; allowRight?: boolean; maxFillerMm?: number },
+): { usedEndMm: number; resizedCount: number; paddedFillerMm: number } {
+  if (cabsInZone.length === 0) return { usedEndMm: zoneStartMm, resizedCount: 0, paddedFillerMm: 0 };
   const availableSpan = roundMm(zoneEndMm - zoneStartMm);
-  if (availableSpan <= 0) return { usedEndMm: zoneStartMm, resizedCount: 0 };
+  if (availableSpan <= 0) return { usedEndMm: zoneStartMm, resizedCount: 0, paddedFillerMm: 0 };
 
   const fixedFillersSum = cabsInZone.reduce(
     (s, c) => s + (c.leftFillerWidth ?? 0) + (c.rightFillerWidth ?? 0),
@@ -666,7 +680,59 @@ function customFitCabinetsInZone(
     cab.position = { ...cab.position, x: roundMm(cursor) };
     cursor = roundMm(cursor + getCabinetTotalWidthMm(cab));
   }
-  return { usedEndMm: cursor, resizedCount };
+
+  // Absorb any remaining small gap (1..150mm) into eligible wall/corner scribe fillers
+  // (e.g. when cabinets hit maxCustomWidthMm or a zone contains only fixed-width appliances!)
+  let paddedFillerMm = 0;
+  const leftover = roundMm(zoneEndMm - cursor);
+  if (padEnds && leftover >= 1 && leftover <= 150) {
+    const maxF = padEnds.maxFillerMm ?? 127;
+    const first = cabsInZone[0];
+    const last = cabsInZone[cabsInZone.length - 1];
+    const canPadLeft = Boolean(padEnds.allowLeft) && Boolean(first);
+    const canPadRight = Boolean(padEnds.allowRight) && Boolean(last);
+    const leftRoom = canPadLeft ? Math.max(0, roundMm(maxF - (first.leftFillerWidth ?? 0))) : 0;
+    const rightRoom = canPadRight ? Math.max(0, roundMm(maxF - (last.rightFillerWidth ?? 0))) : 0;
+
+    if (leftRoom + rightRoom > 0) {
+      let addLeft = 0;
+      let addRight = 0;
+      if (leftRoom > 0 && rightRoom > 0) {
+        const half = Math.floor(leftover / 2);
+        addLeft = Math.min(leftRoom, half);
+        addRight = Math.min(rightRoom, leftover - addLeft);
+        const rem = leftover - addLeft - addRight;
+        if (rem > 0 && leftRoom - addLeft > 0) {
+          addLeft += Math.min(rem, leftRoom - addLeft);
+        }
+      } else if (rightRoom > 0) {
+        addRight = Math.min(rightRoom, leftover);
+      } else {
+        addLeft = Math.min(leftRoom, leftover);
+      }
+
+      if (addLeft > 0) {
+        first.leftFillerWidth = roundMm((first.leftFillerWidth ?? 0) + addLeft);
+        first.leftEndTreatment = 'raw';
+        paddedFillerMm += addLeft;
+      }
+      if (addRight > 0) {
+        last.rightFillerWidth = roundMm((last.rightFillerWidth ?? 0) + addRight);
+        last.rightEndTreatment = 'raw';
+        paddedFillerMm += addRight;
+      }
+
+      if (paddedFillerMm > 0) {
+        cursor = roundMm(zoneStartMm);
+        for (const cab of cabsInZone) {
+          cab.position = { ...cab.position, x: roundMm(cursor) };
+          cursor = roundMm(cursor + getCabinetTotalWidthMm(cab));
+        }
+      }
+    }
+  }
+
+  return { usedEndMm: cursor, resizedCount, paddedFillerMm };
 }
 
 /**
@@ -838,27 +904,50 @@ export function optimizeWallRun(
   const floorStartX = startCornerBase > 0 ? Math.max(0, startCornerBase - 76) : 0;
   const floorEndX = endCornerBase > 0 ? Math.max(floorStartX, wall.lengthMm - endCornerBase + 76) : wall.lengthMm;
 
+  const floorSpanAvailable = Math.max(0, floorEndX - floorStartX);
+  const maxFloorResizableReach = updatedFloor.reduce(
+    (s, c) =>
+      s +
+      (isFixedWidthApplianceCabinet(c) ? c.width : 1372) +
+      (c.leftFillerWidth ?? 0) +
+      (c.rightFillerWidth ?? 0),
+    0,
+  );
+  const lastFloorOrigRight =
+    updatedFloor.length > 0
+      ? (updatedFloor[updatedFloor.length - 1].position?.x ?? 0) +
+        getCabinetTotalWidthMm(updatedFloor[updatedFloor.length - 1])
+      : 0;
+  // Span wall-to-wall whenever the run meets a 90° corner OR the cabinets can realistically reach
+  // the right wall (within sensible max custom width + up to 150mm end filler). Only withhold the
+  // right wall scribe when the run stops far short of the wall (intentional open dining/walkway end)!
+  const shouldSpanFloorToRightEnd =
+    endCornerBase > 0 ||
+    floorEndX - lastFloorOrigRight <= 450 ||
+    (floorSpanAvailable > 0 && maxFloorResizableReach >= floorSpanAvailable - 150);
+
   if (!isIsland && updatedFloor.length > 0) {
-    // Clear bloat interior fillers when custom-fitting, while PRESERVING real-world 38mm handle/hinge
-    // clearance fillers next to deep-handle appliances (Ranges, Refrigerators, Appliance Towers)
+    // Clear interior bloat fillers when custom-fitting!
+    // Real-world rule: straight-line base cabinets butt DEAD-FLUSH against ranges, dishwashers & ovens.
+    // ONLY keep a 50mm spacer between a Refrigerator and an immediately adjacent Wall Oven / Pro Range!
     if (customFitWidths) {
       updatedFloor.forEach((cab, idx) => {
         const leftPeer = idx > 0 ? updatedFloor[idx - 1] : null;
         const rightPeer = idx < updatedFloor.length - 1 ? updatedFloor[idx + 1] : null;
-        const needsLeftHandleGap =
+        const needsFridgeOvenLeft =
           Boolean(leftPeer) &&
-          isDeepHandleAppliance(leftPeer!) &&
-          (cab.drawerStack.length > 0 || cab.type === 'appliance_cabinet');
-        const needsRightHandleGap =
+          ((isRefrigeratorCabinet(cab) && isOvenOrRangeCabinet(leftPeer!)) ||
+            (isOvenOrRangeCabinet(cab) && isRefrigeratorCabinet(leftPeer!)));
+        const needsFridgeOvenRight =
           Boolean(rightPeer) &&
-          isDeepHandleAppliance(rightPeer!) &&
-          (cab.drawerStack.length > 0 || cab.type === 'appliance_cabinet');
+          ((isRefrigeratorCabinet(cab) && isOvenOrRangeCabinet(rightPeer!)) ||
+            (isOvenOrRangeCabinet(cab) && isRefrigeratorCabinet(rightPeer!)));
 
-        if (idx > 0 && cab.type !== 'undercounter_appliance_opening') {
-          cab.leftFillerWidth = needsLeftHandleGap ? Math.max(cab.leftFillerWidth ?? 0, 38) : 0;
+        if (idx > 0) {
+          cab.leftFillerWidth = needsFridgeOvenLeft && isRefrigeratorCabinet(cab) ? 50 : 0;
         }
-        if (idx < updatedFloor.length - 1 && cab.type !== 'undercounter_appliance_opening') {
-          cab.rightFillerWidth = needsRightHandleGap ? Math.max(cab.rightFillerWidth ?? 0, 38) : 0;
+        if (idx < updatedFloor.length - 1) {
+          cab.rightFillerWidth = needsFridgeOvenRight && isRefrigeratorCabinet(cab) ? 50 : 0;
         }
       });
     }
@@ -897,16 +986,19 @@ export function optimizeWallRun(
         notes.push(
           `Reserved right 90° corner + ${neededCorner >= 100 ? '4"' : '3"'} corner filler on ${last.name} (${last.label}).`,
         );
-      } else if (isRefrigeratorCabinet(last)) {
+      } else if (shouldSpanFloorToRightEnd && isRefrigeratorCabinet(last)) {
         const targetRight = Math.max(last.rightFillerWidth ?? 0, 76);
         last.rightFillerWidth = targetRight;
         last.rightEndTreatment = 'raw';
         last.againstWallSide = updatedFloor.length === 1 ? 'both' : 'right';
         notes.push(`Reserved 3" (${targetRight}mm) wall hinge clearance for ${last.name} (${last.label}).`);
-      } else if (last.type !== 'undercounter_appliance_opening') {
+      } else if (shouldSpanFloorToRightEnd && last.type !== 'undercounter_appliance_opening') {
         last.rightFillerWidth = minScribe;
         last.rightEndTreatment = 'raw';
         last.againstWallSide = updatedFloor.length === 1 ? 'both' : 'right';
+      } else if (!shouldSpanFloorToRightEnd) {
+        // Open room end on a partial wall run: never slap a floating wall scribe into open air!
+        last.rightFillerWidth = 0;
       }
     }
   }
@@ -919,7 +1011,7 @@ export function optimizeWallRun(
       : floorStartX;
 
   // Custom Cabinetry Mode: center sink base under primary window & custom-size flanking zones wall-to-wall!
-  if (customFitWidths && !isIsland && updatedFloor.length > 0) {
+  if (customFitWidths && !isIsland && updatedFloor.length > 0 && shouldSpanFloorToRightEnd) {
     const primaryWin = wallWindows[0];
     const sinkIdx = primaryWin
       ? updatedFloor.findIndex((c) => c.type === 'sink_base')
@@ -955,12 +1047,19 @@ export function optimizeWallRun(
 
       if (maxSinkX >= minSinkX) {
         const clampedSinkX = roundMm(Math.max(minSinkX, Math.min(maxSinkX, desiredSinkX)));
-        const leftFit = customFitCabinetsInZone(leftZone, floorStartX, clampedSinkX);
+        const leftFit = customFitCabinetsInZone(leftZone, floorStartX, clampedSinkX, 305, 1372, {
+          allowLeft: true,
+          allowRight: false,
+          maxFillerMm: 127,
+        });
         sinkCab.position = { ...sinkCab.position, x: clampedSinkX, y: 0 };
         const rightFit = customFitCabinetsInZone(
           rightZone,
           roundMm(clampedSinkX + sinkTotalW),
           floorEndX,
+          305,
+          1372,
+          { allowLeft: false, allowRight: true, maxFillerMm: 127 },
         );
         floorCursor = rightFit.usedEndMm;
         const totalResized = leftFit.resizedCount + rightFit.resizedCount;
@@ -968,20 +1067,28 @@ export function optimizeWallRun(
           `Centered ${sinkCab.name} under ${primaryWin.name} & custom-sized ${totalResized} base cabinet${totalResized === 1 ? '' : 's'} flush wall-to-wall.`,
         );
       } else {
-        const fit = customFitCabinetsInZone(updatedFloor, floorStartX, floorEndX);
+        const fit = customFitCabinetsInZone(updatedFloor, floorStartX, floorEndX, 305, 1372, {
+          allowLeft: true,
+          allowRight: true,
+          maxFillerMm: 127,
+        });
         floorCursor = fit.usedEndMm;
-        if (fit.resizedCount > 0) {
+        if (fit.resizedCount > 0 || fit.paddedFillerMm > 0) {
           notes.push(
-            `Custom-sized ${fit.resizedCount} base cabinet${fit.resizedCount === 1 ? '' : 's'} to fit ${wall.name} cleanly with minimal ${minScribe}mm wall scribes.`,
+            `Custom-sized ${fit.resizedCount} base cabinet${fit.resizedCount === 1 ? '' : 's'} to fit ${wall.name} cleanly with zero gaps.`,
           );
         }
       }
     } else {
-      const fit = customFitCabinetsInZone(updatedFloor, floorStartX, floorEndX);
+      const fit = customFitCabinetsInZone(updatedFloor, floorStartX, floorEndX, 305, 1372, {
+        allowLeft: true,
+        allowRight: true,
+        maxFillerMm: 127,
+      });
       floorCursor = fit.usedEndMm;
-      if (fit.resizedCount > 0) {
+      if (fit.resizedCount > 0 || fit.paddedFillerMm > 0) {
         notes.push(
-          `Custom-sized ${fit.resizedCount} base cabinet${fit.resizedCount === 1 ? '' : 's'} to fit ${wall.name} cleanly with minimal ${minScribe}mm wall scribes.`,
+          `Custom-sized ${fit.resizedCount} base cabinet${fit.resizedCount === 1 ? '' : 's'} to fit ${wall.name} cleanly with zero gaps.`,
         );
       }
     }
@@ -1333,8 +1440,13 @@ export function optimizeWallRun(
           }
         });
 
-        // Cap frameless upper box width to a realistic 1067mm (42") max so doors never sag or look stretched
-        const fit = customFitCabinetsInZone(co.cabs, co.startX, co.endX, 250, 1067);
+        // Cap frameless upper box width to a realistic 1067mm (42") max so doors never sag or look stretched,
+        // and cleanly absorb any small leftover gap into the wall/corner scribe filler!
+        const fit = customFitCabinetsInZone(co.cabs, co.startX, co.endX, 250, 1067, {
+          allowLeft: co.leftTouchesWall || co.leftTouchesCorner,
+          allowRight: co.rightTouchesWall || co.rightTouchesCorner,
+          maxFillerMm: 127,
+        });
         upperResizedCount += fit.resizedCount;
         upperCursor = Math.max(upperCursor, fit.usedEndMm);
         co.cabs.forEach((c) => {

@@ -742,14 +742,15 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     expect(doorWallHit!.quickFixes?.some((f) => f.label.includes('Handle Filler'))).toBe(true);
     expect(doorWallHit!.quickFixes?.some((f) => f.label.includes('Flip Hinge Swing'))).toBe(true);
 
-    // Must flag DB1 drawers hitting adjacent Pro Range handle!
+    // Straight-line drawers beside a Pro Range pull straight forward and MUST NOT trigger a bogus filler warning!
     const rangeHandleClash = recs.find((r) => r.id === `app-handle-clash-${cornerDrawerCab.id}-left`);
-    expect(rangeHandleClash).toBeDefined();
+    expect(rangeHandleClash).toBeUndefined();
 
-    // Must flag DB1 drawers colliding with perpendicular 90° Fridge at the inside corner!
+    // Must flag DB1 drawers colliding with perpendicular 90° Fridge at the inside corner (ONCE — no duplicate corner-end spam!)
     const cornerClash = recs.find((r) => r.id.startsWith(`corner-pull-clash-${cornerDrawerCab.id}-`));
     expect(cornerClash).toBeDefined();
     expect(cornerClash!.quickFixes?.[0].patch.rightFillerWidth).toBe(102); // 4" appliance corner filler!
+    expect(recs.find((r) => r.id === `corner-end-${cornerDrawerCab.id}`)).toBeUndefined();
 
     // Must flag Fridge door binding against right wall (needs 3" / 76mm hinge filler!)
     const fridgeWallBind = recs.find((r) => r.id === `app-wall-hinge-${fridgeUnit.id}-right`);
@@ -1409,5 +1410,117 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     };
     const ct = computeRoomCountertops(room, [islandMw], DEFAULT_SHOP_SPECS);
     expect(ct.segments.some((s) => s.wallId === 'w-island')).toBe(true);
+  });
+
+  it('detects small gaps between cabinets & at wall ends with smart custom-widen/filler fixes, and optimizeWallRun closes gaps cleanly without bogus straight-line range fillers', () => {
+    const drawerPreset = CABINET_CATALOG.find((p) => p.type === 'base_drawer_bank')!;
+
+    const dbLeft = buildCabinetFromCatalog({
+      preset: drawerPreset,
+      roomId: 'r-gap',
+      wallId: 'w-main',
+      label: 'DB1',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'three_drawer',
+      joineryMethod: 'domino',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    // 65mm open gap at left wall (0..65)!
+    dbLeft.position.x = 65;
+
+    const rangeCab = buildCabinetFromAppliance({
+      roomId: 'r-gap',
+      wallId: 'w-main',
+      label: 'RNG1',
+      name: '30" Slide-In Pro Range',
+      category: 'range',
+      installMode: 'opening',
+      widthMm: 762,
+      heightMm: 914,
+      depthMm: 660,
+      leftEndPanel: false,
+      rightEndPanel: false,
+      panelReady: false,
+      panelLayout: 'single',
+      applianceFinish: 'stainless',
+      joineryMethod: 'domino',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    // 45mm awkward gap between DB1 (ends at 675) and Range (starts at 720)!
+    rangeCab.position.x = 720;
+
+    const dbRight = buildCabinetFromCatalog({
+      preset: drawerPreset,
+      roomId: 'r-gap',
+      wallId: 'w-main',
+      label: 'DB2',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'three_drawer',
+      joineryMethod: 'domino',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    // Butt flush to range (1482), leaving 78mm open gap to 2170mm right wall!
+    dbRight.position.x = 1482;
+
+    const gapWall = {
+      id: 'w-main',
+      name: 'Range Wall',
+      zone: 'perimeter_wall' as const,
+      lengthMm: 2170,
+    };
+    const gapRoom = {
+      id: 'r-gap',
+      projectId: 'p-gap',
+      name: 'Gap Test Kitchen',
+      ceilingHeightMm: 2743,
+      layoutPreset: 'single_wall' as const,
+      walls: [gapWall],
+      updatedAt: Date.now(),
+    };
+
+    const recs = analyzeRoomTrimAndEnds(gapRoom, [dbLeft, rangeCab, dbRight], DEFAULT_SHOP_SPECS);
+
+    // 1. Left wall 65mm gap detected with both Widen + Scribe options!
+    const leftWallGap = recs.find((r) => r.id === `small-gap-wall-left-${dbLeft.id}`);
+    expect(leftWallGap).toBeDefined();
+    expect(leftWallGap!.quickFixes?.some((f) => f.label.includes('Widen'))).toBe(true);
+    expect(leftWallGap!.quickFixes?.some((f) => f.label.includes('Close Gap'))).toBe(true);
+
+    // 2. 45mm between-cabinet gap (DB1 <-> Range) detected with Widen + Filler + Slide Flush!
+    const betweenGap = recs.find((r) => r.id === `small-gap-between-${dbLeft.id}-${rangeCab.id}`);
+    expect(betweenGap).toBeDefined();
+    expect(betweenGap!.cabinetId).toBe(dbLeft.id);
+    expect(betweenGap!.quickFixes?.some((f) => f.patch.width === 655)).toBe(true);
+    expect(betweenGap!.quickFixes?.some((f) => f.patch.rightFillerWidth === 45)).toBe(true);
+
+    // 3. Right wall 78mm gap detected!
+    const rightWallGap = recs.find((r) => r.id === `small-gap-wall-right-${dbRight.id}`);
+    expect(rightWallGap).toBeDefined();
+
+    // 4. Running optimizeWallRun closes EVERY gap wall-to-wall with ZERO bogus straight-line fillers next to the range!
+    const opt = optimizeWallRun(gapWall, [dbLeft, rangeCab, dbRight], DEFAULT_SHOP_SPECS, {
+      customFitWidths: true,
+      minWallScribeMm: 38,
+    });
+    expect(opt.collisions).toHaveLength(0);
+    const optLeft = opt.updatedCabinets.find((c) => c.id === dbLeft.id)!;
+    const optRange = opt.updatedCabinets.find((c) => c.id === rangeCab.id)!;
+    const optRight = opt.updatedCabinets.find((c) => c.id === dbRight.id)!;
+
+    expect(optLeft.leftFillerWidth).toBe(38);
+    expect(optLeft.rightFillerWidth).toBe(0); // Flush to range!
+    expect(optRight.leftFillerWidth).toBe(0); // Flush to range!
+    expect(optRight.rightFillerWidth).toBe(38);
+    expect(opt.floorUsedMm).toBe(2170); // Exact 0mm gap wall-to-wall!
+
+    // Re-running Trim Advisor after optimization finds ZERO gap warnings & ZERO bogus range handle warnings!
+    const afterRecs = analyzeRoomTrimAndEnds(gapRoom, opt.updatedCabinets, DEFAULT_SHOP_SPECS);
+    expect(afterRecs.filter((r) => r.kind === 'small_gap_filler')).toHaveLength(0);
+    expect(afterRecs.filter((r) => r.id.startsWith('app-handle-clash-'))).toHaveLength(0);
+    expect(optRange.width).toBe(762);
   });
 });
