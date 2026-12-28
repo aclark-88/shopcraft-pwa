@@ -244,7 +244,11 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
 
   const T = specs.carcassThickness;
   const joineryLabel =
-    cabinet.joineryMethod === 'domino' ? 'Festool Domino' : 'Lamello Zeta P2';
+    cabinet.joineryMethod === 'domino'
+      ? 'Festool Domino DF 500'
+      : cabinet.joineryMethod === 'zeta_p2'
+        ? 'Lamello Zeta P2 (Clamex/Tenso)'
+        : '1-5/8" Cabinet Screws & 18ga Crown Staples';
 
   const overlayCalc = calculateDoorOverlay(specs);
   const slidesByLength: Record<StandardBlumSlideLength, number> = {
@@ -1075,8 +1079,15 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   // 32mm System Hole Layout
   const systemHoles = calculateSystemHoleLayout(interiorHeight, interiorDepth, specs);
 
-  // Estimate Domino / Zeta P2 connectors (~3 connectors per butt joint edge, scaled by depth)
-  const connectorsPerJoint = cabinet.depth >= 500 ? 4 : 3;
+  // Estimate joinery fasteners/connectors per butt-joint edge, scaled by cabinet depth
+  const connectorsPerJoint =
+    cabinet.joineryMethod === 'screw_staple'
+      ? cabinet.depth >= 500
+        ? 5
+        : 4
+      : cabinet.depth >= 500
+        ? 4
+        : 3;
   const estimatedJoineryConnectors = joineryJoints * connectorsPerJoint;
 
   const totalEdgeBandingLinearMm = roundMm(

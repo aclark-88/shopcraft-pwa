@@ -98,7 +98,7 @@ export function buildSeedData(): {
         { id: 'slot-db1-3', moduleUnits32mm: 10, slotType: 'drawer', label: 'Deep Pot Drawer' },
       ],
       shelfCount: 0,
-      joineryMethod: 'domino',
+      joineryMethod: 'screw_staple',
       leftFillerWidth: 38,
       againstWallSide: 'left',
       adjacentToBacksplash: true,
@@ -121,7 +121,7 @@ export function buildSeedData(): {
         { id: 'slot-ic1-3', moduleUnits32mm: 10, slotType: 'drawer', label: 'Dutch Oven Drawer' },
       ],
       shelfCount: 0,
-      joineryMethod: 'domino',
+      joineryMethod: 'screw_staple',
       inductionConfig: {
         topZoneType: 'false_front',
         airflowClearanceHeight: 140,
@@ -144,7 +144,7 @@ export function buildSeedData(): {
         { id: 'slot-sb1-1', moduleUnits32mm: 5, slotType: 'false_front', label: 'Sink Apron False Front' },
       ],
       shelfCount: 0,
-      joineryMethod: 'zeta_p2',
+      joineryMethod: 'screw_staple',
     },
     {
       id: 'cab-w1',
@@ -160,7 +160,7 @@ export function buildSeedData(): {
       doorConfig: { count: 2, swing: 'pair' },
       drawerStack: [],
       shelfCount: 2,
-      joineryMethod: 'zeta_p2',
+      joineryMethod: 'screw_staple',
       leftFillerWidth: 38,
       againstWallSide: 'left',
       adjacentToBacksplash: true,
@@ -182,7 +182,7 @@ export function buildSeedData(): {
         { id: 'slot-app1-2', moduleUnits32mm: 10, slotType: 'drawer', label: 'Lower Mugs & Beans' },
       ],
       shelfCount: 2,
-      joineryMethod: 'domino',
+      joineryMethod: 'screw_staple',
       leftFillerWidth: 38,
       againstWallSide: 'left',
       adjacentToBacksplash: true,
@@ -211,7 +211,7 @@ export function buildSeedData(): {
         { id: 'slot-fn1-1', moduleUnits32mm: 6, slotType: 'drawer', label: 'Leash & Treat Drawer' },
       ],
       shelfCount: 0,
-      joineryMethod: 'domino',
+      joineryMethod: 'screw_staple',
       feedingNicheConfig: {
         nicheHeight: 460,
         recessedToeKick: true,
@@ -235,7 +235,7 @@ export function buildSeedData(): {
         { id: 'slot-bar1-1', moduleUnits32mm: 5, slotType: 'drawer', label: 'Bar Tools Drawer' },
       ],
       shelfCount: 1,
-      joineryMethod: 'zeta_p2',
+      joineryMethod: 'screw_staple',
       leftFillerWidth: 30,
       againstWallSide: 'left',
       adjacentToBacksplash: true,
@@ -254,7 +254,7 @@ export function buildSeedData(): {
       doorConfig: { count: 0 },
       drawerStack: [],
       shelfCount: 0,
-      joineryMethod: 'domino',
+      joineryMethod: 'screw_staple',
       undercounterConfig: {
         applianceName: '24" Beverage / Wine Fridge',
         leftEndPanel: true,
@@ -324,6 +324,15 @@ export async function updateShopSpecs(patch: Partial<ShopSpecs>): Promise<ShopSp
     updatedAt: Date.now(),
   });
   return nextSpecs;
+}
+
+export async function applyJoineryToAllCabinets(
+  method: Cabinet['joineryMethod'],
+): Promise<number> {
+  const all = await db.cabinets.toArray();
+  if (all.length === 0) return 0;
+  await db.cabinets.bulkPut(all.map((c) => ({ ...c, joineryMethod: method })));
+  return all.length;
 }
 
 export async function resetShopSpecs(): Promise<ShopSpecs> {

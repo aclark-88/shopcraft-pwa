@@ -144,9 +144,22 @@ describe('Material Calculator & CSV Export', () => {
     expect(calc.edgeBanding.rolls50FtNeeded).toBeGreaterThan(0);
     expect(calc.hardware.totalSlidePairs).toBeGreaterThan(0);
     expect(calc.hardware.hingesCount).toBeGreaterThan(0);
-    expect(calc.hardware.dominoConnectorsCount).toBeGreaterThan(0);
-    expect(calc.hardware.zetaP2ConnectorsCount).toBeGreaterThan(0);
+    expect(calc.hardware.screwStapleCount).toBeGreaterThan(0);
     expect(calc.subtotals.grandTotalUsd).toBeGreaterThan(0);
+
+    // Also verify mixed joinery (Screws/Staples + Festool Domino + Lamello Zeta P2)
+    const mixedCabs = seed.cabinets.map((c, idx) => ({
+      ...c,
+      joineryMethod:
+        idx === 0 ? ('domino' as const) : idx === 1 ? ('zeta_p2' as const) : ('screw_staple' as const),
+    }));
+    const mixedCalc = calculateProjectMaterials(
+      mixedCabs.map((c) => buildCabinet(c, DEFAULT_SHOP_SPECS)),
+      DEFAULT_SHOP_SPECS,
+    );
+    expect(mixedCalc.hardware.screwStapleCount).toBeGreaterThan(0);
+    expect(mixedCalc.hardware.dominoConnectorsCount).toBeGreaterThan(0);
+    expect(mixedCalc.hardware.zetaP2ConnectorsCount).toBeGreaterThan(0);
 
     const csv = exportCutListToCsv(results, DEFAULT_SHOP_SPECS);
     expect(csv.split('\n').length).toBeGreaterThan(20);

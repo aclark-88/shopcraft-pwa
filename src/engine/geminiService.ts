@@ -63,7 +63,7 @@ const CABINET_ARCHITECT_RESPONSE_SCHEMA = {
           doorCount: { type: 'number', enum: [0, 1, 2] },
           doorSwing: { type: 'string', enum: ['left', 'right', 'pair'] },
           shelfCount: { type: 'number' },
-          joineryMethod: { type: 'string', enum: ['domino', 'zeta_p2'] },
+          joineryMethod: { type: 'string', enum: ['screw_staple', 'domino', 'zeta_p2'] },
           leftFillerWidth: { type: 'number' },
           rightFillerWidth: { type: 'number' },
           adjacentToBacksplash: { type: 'boolean' },
@@ -135,7 +135,7 @@ interface RawAiCabinet {
   doorCount?: 0 | 1 | 2;
   doorSwing?: 'left' | 'right' | 'pair';
   shelfCount?: number;
-  joineryMethod?: 'domino' | 'zeta_p2';
+  joineryMethod?: 'screw_staple' | 'domino' | 'zeta_p2';
   leftFillerWidth?: number;
   rightFillerWidth?: number;
   adjacentToBacksplash?: boolean;
@@ -184,7 +184,12 @@ function normalizeAiCabinets(
         label: slot.label ?? `Drawer ${sIdx + 1}`,
       })),
       shelfCount: Math.max(0, Math.round(raw.shelfCount ?? 0)),
-      joineryMethod: raw.joineryMethod === 'zeta_p2' ? 'zeta_p2' : 'domino',
+      joineryMethod:
+        raw.joineryMethod === 'zeta_p2' ||
+        raw.joineryMethod === 'domino' ||
+        raw.joineryMethod === 'screw_staple'
+          ? raw.joineryMethod
+          : 'screw_staple',
       leftFillerWidth: raw.leftFillerWidth,
       rightFillerWidth: raw.rightFillerWidth,
       adjacentToBacksplash: raw.adjacentToBacksplash,
@@ -245,7 +250,7 @@ USER SHOP TOOLS AVAILABLE:
 ${enabledTools}
 
 ACTIVE MY SHOP SPECS (Canonical Metric mm):
-- Carcass ply: ${specs.carcassThickness}mm (butt-jointed with Festool Domino DF 500 or Lamello Zeta P2 — ZERO dadoes/rabbets)
+- Carcass ply: ${specs.carcassThickness}mm (butt-jointed — default joinery: ${specs.defaultJoineryMethod === 'screw_staple' ? '1-5/8" Cabinet Screws & 18ga Narrow Crown Staples' : specs.defaultJoineryMethod === 'domino' ? 'Festool Domino DF 500' : 'Lamello Zeta P2'}; supports screw_staple, domino, or zeta_p2 per cabinet — ZERO dadoes/rabbets)
 - Back construction: ${specs.backStyle === 'full_inset' ? `${specs.fullBackThickness}mm full-thickness inset` : `${specs.thinBackThickness}mm captured + ${specs.nailerStripWidth}mm nailers`}
 - Drawer boxes: ${specs.drawerBoxThickness}mm (1/2" maple) sides + ${specs.drawerBottomThickness}mm bottom
 - Blum slides: ${specs.blumSlideSeries} (TIP-ON BLUMOTION: ${specs.tipOnBlumotion})

@@ -17,10 +17,11 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { getBlumSlideSpec, type ShopSpecs } from '../types/specs';
+import { getBlumSlideSpec, JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
 import { calculateDoorOverlay } from '../engine/math';
 import { formatDimension } from '../utils/units';
 import {
+  applyJoineryToAllCabinets,
   exportDatabaseToJson,
   importDatabaseFromJson,
   resetShopSpecs,
@@ -74,6 +75,7 @@ export function ShopSpecsDrawer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const syncSectionRef = useRef<HTMLElement>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [joineryApplyMsg, setJoineryApplyMsg] = useState<string | null>(null);
   const [gistBusy, setGistBusy] = useState(false);
   const [newToolName, setNewToolName] = useState('');
   const [storageInfo, setStorageInfo] = useState<{
@@ -340,7 +342,7 @@ export function ShopSpecsDrawer({
                   }`}
                 >
                   <div>Full-Thickness Inset</div>
-                  <div className="font-normal opacity-80">Domino / Zeta P2 flush</div>
+                  <div className="font-normal opacity-80">Screwed/stapled, Domino, or Zeta P2</div>
                 </button>
                 <button
                   type="button"
@@ -387,6 +389,57 @@ export function ShopSpecsDrawer({
                       onChangeMm={(v) => onUpdateSpecs({ nailerStripWidth: v })}
                     />
                   </>
+                )}
+              </div>
+            </div>
+
+            {/* Default Carcass Joinery Method */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="mb-1 text-sm font-medium text-slate-800 dark:text-slate-100">
+                Default Carcass Joinery
+              </div>
+              <p className="mb-2.5 text-xs text-slate-500 dark:text-slate-400">
+                Used for new cabinets, Hardware BOM, and milling notes. Can also be overridden per cabinet in the 3D Model inspector.
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {JOINERY_OPTIONS.map((opt) => {
+                  const active = specs.defaultJoineryMethod === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSpecs({ defaultJoineryMethod: opt.id })}
+                      className={`min-h-12 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                        active
+                          ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      <div>{opt.label}</div>
+                      <div className="mt-0.5 font-normal opacity-80">{opt.detail}</div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const count = await applyJoineryToAllCabinets(specs.defaultJoineryMethod);
+                    const label =
+                      JOINERY_OPTIONS.find((o) => o.id === specs.defaultJoineryMethod)?.label ??
+                      specs.defaultJoineryMethod;
+                    setJoineryApplyMsg(`Updated all ${count} cabinet(s) to ${label}.`);
+                    window.setTimeout(() => setJoineryApplyMsg(null), 3500);
+                  }}
+                  className="min-h-9 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-800 hover:border-slate-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  Apply to All Existing Cabinets
+                </button>
+                {joineryApplyMsg && (
+                  <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    {joineryApplyMsg}
+                  </span>
                 )}
               </div>
             </div>

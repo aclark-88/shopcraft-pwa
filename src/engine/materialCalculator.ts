@@ -60,6 +60,7 @@ export interface HardwareBomSummary {
   hingePlatesCount: number;
   hingesCostUsd: number;
   shelfPinsCount: number;
+  screwStapleCount: number;
   dominoConnectorsCount: number;
   zetaP2ConnectorsCount: number;
   totalJoineryConnectors: number;
@@ -259,6 +260,7 @@ export function calculateProjectMaterials(
   };
   let hingesCount = 0;
   let shelfPinsCount = 0;
+  let screwStapleCount = 0;
   let dominoConnectorsCount = 0;
   let zetaP2ConnectorsCount = 0;
 
@@ -270,17 +272,21 @@ export function calculateProjectMaterials(
     shelfPinsCount += r.hardware.shelfPinsCount;
     if (r.hardware.joineryMethod === 'domino') {
       dominoConnectorsCount += r.hardware.estimatedJoineryConnectors;
-    } else {
+    } else if (r.hardware.joineryMethod === 'zeta_p2') {
       zetaP2ConnectorsCount += r.hardware.estimatedJoineryConnectors;
+    } else {
+      screwStapleCount += r.hardware.estimatedJoineryConnectors;
     }
   }
 
   const totalSlidePairs = slidesByLength[381] + slidesByLength[457] + slidesByLength[533];
-  const totalJoineryConnectors = dominoConnectorsCount + zetaP2ConnectorsCount;
+  const totalJoineryConnectors =
+    screwStapleCount + dominoConnectorsCount + zetaP2ConnectorsCount;
   const slidesCostUsd = roundMm(totalSlidePairs * specs.pricing.blumSlidePairUsd, 2);
   const hingesCostUsd = roundMm(hingesCount * specs.pricing.blumHingeWithPlateUsd, 2);
   const connectorsCostUsd = roundMm(
-    totalJoineryConnectors * specs.pricing.joineryConnectorEachUsd,
+    (dominoConnectorsCount + zetaP2ConnectorsCount) * specs.pricing.joineryConnectorEachUsd +
+      screwStapleCount * 0.08,
     2,
   );
   const totalHardwareCostUsd = roundMm(slidesCostUsd + hingesCostUsd + connectorsCostUsd, 2);
@@ -299,6 +305,7 @@ export function calculateProjectMaterials(
     hingePlatesCount: hingesCount,
     hingesCostUsd,
     shelfPinsCount,
+    screwStapleCount,
     dominoConnectorsCount,
     zetaP2ConnectorsCount,
     totalJoineryConnectors,

@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, CheckSquare, Filter, RotateCcw } from 'lucide-react';
 import { db } from '../db/database';
 import type { Cabinet, ChecklistPartState, CutPart } from '../types/cabinet';
-import type { ShopSpecs } from '../types/specs';
+import { formatJoineryLabel, type ShopSpecs } from '../types/specs';
 import { buildCabinet } from '../engine/cabinetEngine';
 import { formatDimension } from '../utils/units';
 
@@ -100,7 +100,7 @@ export function ShopChecklistTab({ cabinets, specs }: ShopChecklistTabProps) {
         const entry = map.get(key) ?? {
           title: `[${part.cabinetLabel}] ${cab?.name ?? ''}`,
           subtitle: cab
-            ? `${formatDimension(cab.width, specs.unit)} W × ${formatDimension(cab.height, specs.unit)} H × ${formatDimension(cab.depth, specs.unit)} D`
+            ? `${formatDimension(cab.width, specs.unit)} W × ${formatDimension(cab.height, specs.unit)} H × ${formatDimension(cab.depth, specs.unit)} D · Joinery: ${formatJoineryLabel(cab.joineryMethod)}`
             : '',
           parts: [],
         };

@@ -722,11 +722,22 @@ export function CutListOptimizerTab({
                 <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
                   <div>
                     <div className="font-semibold text-slate-900 dark:text-white">
-                      Joinery Connectors (Domino / Lamello Zeta P2)
+                      Carcass Joinery &amp; Fasteners
                     </div>
                     <div className="font-mono text-[11px] text-slate-500">
-                      Domino tenons: ~{materialCalc.hardware.dominoConnectorsCount} · Zeta P2 P-System: ~
-                      {materialCalc.hardware.zetaP2ConnectorsCount}
+                      {[
+                        materialCalc.hardware.screwStapleCount > 0
+                          ? `Cabinet screws/staples: ~${materialCalc.hardware.screwStapleCount}`
+                          : null,
+                        materialCalc.hardware.dominoConnectorsCount > 0
+                          ? `Domino tenons: ~${materialCalc.hardware.dominoConnectorsCount}`
+                          : null,
+                        materialCalc.hardware.zetaP2ConnectorsCount > 0
+                          ? `Lamello Zeta P2: ~${materialCalc.hardware.zetaP2ConnectorsCount}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'No carcass joints'}
                     </div>
                   </div>
                   <div className="text-right font-mono">

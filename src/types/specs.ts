@@ -1,4 +1,40 @@
+import type { JoineryMethod } from './cabinet';
+
 export type UnitSystem = 'mm' | 'in';
+
+export const JOINERY_OPTIONS: {
+  id: JoineryMethod;
+  label: string;
+  shortLabel: string;
+  detail: string;
+}[] = [
+  {
+    id: 'screw_staple',
+    label: 'Screws & Crown Staples',
+    shortLabel: 'Screws/Staples',
+    detail: '1-5/8" cabinet screws + 18ga narrow crown staples',
+  },
+  {
+    id: 'domino',
+    label: 'Festool Domino',
+    shortLabel: 'Domino',
+    detail: 'DF 500 floating tenons (6×40mm / 8×40mm)',
+  },
+  {
+    id: 'zeta_p2',
+    label: 'Lamello Zeta P2',
+    shortLabel: 'Lamello',
+    detail: 'P-System connectors (Clamex / Tenso P-14)',
+  },
+];
+
+export function formatJoineryLabel(method: JoineryMethod): string {
+  return JOINERY_OPTIONS.find((o) => o.id === method)?.label ?? 'Screws & Crown Staples';
+}
+
+export function formatJoineryShort(method: JoineryMethod): string {
+  return JOINERY_OPTIONS.find((o) => o.id === method)?.shortLabel ?? 'Screws/Staples';
+}
 
 export type BackPanelStyle = 'full_inset' | 'captured_nailers';
 
@@ -69,6 +105,8 @@ export interface ShopSpecs {
   carcassThickness: number;
   /** Carcass back construction: full-thickness inset or 1/4" captured + nailers */
   backStyle: BackPanelStyle;
+  /** Default carcass joinery method for new cabinets (also overridable per cabinet) */
+  defaultJoineryMethod: JoineryMethod;
   /** Full-thickness inset back panel thickness (default 18.5mm) */
   fullBackThickness: number;
   /** 1/4" captured back panel thickness (default 6mm) */
@@ -294,6 +332,7 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   // Materials (calipered actuals)
   carcassThickness: 18.5,
   backStyle: 'full_inset',
+  defaultJoineryMethod: 'screw_staple',
   fullBackThickness: 18.5,
   thinBackThickness: 6,
   nailerStripWidth: 80,

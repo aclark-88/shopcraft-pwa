@@ -11,7 +11,7 @@ export type CabinetType =
   | 'island_feeding_niche'
   | 'undercounter_appliance_opening';
 
-export type JoineryMethod = 'domino' | 'zeta_p2';
+export type JoineryMethod = 'screw_staple' | 'domino' | 'zeta_p2';
 
 export interface DrawerSlotConfig {
   id: string;

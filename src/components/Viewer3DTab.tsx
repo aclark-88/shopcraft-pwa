@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { db } from '../db/database';
 import type { Cabinet, CabinetType, Room, RoomWall } from '../types/cabinet';
-import type { ShopSpecs } from '../types/specs';
+import { formatJoineryShort, JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
 import { buildCabinet } from '../engine/cabinetEngine';
 import {
   analyzeRoomWalls,
@@ -941,7 +941,7 @@ export function Viewer3DTab({
       doorConfig: { count: 0 },
       drawerStack: [],
       shelfCount: 0,
-      joineryMethod: 'domino',
+      joineryMethod: specs.defaultJoineryMethod,
       ...tpl.build(),
     };
 
@@ -1485,7 +1485,7 @@ export function Viewer3DTab({
                       active ? 'opacity-70' : 'text-zinc-400'
                     }`}
                   >
-                    {wallName} · X:{formatDimension(b.cabinet.position?.x ?? 0, specs.unit, 0)}
+                    {wallName} · {formatJoineryShort(b.cabinet.joineryMethod)}
                     {fillersTotal > 0
                       ? ` · +${formatDimension(fillersTotal, specs.unit, 0)} scribe`
                       : ''}
@@ -1671,6 +1671,37 @@ export function Viewer3DTab({
                     }
                   />
                 )}
+
+                {/* Per-Cabinet Joinery Method Selector */}
+                <div className="pt-1">
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                    Carcass Joinery
+                  </label>
+                  <div className="grid grid-cols-3 gap-1">
+                    {JOINERY_OPTIONS.map((opt) => {
+                      const active = activeBuild.cabinet.joineryMethod === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            void updateSelectedCabinet(
+                              { joineryMethod: opt.id },
+                              { allowDirectX: true },
+                            )
+                          }
+                          className={`min-h-8 rounded border px-1.5 text-[10px] font-bold transition ${
+                            active
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
+                        >
+                          {opt.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* FILLERS & SCRIBE STRIPS */}
