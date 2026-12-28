@@ -22,7 +22,7 @@ import {
   ensureInitialData,
   updateShopSpecs,
 } from './db/database';
-import { smartSyncWithPrivateGist } from './db/gistSync';
+import { GitHubRateLimitError, smartSyncWithPrivateGist } from './db/gistSync';
 import { DEFAULT_SHOP_SPECS, type ShopSpecs } from './types/specs';
 import { ShopSpecsDrawer } from './components/ShopSpecsDrawer';
 import { ProjectRoomManagerModal } from './components/ProjectRoomManagerModal';
@@ -75,6 +75,9 @@ export function App() {
   const lastFingerprintRef = useRef<string | null>(null);
   const autoPushTimerRef = useRef<number | null>(null);
   const initialSyncDoneRef = useRef(false);
+  const rateLimitUntilRef = useRef<number>(0);
+  const lastPushAtRef = useRef<number>(0);
+  const lastVisibilityCheckAtRef = useRef<number>(0);
 
   useEffect(() => {
     void ensureInitialData().then(() => setReady(true));
@@ -173,8 +176,12 @@ export function App() {
   );
 
   const runSmartSync = useCallback(
-    async (forcePush = false) => {
+    async (forcePush = false, isManual = false) => {
       if (!gistToken.trim() || !navigator.onLine || syncInFlightRef.current) return;
+      const now = Date.now();
+      if (!isManual && now < rateLimitUntilRef.current) {
+        return;
+      }
       syncInFlightRef.current = true;
       setSyncState('syncing');
       setSyncError(null);
@@ -188,9 +195,23 @@ export function App() {
         if (res.action === 'pulled') {
           suppressNextDirtyRef.current = true;
         }
+        if (res.action === 'pushed') {
+          lastPushAtRef.current = Date.now();
+        }
         hasLocalChangesRef.current = false;
+        rateLimitUntilRef.current = 0;
         setSyncState('synced');
       } catch (err) {
+        if (err instanceof GitHubRateLimitError) {
+          rateLimitUntilRef.current = err.resetAt;
+          if (autoPushTimerRef.current) window.clearTimeout(autoPushTimerRef.current);
+          // Automatically retry once after GitHub's cooldown clears if local edits are still waiting
+          if (hasLocalChangesRef.current) {
+            autoPushTimerRef.current = window.setTimeout(() => {
+              void runSmartSync(true);
+            }, err.retryAfterMs + 1500);
+          }
+        }
         const msg = err instanceof Error ? err.message : 'Auto-sync failed';
         setSyncError(msg);
         setSyncState('error');
@@ -217,11 +238,14 @@ export function App() {
     void runSmartSync(false);
   }, [ready, autoSyncEnabled, isOnline, runSmartSync]);
 
-  // Sync automatically whenever iPad/PC wakes up (tab becomes visible) or reconnects to Wi-Fi
+  // Sync automatically whenever iPad/PC wakes up (at most once per 60s; uses 0-quota ETag 304) or reconnects to Wi-Fi
   useEffect(() => {
     if (!autoSyncEnabled) return;
     const onVisible = () => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
+        const now = Date.now();
+        if (now - lastVisibilityCheckAtRef.current < 60_000) return;
+        lastVisibilityCheckAtRef.current = now;
         void runSmartSync(false);
       }
     };
@@ -236,7 +260,8 @@ export function App() {
     };
   }, [autoSyncEnabled, runSmartSync]);
 
-  // Debounced auto-push 4 seconds after any local edit
+  // Batched auto-push: waits 30s after the last edit AND enforces >=45s between GitHub Gist writes
+  // so active designing never trips GitHub's secondary Gist mutation rate limit!
   useEffect(() => {
     if (!ready) return;
     if (lastFingerprintRef.current === null) {
@@ -257,9 +282,13 @@ export function App() {
     setSyncState('pending');
     if (autoPushTimerRef.current) window.clearTimeout(autoPushTimerRef.current);
     if (isOnline) {
+      const now = Date.now();
+      const waitForCooldown = Math.max(0, rateLimitUntilRef.current - now + 1500);
+      const waitForMinInterval = Math.max(0, lastPushAtRef.current + 45_000 - now);
+      const delayMs = Math.max(30_000, waitForCooldown, waitForMinInterval);
       autoPushTimerRef.current = window.setTimeout(() => {
         void runSmartSync(true);
-      }, 4000);
+      }, delayMs);
     }
   }, [dataFingerprint, ready, autoSyncEnabled, isOnline, runSmartSync]);
 

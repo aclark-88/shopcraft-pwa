@@ -8,6 +8,74 @@ import {
 export const BACKUP_FILENAME = 'shopcraft-backup.json';
 const BACKUP_DESCRIPTION = 'ShopCraft Offline Cabinet Designer Backup (Private)';
 
+// In-memory ETag & last-pushed content hash to eliminate redundant API calls & avoid GitHub secondary rate limits
+const gistEtagCache = new Map<string, string>();
+let lastPushedContentHash: string | null = null;
+
+function fastHash(text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${text.length}:${h >>> 0}`;
+}
+
+export class GitHubRateLimitError extends Error {
+  retryAfterMs: number;
+  resetAt: number;
+  isSecondary: boolean;
+
+  constructor(message: string, retryAfterMs: number, isSecondary: boolean) {
+    super(message);
+    this.name = 'GitHubRateLimitError';
+    this.retryAfterMs = retryAfterMs;
+    this.resetAt = Date.now() + retryAfterMs;
+    this.isSecondary = isSecondary;
+  }
+}
+
+function throwIfRateLimited(res: Response, errText: string): void {
+  if (res.status !== 403 && res.status !== 429) return;
+  const lower = errText.toLowerCase();
+  const remaining = res.headers.get('x-ratelimit-remaining');
+  const retryAfterHdr = res.headers.get('retry-after');
+  const resetHdr = res.headers.get('x-ratelimit-reset');
+  const isRateLimit =
+    res.status === 429 ||
+    remaining === '0' ||
+    lower.includes('rate limit') ||
+    lower.includes('abuse detection') ||
+    lower.includes('too many requests');
+
+  if (!isRateLimit) return;
+
+  const isSecondary =
+    lower.includes('secondary rate limit') ||
+    lower.includes('too quickly') ||
+    Boolean(retryAfterHdr);
+
+  let retryAfterMs = 120_000; // safe 2-minute default backoff for secondary limits
+  if (retryAfterHdr && Number.isFinite(Number(retryAfterHdr))) {
+    retryAfterMs = Math.max(30_000, Number(retryAfterHdr) * 1000);
+  } else if (resetHdr && Number.isFinite(Number(resetHdr))) {
+    const delta = Number(resetHdr) * 1000 - Date.now();
+    if (delta > 0) retryAfterMs = Math.min(3_600_000, Math.max(30_000, delta + 2000));
+  }
+
+  const resetTime = new Date(Date.now() + retryAfterMs).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  throw new GitHubRateLimitError(
+    isSecondary
+      ? `GitHub rapid-save cooldown — auto-sync paused until ${resetTime} (local edits are safely saved on device).`
+      : `GitHub hourly API limit reached — auto-sync resumes at ${resetTime} (local edits are safely saved on device).`,
+    retryAfterMs,
+    isSecondary,
+  );
+}
+
 interface GistApiResponse {
   id: string;
   html_url: string;
@@ -40,6 +108,7 @@ export async function findExistingBackupGist(
 
   if (!res.ok) {
     const errText = await res.text();
+    throwIfRateLimited(res, errText);
     throw new Error(`GitHub auth check failed (${res.status}): ${errText.slice(0, 140)}`);
   }
 
@@ -58,7 +127,8 @@ export async function findExistingBackupGist(
 export async function pushBackupToPrivateGist(
   token: string,
   existingGistId?: string,
-): Promise<{ gistId: string; url: string; syncedAt: number; remoteUpdatedAt?: string }> {
+  opts?: { forceEvenIfUnchanged?: boolean },
+): Promise<{ gistId: string; url: string; syncedAt: number; remoteUpdatedAt?: string; skipped?: boolean }> {
   const cleanToken = token.trim();
   let targetGistId = existingGistId?.trim() || '';
 
@@ -71,6 +141,21 @@ export async function pushBackupToPrivateGist(
   }
 
   const content = await exportDatabaseToJson();
+  const contentHash = fastHash(content);
+  if (
+    !opts?.forceEvenIfUnchanged &&
+    targetGistId &&
+    lastPushedContentHash &&
+    contentHash === lastPushedContentHash
+  ) {
+    return {
+      gistId: targetGistId,
+      url: `https://gist.github.com/${targetGistId}`,
+      syncedAt: Date.now(),
+      skipped: true,
+    };
+  }
+
   const isUpdate = Boolean(targetGistId);
   const endpoint = isUpdate
     ? `https://api.github.com/gists/${targetGistId}`
@@ -94,10 +179,15 @@ export async function pushBackupToPrivateGist(
 
   if (!res.ok) {
     const errText = await res.text();
+    throwIfRateLimited(res, errText);
     throw new Error(`GitHub Gist push failed (${res.status}): ${errText.slice(0, 140)}`);
   }
 
+  const etag = res.headers.get('etag');
   const data = (await res.json()) as GistApiResponse;
+  if (etag) gistEtagCache.set(data.id, etag);
+  lastPushedContentHash = contentHash;
+
   const syncedAt = Date.now();
   const current = await ensureInitialData();
   await db.settings.put({
@@ -123,6 +213,7 @@ export async function pushBackupToPrivateGist(
 export async function pullBackupFromPrivateGist(
   token: string,
   gistId?: string,
+  prefetchedGist?: GistApiResponse,
 ): Promise<{
   gistId: string;
   projects: number;
@@ -141,19 +232,26 @@ export async function pullBackupFromPrivateGist(
     cleanId = discovered.gistId;
   }
 
-  const res = await fetch(`https://api.github.com/gists/${cleanId}`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${cleanToken}`,
-    },
-  });
+  let data = prefetchedGist;
+  if (!data) {
+    const res = await fetch(`https://api.github.com/gists/${cleanId}`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${cleanToken}`,
+      },
+    });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`GitHub Gist pull failed (${res.status}): ${errText.slice(0, 140)}`);
+    if (!res.ok) {
+      const errText = await res.text();
+      throwIfRateLimited(res, errText);
+      throw new Error(`GitHub Gist pull failed (${res.status}): ${errText.slice(0, 140)}`);
+    }
+
+    const etag = res.headers.get('etag');
+    data = (await res.json()) as GistApiResponse;
+    if (etag) gistEtagCache.set(cleanId, etag);
   }
 
-  const data = (await res.json()) as GistApiResponse;
   const file = data.files?.[BACKUP_FILENAME];
   let jsonText = file?.content;
   if (!jsonText && file?.raw_url) {
@@ -165,6 +263,7 @@ export async function pullBackupFromPrivateGist(
   }
 
   const summary = await importDatabaseFromJson(jsonText);
+  lastPushedContentHash = fastHash(await exportDatabaseToJson());
   const syncedAt = Date.now();
   const current = await ensureInitialData();
   await db.settings.put({
@@ -185,10 +284,9 @@ export async function pullBackupFromPrivateGist(
 
 /**
  * Smart bidirectional sync for PC <-> iPad:
+ * - Uses conditional ETag (`If-None-Match`) checks so 304 Not Modified responses cost ZERO GitHub API rate-limit quota.
+ * - Pushes directly in a single PATCH request when local changes are pending (never wastes an extra GET).
  * - Auto-discovers existing private Gist by filename if no Gist ID is stored on this device.
- * - Pulls automatically when the other device pushed newer edits and this device has no pending local edits.
- * - Pushes automatically when this device has pending local edits.
- * - Creates a new private Gist on the very first sync.
  */
 export async function smartSyncWithPrivateGist(options: {
   token: string;
@@ -231,17 +329,50 @@ export async function smartSyncWithPrivateGist(options: {
     };
   }
 
-  // Check remote Gist timestamp first
-  const metaRes = await fetch(`https://api.github.com/gists/${targetGistId}`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${cleanToken}`,
-    },
-  });
+  // If this device has local edits, push directly in ONE single PATCH call (saves 50% of API requests!)
+  if (options.hasLocalChanges) {
+    const pushed = await pushBackupToPrivateGist(cleanToken, targetGistId);
+    return {
+      action: pushed.skipped ? 'up_to_date' : 'pushed',
+      gistId: pushed.gistId,
+      remoteUpdatedAt: pushed.remoteUpdatedAt ?? options.lastRemoteGistUpdatedAt,
+      syncedAt: pushed.syncedAt,
+      message: pushed.skipped
+        ? 'Up to date with Private GitHub Gist.'
+        : 'Auto-backed up latest edits to Private GitHub Gist.',
+    };
+  }
+
+  // Otherwise check remote Gist with conditional ETag (`If-None-Match` -> 304 costs ZERO GitHub quota!)
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${cleanToken}`,
+  };
+  const cachedEtag = gistEtagCache.get(targetGistId);
+  if (cachedEtag) {
+    headers['If-None-Match'] = cachedEtag;
+  }
+
+  const metaRes = await fetch(`https://api.github.com/gists/${targetGistId}`, { headers });
+
+  if (metaRes.status === 304) {
+    return {
+      action: 'up_to_date',
+      gistId: targetGistId,
+      remoteUpdatedAt: options.lastRemoteGistUpdatedAt,
+      syncedAt: Date.now(),
+      message: 'Up to date with Private GitHub Gist.',
+    };
+  }
 
   if (!metaRes.ok) {
-    throw new Error(`Could not check Gist (${metaRes.status}).`);
+    const errText = await metaRes.text();
+    throwIfRateLimited(metaRes, errText);
+    throw new Error(`Could not check Gist (${metaRes.status}): ${errText.slice(0, 120)}`);
   }
+
+  const newEtag = metaRes.headers.get('etag');
+  if (newEtag) gistEtagCache.set(targetGistId, newEtag);
 
   const meta = (await metaRes.json()) as GistApiResponse;
   remoteUpdatedAt = meta.updated_at;
@@ -249,25 +380,15 @@ export async function smartSyncWithPrivateGist(options: {
     Boolean(remoteUpdatedAt) &&
     remoteUpdatedAt !== options.lastRemoteGistUpdatedAt;
 
-  if (remoteChanged && !options.hasLocalChanges) {
-    const pulled = await pullBackupFromPrivateGist(cleanToken, targetGistId);
+  if (remoteChanged) {
+    // Reuse the already-fetched Gist response instead of making a second GET request!
+    const pulled = await pullBackupFromPrivateGist(cleanToken, targetGistId, meta);
     return {
       action: 'pulled',
       gistId: pulled.gistId,
       remoteUpdatedAt: pulled.remoteUpdatedAt,
       syncedAt: Date.now(),
       message: `Synced newer edits from other device (${pulled.cabinets} cabinets).`,
-    };
-  }
-
-  if (options.hasLocalChanges) {
-    const pushed = await pushBackupToPrivateGist(cleanToken, targetGistId);
-    return {
-      action: 'pushed',
-      gistId: pushed.gistId,
-      remoteUpdatedAt: pushed.remoteUpdatedAt,
-      syncedAt: pushed.syncedAt,
-      message: 'Auto-backed up latest edits to Private GitHub Gist.',
     };
   }
 
