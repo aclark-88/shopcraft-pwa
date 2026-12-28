@@ -74,9 +74,14 @@ describe('Standard Kitchen Cabinet Library & Auto-Math Customizer', () => {
     const build = buildCabinet(cab, DEFAULT_SHOP_SPECS);
     const endStiles = build.parts.find((p) => p.id.includes('end-shaker-right-stiles'));
     const endPanel = build.parts.find((p) => p.id.includes('end-shaker-right-panel'));
+    const fauxRails = build.parts.find((p) => p.id.includes('faux-inset-base-rails'));
     expect(endStiles).toBeDefined();
     expect(endPanel).toBeDefined();
+    expect(fauxRails).toBeDefined();
     expect(endStiles!.length).toBe(768); // matches boxHeight
+    // Faux-Inset end panel width extends flush with closed doors: 610 + 19 + 2 = 631mm
+    const endFront = build.shakerFronts.find((f) => f.id === 'end-shaker-right')!;
+    expect(endFront.frontWidth).toBe(631);
   });
 });
 
@@ -91,7 +96,7 @@ describe('Kitchen Trim, Exposed End & Joinery Advisor', () => {
     // Should flag exposed screw/staple ends (e.g. right side of SB1, island ends of FN1, right side of APP1)
     const exposedJoinery = recs.filter((r) => r.kind === 'exposed_joinery_end');
     expect(exposedJoinery.length).toBeGreaterThan(0);
-    expect(exposedJoinery[0].quickFixes?.some((f) => f.label.includes('Shaker End Panel'))).toBe(true);
+    expect(exposedJoinery[0].quickFixes?.some((f) => f.label.includes('Shaker End'))).toBe(true);
 
     // Should also include crown molding, light rail, and continuous toe-kick skin recommendations
     expect(recs.some((r) => r.kind === 'crown_molding')).toBe(true);

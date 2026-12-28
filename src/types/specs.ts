@@ -160,6 +160,18 @@ export interface ShopSpecs {
   /** Configurable wall-offset/scribe allowance for natural stone ledgestone backsplash (15-25mm) */
   backsplashAllowance: number;
 
+  // --- Faux-Inset Illusion System (Frameless boxes framed flush with door faces) ---
+  /** Enable Faux-Inset trim geometry (fillers, end panels & top/bottom frame rails flush with closed doors) */
+  fauxInsetMode: boolean;
+  /** Door bumper standoff gap behind closed doors (default 2mm — flush depth = box + door + bumper) */
+  doorBumperGap: number;
+  /** Flush top rail height on uppers / crown starter (default 38mm / 1.5") */
+  fauxInsetUpperTopRailHeight: number;
+  /** Flush bottom light/frame rail height on uppers (default 38mm / 1.5") */
+  fauxInsetUpperBottomRailHeight: number;
+  /** Flush top/bottom framing rail height on base & tall units (default 22mm / 7/8") */
+  fauxInsetBaseRailHeight: number;
+
   // --- Blum Undermount Slide Engine ---
   /** Active Blum slide series */
   blumSlideSeries: BlumSlideSeries;
@@ -360,6 +372,13 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   toeKickDepth: 75,
   toeKickStyle: 'separate_ladder',
   backsplashAllowance: 20,
+
+  // Faux-Inset Illusion System (enabled by default for inset look on frameless 32mm boxes)
+  fauxInsetMode: true,
+  doorBumperGap: 2,
+  fauxInsetUpperTopRailHeight: 38,
+  fauxInsetUpperBottomRailHeight: 38,
+  fauxInsetBaseRailHeight: 22,
 
   // Blum slides
   blumSlideSeries: 'tandem_563h',

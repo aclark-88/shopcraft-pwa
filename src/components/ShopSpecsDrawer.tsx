@@ -668,11 +668,76 @@ export function ShopSpecsDrawer({
             </div>
           </section>
 
-          {/* Section 4: 32mm System, Reveals, Toe-Kick & Backsplash */}
+          {/* Section 4: 32mm System, Faux-Inset Illusion, Reveals, Toe-Kick & Backsplash */}
           <section className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              4. 32mm System, Reveals, Toe-Kick &amp; Backsplash
+              4. 32mm System, Faux-Inset Illusion, Reveals &amp; Toe-Kick
             </h3>
+
+            {/* Faux-Inset Illusion Card */}
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Faux-Inset Illusion Mode (Frameless with Inset Look)
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Pulls fillers, divider stiles, exposed end panels, and top/bottom framing rails flush (+{specs.shakerThickness + (specs.doorBumperGap ?? 2)}mm) with closed Shaker doors — inset look with full 32mm frameless Blum hardware.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(specs.fauxInsetMode)}
+                  onChange={(e) => onUpdateSpecs({ fauxInsetMode: e.target.checked })}
+                  className="h-5 w-5 shrink-0 accent-amber-500"
+                />
+              </label>
+
+              {specs.fauxInsetMode && (
+                <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 dark:border-slate-700/70 sm:grid-cols-2">
+                  <DimensionInput
+                    label="Door Bumper Standoff Gap"
+                    helper="Flush trim = box depth + door + bumper"
+                    valueMm={specs.doorBumperGap ?? 2}
+                    unit={specs.unit}
+                    minMm={0}
+                    maxMm={5}
+                    stepMm={0.5}
+                    onChangeMm={(v) => onUpdateSpecs({ doorBumperGap: v })}
+                  />
+                  <DimensionInput
+                    label="Base Top/Bottom Frame Rail Height"
+                    helper='Flush horizontal rail (e.g. 22mm / 7/8")'
+                    valueMm={specs.fauxInsetBaseRailHeight ?? 22}
+                    unit={specs.unit}
+                    minMm={0}
+                    maxMm={64}
+                    stepMm={2}
+                    onChangeMm={(v) => onUpdateSpecs({ fauxInsetBaseRailHeight: v })}
+                  />
+                  <DimensionInput
+                    label="Upper Top Frame / Crown Starter"
+                    valueMm={specs.fauxInsetUpperTopRailHeight ?? 38}
+                    unit={specs.unit}
+                    minMm={0}
+                    maxMm={90}
+                    stepMm={2}
+                    onChangeMm={(v) => onUpdateSpecs({ fauxInsetUpperTopRailHeight: v })}
+                  />
+                  <DimensionInput
+                    label="Upper Bottom Light / Frame Rail"
+                    helper="Forms inset bottom bar & hides LEDs"
+                    valueMm={specs.fauxInsetUpperBottomRailHeight ?? 38}
+                    unit={specs.unit}
+                    minMm={0}
+                    maxMm={75}
+                    stepMm={2}
+                    onChangeMm={(v) => onUpdateSpecs({ fauxInsetUpperBottomRailHeight: v })}
+                  />
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <DimensionInput
                 label="Door / Drawer Reveal Gap"

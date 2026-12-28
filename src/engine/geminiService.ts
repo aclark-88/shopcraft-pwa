@@ -254,6 +254,7 @@ ACTIVE MY SHOP SPECS (Canonical Metric mm):
 - Back construction: ${specs.backStyle === 'full_inset' ? `${specs.fullBackThickness}mm full-thickness inset` : `${specs.thinBackThickness}mm captured + ${specs.nailerStripWidth}mm nailers`}
 - Drawer boxes: ${specs.drawerBoxThickness}mm (1/2" maple) sides + ${specs.drawerBottomThickness}mm bottom
 - 5-Piece Shaker Doors & Fronts: Router table matched tenon & groove bit set (${specs.shakerThickness}mm stiles/rails × ${specs.shakerStileWidth}mm wide, ${specs.shakerPanelThickness}mm center panel, ${specs.shakerGrooveDepth}mm groove/tenon depth)
+- Aesthetic Style: ${specs.fauxInsetMode ? `FAUX-INSET ILLUSION on frameless 32mm boxes (fillers, 19mm/38mm divider stiles, exposed Shaker end panels, and top/bottom frame rails all sit flush +${specs.shakerThickness + (specs.doorBumperGap ?? 2)}mm with closed door faces so everything looks inset without face-frame construction)` : 'Standard European full-overlay frameless'}
 - Blum slides: ${specs.blumSlideSeries} (TIP-ON BLUMOTION: ${specs.tipOnBlumotion})
 - Reveals: ${specs.revealGap}mm (${specs.revealGap / 2}mm/side), max Blum 110° hinge overlay ${specs.maxHingeOverlay}mm
 - Toe-kick: ${specs.toeKickHeight}mm H × ${specs.toeKickDepth}mm D (${specs.toeKickStyle})

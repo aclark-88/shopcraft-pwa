@@ -453,220 +453,321 @@ export function Cabinet3DModel({
           </mesh>
         )}
 
-        {/* 3D Left Wall / Scribe Filler Strip (with return backing) */}
-        {leftFiller > 0 && (
-          <group>
-            <BoxPart
-              id={`${cabinet.id}-filler-left`}
-              pos={[
-                -W / 2 - leftFiller / 2 - ex * 0.65,
-                boxCenterY,
-                D / 2 + (hideDoors ? -specs.shakerThickness / 2 : specs.shakerThickness / 2),
-              ]}
-              size={[leftFiller, boxH, specs.shakerThickness]}
-              color={fillerColor}
-              edgeColor={edgeTint}
-              selected={selectedPartId === `${cabinet.id}-filler-left`}
-              onClick={makeClick(
-                `${cabinet.id}-filler-left`,
-                'Left Wall/Scribe Filler',
-                boxH,
-                leftFiller,
-                specs.shakerThickness,
-              )}
-            />
-            {/* Recessed filler return cleat */}
-            <BoxPart
-              id={`${cabinet.id}-filler-left-return`}
-              pos={[-W / 2 - leftFiller / 2 - ex * 0.65, boxCenterY, D / 2 - 42]}
-              size={[Math.max(4, leftFiller - 2), boxH - 4, 65]}
-              color={plyColor}
-              edgeColor={edgeTint}
-              selected={selectedPartId === `${cabinet.id}-filler-left`}
-              onClick={makeClick(
-                `${cabinet.id}-filler-left`,
-                'Left Wall/Scribe Filler',
-                boxH,
-                leftFiller,
-                specs.shakerThickness,
-              )}
-            />
-            {!isWall && (
-              <BoxPart
-                id={`${cabinet.id}-filler-left-tk`}
-                pos={[-W / 2 - leftFiller / 2, tkH / 2, D / 2 - specs.toeKickDepth - T / 2]}
-                size={[leftFiller, tkH, T]}
-                color={toeKickColor}
-                selected={false}
-                onClick={makeClick(
-                  `${cabinet.id}-filler-left`,
-                  'Left Wall/Scribe Filler',
-                  boxH,
-                  leftFiller,
-                  specs.shakerThickness,
-                )}
-              />
-            )}
-          </group>
-        )}
+        {/* 3D Left Wall / Scribe Filler / Faux-Inset Vertical Stile */}
+        {(() => {
+          const bumper = specs.doorBumperGap ?? 2;
+          const faux = Boolean(specs.fauxInsetMode);
+          const fillerZ = hideDoors
+            ? D / 2 - specs.shakerThickness / 2
+            : faux
+              ? D / 2 + bumper + specs.shakerThickness / 2
+              : D / 2 + specs.shakerThickness / 2;
+          const flushTrimColor = faux ? shakerFrameColor : fillerColor;
+          const endForwardExt = faux ? specs.shakerThickness + bumper : specs.shakerThickness;
+          const skinDepth = faux ? D + specs.shakerThickness + bumper : D;
+          const skinZShift = faux ? (specs.shakerThickness + bumper) / 2 : 0;
+          const railFrontZ = D / 2 + specs.shakerThickness / 2 + bumper + ex * 1.65;
+          const spanCenterX = (rightFiller - leftFiller) / 2;
+          const upperTopH = specs.fauxInsetUpperTopRailHeight ?? 38;
+          const upperBotH = specs.fauxInsetUpperBottomRailHeight ?? 38;
+          const baseRailH = specs.fauxInsetBaseRailHeight ?? 22;
 
-        {/* 3D Right Wall / Scribe Filler Strip (with return backing) */}
-        {rightFiller > 0 && (
-          <group>
-            <BoxPart
-              id={`${cabinet.id}-filler-right`}
-              pos={[
-                W / 2 + rightFiller / 2 + ex * 0.65,
-                boxCenterY,
-                D / 2 + (hideDoors ? -specs.shakerThickness / 2 : specs.shakerThickness / 2),
-              ]}
-              size={[rightFiller, boxH, specs.shakerThickness]}
-              color={fillerColor}
-              edgeColor={edgeTint}
-              selected={selectedPartId === `${cabinet.id}-filler-right`}
-              onClick={makeClick(
-                `${cabinet.id}-filler-right`,
-                'Right Wall/Scribe Filler',
-                boxH,
-                rightFiller,
-                specs.shakerThickness,
+          return (
+            <>
+              {leftFiller > 0 && (
+                <group>
+                  <BoxPart
+                    id={`${cabinet.id}-filler-left`}
+                    pos={[-W / 2 - leftFiller / 2 - ex * 0.65, boxCenterY, fillerZ]}
+                    size={[leftFiller, boxH, specs.shakerThickness]}
+                    color={flushTrimColor}
+                    edgeColor={edgeTint}
+                    selected={selectedPartId === `${cabinet.id}-filler-left`}
+                    onClick={makeClick(
+                      `${cabinet.id}-filler-left`,
+                      faux ? 'Left Flush Faux-Inset Stile / Scribe' : 'Left Wall/Scribe Filler',
+                      boxH,
+                      leftFiller,
+                      specs.shakerThickness,
+                    )}
+                  />
+                  {/* Recessed filler return cleat */}
+                  <BoxPart
+                    id={`${cabinet.id}-filler-left-return`}
+                    pos={[-W / 2 - leftFiller / 2 - ex * 0.65, boxCenterY, D / 2 - 42]}
+                    size={[Math.max(4, leftFiller - 2), boxH - 4, 65]}
+                    color={plyColor}
+                    edgeColor={edgeTint}
+                    selected={selectedPartId === `${cabinet.id}-filler-left`}
+                    onClick={makeClick(
+                      `${cabinet.id}-filler-left`,
+                      'Left Wall/Scribe Filler',
+                      boxH,
+                      leftFiller,
+                      specs.shakerThickness,
+                    )}
+                  />
+                  {!isWall && (
+                    <BoxPart
+                      id={`${cabinet.id}-filler-left-tk`}
+                      pos={[-W / 2 - leftFiller / 2, tkH / 2, D / 2 - specs.toeKickDepth - T / 2]}
+                      size={[leftFiller, tkH, T]}
+                      color={toeKickColor}
+                      selected={false}
+                      onClick={makeClick(
+                        `${cabinet.id}-filler-left`,
+                        'Left Wall/Scribe Filler',
+                        boxH,
+                        leftFiller,
+                        specs.shakerThickness,
+                      )}
+                    />
+                  )}
+                </group>
               )}
-            />
-            <BoxPart
-              id={`${cabinet.id}-filler-right-return`}
-              pos={[W / 2 + rightFiller / 2 + ex * 0.65, boxCenterY, D / 2 - 42]}
-              size={[Math.max(4, rightFiller - 2), boxH - 4, 65]}
-              color={plyColor}
-              edgeColor={edgeTint}
-              selected={selectedPartId === `${cabinet.id}-filler-right`}
-              onClick={makeClick(
-                `${cabinet.id}-filler-right`,
-                'Right Wall/Scribe Filler',
-                boxH,
-                rightFiller,
-                specs.shakerThickness,
-              )}
-            />
-            {!isWall && (
-              <BoxPart
-                id={`${cabinet.id}-filler-right-tk`}
-                pos={[W / 2 + rightFiller / 2, tkH / 2, D / 2 - specs.toeKickDepth - T / 2]}
-                size={[rightFiller, tkH, T]}
-                color={toeKickColor}
-                selected={false}
-                onClick={makeClick(
-                  `${cabinet.id}-filler-right`,
-                  'Right Wall/Scribe Filler',
-                  boxH,
-                  rightFiller,
-                  specs.shakerThickness,
-                )}
-              />
-            )}
-          </group>
-        )}
 
-        {/* 3D Applied Decorative Shaker End Panels & 1/4" Veneer Skins (Left / Right Exposed Gables) */}
-        {cabinet.leftEndTreatment === 'applied_shaker_panel' && (
-          <group
-            position={[
-              (-W / 2 - specs.shakerThickness / 2 - ex * 1.35) * S,
-              0,
-              (specs.shakerThickness / 2) * S,
-            ]}
-            rotation={[0, -Math.PI / 2, 0]}
-          >
-            <ShakerPanel3D
-              idPrefix={`${cabinet.id}-end-shaker-left-stiles`}
-              centerX={0}
-              centerY={boxCenterY}
-              centerZ={0}
-              width={D + specs.shakerThickness}
-              height={boxH}
-              thickness={specs.shakerThickness}
-              stileWidth={specs.shakerStileWidth}
-              railWidth={specs.shakerRailWidth}
-              panelThickness={specs.shakerPanelThickness}
-              colorFrame={shakerFrameColor}
-              colorPanel={shakerPanelColor}
-              selectedPartId={selectedPartId}
-              onSelect={makeClick(
-                `${cabinet.id}-end-shaker-left-stiles`,
-                'Left Decorative Shaker End Panel',
-                boxH,
-                D + specs.shakerThickness,
-                specs.shakerThickness,
+              {rightFiller > 0 && (
+                <group>
+                  <BoxPart
+                    id={`${cabinet.id}-filler-right`}
+                    pos={[W / 2 + rightFiller / 2 + ex * 0.65, boxCenterY, fillerZ]}
+                    size={[rightFiller, boxH, specs.shakerThickness]}
+                    color={flushTrimColor}
+                    edgeColor={edgeTint}
+                    selected={selectedPartId === `${cabinet.id}-filler-right`}
+                    onClick={makeClick(
+                      `${cabinet.id}-filler-right`,
+                      faux ? 'Right Flush Faux-Inset Stile / Scribe' : 'Right Wall/Scribe Filler',
+                      boxH,
+                      rightFiller,
+                      specs.shakerThickness,
+                    )}
+                  />
+                  <BoxPart
+                    id={`${cabinet.id}-filler-right-return`}
+                    pos={[W / 2 + rightFiller / 2 + ex * 0.65, boxCenterY, D / 2 - 42]}
+                    size={[Math.max(4, rightFiller - 2), boxH - 4, 65]}
+                    color={plyColor}
+                    edgeColor={edgeTint}
+                    selected={selectedPartId === `${cabinet.id}-filler-right`}
+                    onClick={makeClick(
+                      `${cabinet.id}-filler-right`,
+                      'Right Wall/Scribe Filler',
+                      boxH,
+                      rightFiller,
+                      specs.shakerThickness,
+                    )}
+                  />
+                  {!isWall && (
+                    <BoxPart
+                      id={`${cabinet.id}-filler-right-tk`}
+                      pos={[W / 2 + rightFiller / 2, tkH / 2, D / 2 - specs.toeKickDepth - T / 2]}
+                      size={[rightFiller, tkH, T]}
+                      color={toeKickColor}
+                      selected={false}
+                      onClick={makeClick(
+                        `${cabinet.id}-filler-right`,
+                        'Right Wall/Scribe Filler',
+                        boxH,
+                        rightFiller,
+                        specs.shakerThickness,
+                      )}
+                    />
+                  )}
+                </group>
               )}
-            />
-          </group>
-        )}
-        {cabinet.leftEndTreatment === 'veneer_skin' && (
-          <BoxPart
-            id={`${cabinet.id}-end-skin-left`}
-            pos={[-W / 2 - specs.shakerPanelThickness / 2 - ex * 1.25, boxCenterY, 0]}
-            size={[specs.shakerPanelThickness, boxH, D]}
-            color={shakerPanelColor}
-            edgeColor={edgeTint}
-            selected={selectedPartId === `${cabinet.id}-end-skin-left`}
-            onClick={makeClick(
-              `${cabinet.id}-end-skin-left`,
-              'Left 1/4" Finished Veneer Skin',
-              boxH,
-              D,
-              specs.shakerPanelThickness,
-            )}
-          />
-        )}
-        {cabinet.rightEndTreatment === 'applied_shaker_panel' && (
-          <group
-            position={[
-              (W / 2 + specs.shakerThickness / 2 + ex * 1.35) * S,
-              0,
-              (specs.shakerThickness / 2) * S,
-            ]}
-            rotation={[0, Math.PI / 2, 0]}
-          >
-            <ShakerPanel3D
-              idPrefix={`${cabinet.id}-end-shaker-right-stiles`}
-              centerX={0}
-              centerY={boxCenterY}
-              centerZ={0}
-              width={D + specs.shakerThickness}
-              height={boxH}
-              thickness={specs.shakerThickness}
-              stileWidth={specs.shakerStileWidth}
-              railWidth={specs.shakerRailWidth}
-              panelThickness={specs.shakerPanelThickness}
-              colorFrame={shakerFrameColor}
-              colorPanel={shakerPanelColor}
-              selectedPartId={selectedPartId}
-              onSelect={makeClick(
-                `${cabinet.id}-end-shaker-right-stiles`,
-                'Right Decorative Shaker End Panel',
-                boxH,
-                D + specs.shakerThickness,
-                specs.shakerThickness,
+
+              {/* Faux-Inset Horizontal Flush Frame Rails (enclose frameless doors in a crisp 4-sided inset frame) */}
+              {faux && !hideDoors && isWall && (
+                <group>
+                  {upperTopH > 0 && (
+                    <BoxPart
+                      id={`${cabinet.id}-faux-inset-top-rail`}
+                      pos={[spanCenterX, boxBottomY + boxH + upperTopH / 2, railFrontZ]}
+                      size={[totalSpanW, upperTopH, specs.shakerThickness]}
+                      color={shakerFrameColor}
+                      edgeColor={edgeTint}
+                      selected={selectedPartId === `${cabinet.id}-faux-inset-top-rail`}
+                      onClick={makeClick(
+                        `${cabinet.id}-faux-inset-top-rail`,
+                        'Faux-Inset Flush Top Frame / Crown Starter Rail',
+                        totalSpanW,
+                        upperTopH,
+                        specs.shakerThickness,
+                      )}
+                    />
+                  )}
+                  {upperBotH > 0 && (
+                    <BoxPart
+                      id={`${cabinet.id}-faux-inset-bottom-rail`}
+                      pos={[spanCenterX, boxBottomY - upperBotH / 2, railFrontZ]}
+                      size={[totalSpanW, upperBotH, specs.shakerThickness]}
+                      color={shakerFrameColor}
+                      edgeColor={edgeTint}
+                      selected={selectedPartId === `${cabinet.id}-faux-inset-bottom-rail`}
+                      onClick={makeClick(
+                        `${cabinet.id}-faux-inset-bottom-rail`,
+                        'Faux-Inset Flush Bottom Light / Frame Rail',
+                        totalSpanW,
+                        upperBotH,
+                        specs.shakerThickness,
+                      )}
+                    />
+                  )}
+                </group>
               )}
-            />
-          </group>
-        )}
-        {cabinet.rightEndTreatment === 'veneer_skin' && (
-          <BoxPart
-            id={`${cabinet.id}-end-skin-right`}
-            pos={[W / 2 + specs.shakerPanelThickness / 2 + ex * 1.25, boxCenterY, 0]}
-            size={[specs.shakerPanelThickness, boxH, D]}
-            color={shakerPanelColor}
-            edgeColor={edgeTint}
-            selected={selectedPartId === `${cabinet.id}-end-skin-right`}
-            onClick={makeClick(
-              `${cabinet.id}-end-skin-right`,
-              'Right 1/4" Finished Veneer Skin',
-              boxH,
-              D,
-              specs.shakerPanelThickness,
-            )}
-          />
-        )}
+
+              {faux && !hideDoors && !isWall && baseRailH > 0 && (
+                <group>
+                  {/* Flush Bottom Frame Valance Rail (just above recessed toe-kick) */}
+                  <BoxPart
+                    id={`${cabinet.id}-faux-inset-base-rails`}
+                    pos={[spanCenterX, boxBottomY - baseRailH / 2, railFrontZ]}
+                    size={[totalSpanW, baseRailH, specs.shakerThickness]}
+                    color={shakerFrameColor}
+                    edgeColor={edgeTint}
+                    selected={selectedPartId === `${cabinet.id}-faux-inset-base-rails`}
+                    onClick={makeClick(
+                      `${cabinet.id}-faux-inset-base-rails`,
+                      'Faux-Inset Flush Bottom Frame Valance Rail',
+                      totalSpanW,
+                      baseRailH,
+                      specs.shakerThickness,
+                    )}
+                  />
+                  {/* Flush Top Counter Sub-Rail on base units */}
+                  {cabinet.type !== 'tall' && cabinet.type !== 'appliance_cabinet' && (
+                    <BoxPart
+                      id={`${cabinet.id}-faux-inset-base-rails-top`}
+                      pos={[spanCenterX, boxBottomY + boxH + baseRailH / 2, railFrontZ]}
+                      size={[totalSpanW, baseRailH, specs.shakerThickness]}
+                      color={shakerFrameColor}
+                      edgeColor={edgeTint}
+                      selected={selectedPartId === `${cabinet.id}-faux-inset-base-rails`}
+                      onClick={makeClick(
+                        `${cabinet.id}-faux-inset-base-rails`,
+                        'Faux-Inset Flush Top Frame Sub-Rail',
+                        totalSpanW,
+                        baseRailH,
+                        specs.shakerThickness,
+                      )}
+                    />
+                  )}
+                </group>
+              )}
+
+              {/* 3D Applied Decorative Shaker End Panels & 1/4" Veneer Skins (Pulled flush with closed doors!) */}
+              {cabinet.leftEndTreatment === 'applied_shaker_panel' && (
+                <group
+                  position={[
+                    (-W / 2 - specs.shakerThickness / 2 - ex * 1.35) * S,
+                    0,
+                    (endForwardExt / 2) * S,
+                  ]}
+                  rotation={[0, -Math.PI / 2, 0]}
+                >
+                  <ShakerPanel3D
+                    idPrefix={`${cabinet.id}-end-shaker-left-stiles`}
+                    centerX={0}
+                    centerY={boxCenterY}
+                    centerZ={0}
+                    width={D + endForwardExt}
+                    height={boxH}
+                    thickness={specs.shakerThickness}
+                    stileWidth={specs.shakerStileWidth}
+                    railWidth={specs.shakerRailWidth}
+                    panelThickness={specs.shakerPanelThickness}
+                    colorFrame={shakerFrameColor}
+                    colorPanel={shakerPanelColor}
+                    selectedPartId={selectedPartId}
+                    onSelect={makeClick(
+                      `${cabinet.id}-end-shaker-left-stiles`,
+                      'Left Decorative Shaker End Panel',
+                      boxH,
+                      D + endForwardExt,
+                      specs.shakerThickness,
+                    )}
+                  />
+                </group>
+              )}
+              {cabinet.leftEndTreatment === 'veneer_skin' && (
+                <BoxPart
+                  id={`${cabinet.id}-end-skin-left`}
+                  pos={[
+                    -W / 2 - specs.shakerPanelThickness / 2 - ex * 1.25,
+                    boxCenterY,
+                    skinZShift,
+                  ]}
+                  size={[specs.shakerPanelThickness, boxH, skinDepth]}
+                  color={shakerPanelColor}
+                  edgeColor={edgeTint}
+                  selected={selectedPartId === `${cabinet.id}-end-skin-left`}
+                  onClick={makeClick(
+                    `${cabinet.id}-end-skin-left`,
+                    'Left 1/4" Finished Veneer Skin',
+                    boxH,
+                    skinDepth,
+                    specs.shakerPanelThickness,
+                  )}
+                />
+              )}
+              {cabinet.rightEndTreatment === 'applied_shaker_panel' && (
+                <group
+                  position={[
+                    (W / 2 + specs.shakerThickness / 2 + ex * 1.35) * S,
+                    0,
+                    (endForwardExt / 2) * S,
+                  ]}
+                  rotation={[0, Math.PI / 2, 0]}
+                >
+                  <ShakerPanel3D
+                    idPrefix={`${cabinet.id}-end-shaker-right-stiles`}
+                    centerX={0}
+                    centerY={boxCenterY}
+                    centerZ={0}
+                    width={D + endForwardExt}
+                    height={boxH}
+                    thickness={specs.shakerThickness}
+                    stileWidth={specs.shakerStileWidth}
+                    railWidth={specs.shakerRailWidth}
+                    panelThickness={specs.shakerPanelThickness}
+                    colorFrame={shakerFrameColor}
+                    colorPanel={shakerPanelColor}
+                    selectedPartId={selectedPartId}
+                    onSelect={makeClick(
+                      `${cabinet.id}-end-shaker-right-stiles`,
+                      'Right Decorative Shaker End Panel',
+                      boxH,
+                      D + endForwardExt,
+                      specs.shakerThickness,
+                    )}
+                  />
+                </group>
+              )}
+              {cabinet.rightEndTreatment === 'veneer_skin' && (
+                <BoxPart
+                  id={`${cabinet.id}-end-skin-right`}
+                  pos={[
+                    W / 2 + specs.shakerPanelThickness / 2 + ex * 1.25,
+                    boxCenterY,
+                    skinZShift,
+                  ]}
+                  size={[specs.shakerPanelThickness, boxH, skinDepth]}
+                  color={shakerPanelColor}
+                  edgeColor={edgeTint}
+                  selected={selectedPartId === `${cabinet.id}-end-skin-right`}
+                  onClick={makeClick(
+                    `${cabinet.id}-end-skin-right`,
+                    'Right 1/4" Finished Veneer Skin',
+                    boxH,
+                    skinDepth,
+                    specs.shakerPanelThickness,
+                  )}
+                />
+              )}
+            </>
+          );
+        })()}
 
       {/* Toe-Kick Ladder Base */}
       {!isWall && (

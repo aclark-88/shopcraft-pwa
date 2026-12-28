@@ -159,15 +159,16 @@ export function analyzeRoomTrimAndEnds(
               reason: isScrewJoinery
                 ? `${cab.label} is set to Screws & Crown Staples with an open ${side} end — screw heads and raw plywood plies will be visible to the room.`
                 : `In frameless cabinetry, open end gables show raw carcass sides unless covered with a decorative panel, veneer skin, or finished veneer gable.`,
-              recommendation:
-                'Apply a matching 3/4" Decorative Shaker End Panel (screwed from inside to hide all fasteners and match your doors), apply a 1/4" veneer skin, or switch this box to concealed Lamello Zeta P2 / Domino joinery.',
+              recommendation: specs.fauxInsetMode
+                ? `For the Faux-Inset illusion, apply a matching 3/4" Decorative Shaker End Panel cut +${roundMm(specs.shakerThickness + (specs.doorBumperGap ?? 2))}mm deeper than the box so its front edge sits dead-flush with closed doors (screwed from inside to hide fasteners).`
+                : 'Apply a matching 3/4" Decorative Shaker End Panel (screwed from inside to hide all fasteners and match your doors), apply a 1/4" veneer skin, or switch this box to concealed Lamello Zeta P2 / Domino joinery.',
               quickFixes: [
                 {
-                  label: '+ Shaker End Panel',
+                  label: specs.fauxInsetMode ? '+ Flush Shaker End' : '+ Shaker End Panel',
                   patch: { [sideProp]: 'applied_shaker_panel' as ExposedEndTreatment },
                 },
                 {
-                  label: '+ 1/4" Veneer Skin',
+                  label: specs.fauxInsetMode ? '+ Flush 1/4" Skin' : '+ 1/4" Veneer Skin',
                   patch: { [sideProp]: 'veneer_skin' as ExposedEndTreatment },
                 },
                 ...(isScrewJoinery
@@ -265,6 +266,20 @@ export function analyzeRoomTrimAndEnds(
           : '.'
       }`,
       estimatedLinearMm: roundMm(totalToeKickSkinMm * 1.15),
+    });
+  }
+
+  // 6. Faux-Inset Hinge & Divider Stile Guidance (when Faux-Inset Mode is ON)
+  if (specs.fauxInsetMode) {
+    const pullForward = roundMm(specs.shakerThickness + (specs.doorBumperGap ?? 2));
+    recs.push({
+      id: `faux-inset-guide-${room.id}`,
+      severity: 'info',
+      kind: 'exposed_end_panel',
+      title: `Faux-Inset Illusion Active (+${pullForward}mm Flush Trim & Blum Swing Clearance)`,
+      reason:
+        'All fillers, divider stiles, top/bottom frame rails, and exposed end panels are sized to pull forward flush with your closed Shaker doors — creating a seamless inset face-frame look on 32mm frameless boxes.',
+      recommendation: `Hold a uniform ${specs.revealGap}mm reveal between hinged door edges and flush vertical stiles/end panels (or use Blum 110° Thick-Door / 155° Zero-Protrusion hinges on tall/pull-out boxes). Tip: add a 19mm (3/4") flush divider stile flanking ranges, sinks, or coffee columns for authentic face-frame rhythm.`,
     });
   }
 

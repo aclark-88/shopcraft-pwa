@@ -586,6 +586,7 @@ export function App() {
             cabinets={activeRoomCabinets}
             specs={specs}
             forcedMode={activeTab === 'elevations' ? 'elevations' : '3d'}
+            onUpdateSpecs={(patch) => void handleUpdateSpecs(patch)}
             onSendClayToRender={(png) => {
               setAttachedClayPng(png);
               setActiveTab('ai');

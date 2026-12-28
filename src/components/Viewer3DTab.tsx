@@ -58,6 +58,7 @@ interface Viewer3DTabProps {
   cabinets: Cabinet[];
   specs: ShopSpecs;
   forcedMode?: '3d' | 'elevations';
+  onUpdateSpecs?: (patch: Partial<ShopSpecs>) => void;
   onSendClayToRender: (pngDataUrl: string) => void;
 }
 
@@ -242,6 +243,7 @@ export function Viewer3DTab({
   cabinets,
   specs,
   forcedMode = '3d',
+  onUpdateSpecs,
   onSendClayToRender,
 }: Viewer3DTabProps) {
   const [selectedCabinetId, setSelectedCabinetId] = useState<string | null>(
@@ -967,6 +969,19 @@ export function Viewer3DTab({
 
               <button
                 type="button"
+                onClick={() => onUpdateSpecs?.({ fauxInsetMode: !specs.fauxInsetMode })}
+                title="Toggle Faux-Inset flush trim rails, flush fillers & flush end panels"
+                className={`min-h-9 rounded border px-3 text-xs font-semibold shadow-2xs transition ${
+                  specs.fauxInsetMode
+                    ? 'border-zinc-900 bg-zinc-900 text-white'
+                    : 'border-zinc-300 bg-white/95 text-zinc-800 hover:border-zinc-500'
+                }`}
+              >
+                Faux-Inset
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setClayMode((v) => !v)}
                 className={`min-h-9 rounded border px-3 text-xs font-semibold shadow-2xs transition ${
                   clayMode
@@ -1103,7 +1118,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.fauxInsetBaseRailHeight}-${specs.fauxInsetUpperTopRailHeight}-${specs.fauxInsetUpperBottomRailHeight}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -1720,17 +1735,31 @@ export function Viewer3DTab({
                 <div className="flex flex-wrap gap-1">
                   <button
                     type="button"
+                    onClick={() => void updateSelectedCabinet({ leftFillerWidth: 19 })}
+                    className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                  >
+                    +19mm (3/4&quot;) Stile L
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void updateSelectedCabinet({ rightFillerWidth: 19 })}
+                    className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                  >
+                    +19mm (3/4&quot;) Stile R
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void updateSelectedCabinet({ leftFillerWidth: 38 })}
                     className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                   >
-                    +38mm Left
+                    +38mm Wall L
                   </button>
                   <button
                     type="button"
                     onClick={() => void updateSelectedCabinet({ rightFillerWidth: 38 })}
                     className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                   >
-                    +38mm Right
+                    +38mm Wall R
                   </button>
                   <button
                     type="button"

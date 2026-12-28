@@ -261,15 +261,29 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   let shelfPinsCount = 0;
   let joineryJoints = 0;
 
-  // --- Shared Filler Strips (if configured on any cabinet type) ---
+  // --- Shared Filler Strips, Exposed End Panels & Faux-Inset Framing Rails ---
+  const fauxFlushDepth = roundMm(
+    cabinet.depth + specs.shakerThickness + (specs.doorBumperGap ?? 2),
+  );
+  const fauxPullForwardMm = roundMm(specs.shakerThickness + (specs.doorBumperGap ?? 2));
+  const totalSpanWithFillers = roundMm(
+    cabinet.width + (cabinet.leftFillerWidth ?? 0) + (cabinet.rightFillerWidth ?? 0),
+  );
+
   const addFillers = (fillerHeight: number) => {
+    const fillerNote = specs.fauxInsetMode
+      ? `Faux-Inset flush mount: pull forward +${fauxPullForwardMm}mm flush with closed door faces (mount to recessed cleat; hold ${specs.revealGap}mm reveal to door edge for Blum 110° hinge swing)`
+      : 'Scribe to wall on site';
+
     if (cabinet.leftFillerWidth && cabinet.leftFillerWidth > 0) {
       parts.push(
         makePart({
           id: `${cabinet.id}-filler-left`,
           cabinetId: cabinet.id,
           cabinetLabel: cabinet.label,
-          name: 'Left Wall/Scribe Filler',
+          name: specs.fauxInsetMode
+            ? 'Left Flush Faux-Inset Stile / Scribe Filler'
+            : 'Left Wall/Scribe Filler',
           category: 'filler_panel',
           materialGroup: 'shaker_frame_hardwood',
           materialLabel: `Filler / Scribe Stock (${specs.shakerThickness}mm)`,
@@ -278,8 +292,8 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
           thickness: specs.shakerThickness,
           quantity: 1,
           grainLocked: true,
-          millingNotes: ['Scribe to wall on site'],
-          finishTags: [],
+          millingNotes: [fillerNote],
+          finishTags: specs.fauxInsetMode ? ['Faux-Inset Flush Trim'] : [],
         }),
       );
     }
@@ -289,7 +303,9 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
           id: `${cabinet.id}-filler-right`,
           cabinetId: cabinet.id,
           cabinetLabel: cabinet.label,
-          name: 'Right Wall/Scribe Filler',
+          name: specs.fauxInsetMode
+            ? 'Right Flush Faux-Inset Stile / Scribe Filler'
+            : 'Right Wall/Scribe Filler',
           category: 'filler_panel',
           materialGroup: 'shaker_frame_hardwood',
           materialLabel: `Filler / Scribe Stock (${specs.shakerThickness}mm)`,
@@ -298,10 +314,89 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
           thickness: specs.shakerThickness,
           quantity: 1,
           grainLocked: true,
-          millingNotes: ['Scribe to wall on site'],
-          finishTags: [],
+          millingNotes: [fillerNote],
+          finishTags: specs.fauxInsetMode ? ['Faux-Inset Flush Trim'] : [],
         }),
       );
+    }
+
+    // Faux-Inset Horizontal Flush Frame Rails (creates 4-sided inset face-frame illusion!)
+    if (specs.fauxInsetMode && cabinet.type !== 'undercounter_appliance_opening') {
+      if (cabinet.type === 'wall') {
+        const topRailH = specs.fauxInsetUpperTopRailHeight ?? 38;
+        const botRailH = specs.fauxInsetUpperBottomRailHeight ?? 38;
+        if (topRailH > 0) {
+          parts.push(
+            makePart({
+              id: `${cabinet.id}-faux-inset-top-rail`,
+              cabinetId: cabinet.id,
+              cabinetLabel: cabinet.label,
+              name: 'Faux-Inset Flush Top Frame / Crown Starter Rail',
+              category: 'filler_panel',
+              materialGroup: 'shaker_frame_hardwood',
+              materialLabel: `Faux-Inset Hardwood Trim (${specs.shakerThickness}mm)`,
+              length: totalSpanWithFillers,
+              width: topRailH,
+              thickness: specs.shakerThickness,
+              quantity: 1,
+              grainLocked: true,
+              millingNotes: [
+                `Mount flush with closed door faces (+${fauxPullForwardMm}mm forward of carcass) to form top inset frame bar & crown nailer`,
+              ],
+              finishTags: ['Faux-Inset Flush Trim'],
+            }),
+          );
+        }
+        if (botRailH > 0) {
+          parts.push(
+            makePart({
+              id: `${cabinet.id}-faux-inset-bottom-rail`,
+              cabinetId: cabinet.id,
+              cabinetLabel: cabinet.label,
+              name: 'Faux-Inset Flush Bottom Light / Frame Rail',
+              category: 'filler_panel',
+              materialGroup: 'shaker_frame_hardwood',
+              materialLabel: `Faux-Inset Hardwood Trim (${specs.shakerThickness}mm)`,
+              length: totalSpanWithFillers,
+              width: botRailH,
+              thickness: specs.shakerThickness,
+              quantity: 1,
+              grainLocked: true,
+              millingNotes: [
+                `Mount flush with closed door faces (+${fauxPullForwardMm}mm) — creates bottom inset frame bar & conceals LED strip lighting`,
+              ],
+              finishTags: ['Faux-Inset Flush Trim'],
+            }),
+          );
+        }
+      } else {
+        const baseRailH = specs.fauxInsetBaseRailHeight ?? 22;
+        if (baseRailH > 0) {
+          parts.push(
+            makePart({
+              id: `${cabinet.id}-faux-inset-base-rails`,
+              cabinetId: cabinet.id,
+              cabinetLabel: cabinet.label,
+              name:
+                cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet'
+                  ? 'Faux-Inset Flush Bottom Frame Valance Rail'
+                  : 'Faux-Inset Flush Top & Bottom Frame Rails',
+              category: 'filler_panel',
+              materialGroup: 'shaker_frame_hardwood',
+              materialLabel: `Faux-Inset Hardwood Trim (${specs.shakerThickness}mm)`,
+              length: totalSpanWithFillers,
+              width: baseRailH,
+              thickness: specs.shakerThickness,
+              quantity: cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet' ? 1 : 2,
+              grainLocked: true,
+              millingNotes: [
+                `Flush with closed door/drawer faces (+${fauxPullForwardMm}mm) — encloses frameless fronts in a crisp inset shadow frame`,
+              ],
+              finishTags: ['Faux-Inset Flush Trim'],
+            }),
+          );
+        }
+      }
     }
 
     // Applied Exposed End Treatments (Decorative 5-Piece Shaker End Panel or 1/4" Veneer Skin)
@@ -312,8 +407,10 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       if (!treatment || treatment === 'raw' || treatment === 'finished_veneer') return;
       const sideTitle = side === 'left' ? 'Left' : 'Right';
       if (treatment === 'applied_shaker_panel') {
-        // Applied 3/4" Shaker End Panel extends flush with front of doors (depth + door thickness)
-        const panelDepthWidth = roundMm(cabinet.depth + specs.shakerThickness);
+        // Extends dead-flush with closed doors (box depth + door thickness + bumper gap)
+        const panelDepthWidth = specs.fauxInsetMode
+          ? fauxFlushDepth
+          : roundMm(cabinet.depth + specs.shakerThickness);
         const endCalc = calculateShakerFront({
           id: `end-shaker-${side}`,
           label: `${sideTitle} Decorative Shaker End Panel`,
@@ -325,6 +422,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         shakerFronts.push(endCalc);
         appendShakerParts(parts, cabinet, endCalc, specs, 1);
       } else if (treatment === 'veneer_skin') {
+        const skinDepth = specs.fauxInsetMode ? fauxFlushDepth : cabinet.depth;
         parts.push(
           makePart({
             id: `${cabinet.id}-end-skin-${side}`,
@@ -335,12 +433,14 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
             materialGroup: 'shaker_panel',
             materialLabel: `1/4" Matching Veneer Ply (${specs.shakerPanelThickness}mm)`,
             length: fillerHeight,
-            width: cabinet.depth,
+            width: skinDepth,
             thickness: specs.shakerPanelThickness,
             quantity: 1,
             grainLocked: true,
             millingNotes: [
-              'Glue & pin-nail flush over exposed carcass side to conceal screws/staples',
+              specs.fauxInsetMode
+                ? `Cut flush to closed door face (${skinDepth}mm deep) over exposed carcass side to create faux-inset frame edge & hide fasteners`
+                : 'Glue & pin-nail flush over exposed carcass side to conceal screws/staples',
             ],
             finishTags: ['Finished Exposed End'],
           }),
