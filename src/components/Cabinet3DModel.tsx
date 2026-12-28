@@ -27,6 +27,10 @@ interface Cabinet3DModelProps {
   rotationY?: number;
   /** True when this cabinet overlaps another cabinet on the same wall */
   isColliding?: boolean;
+  /** True while this cabinet is actively picked up via long-press / drag mode */
+  isDragging?: boolean;
+  /** True when another dragged cabinet is hovering this cabinet to swap places */
+  isSwapTarget?: boolean;
   selected: boolean;
   selectedPartId: string | null;
   hideDoors: boolean;
@@ -34,6 +38,7 @@ interface Cabinet3DModelProps {
   clayMode: boolean;
   onSelectCabinet: (cabinetId: string) => void;
   onSelectPart: (info: SelectedPartInfo) => void;
+  onPointerDownCabinet?: (cabinetId: string, e: ThreeEvent<PointerEvent>) => void;
 }
 
 const S = 0.001; // mm -> meters
@@ -192,6 +197,8 @@ export function Cabinet3DModel({
   worldZMm = 0,
   rotationY = 0,
   isColliding = false,
+  isDragging = false,
+  isSwapTarget = false,
   selected,
   selectedPartId,
   hideDoors,
@@ -199,6 +206,7 @@ export function Cabinet3DModel({
   clayMode,
   onSelectCabinet,
   onSelectPart,
+  onPointerDownCabinet,
 }: Cabinet3DModelProps) {
   const { cabinet } = build;
   const T = specs.carcassThickness;
@@ -209,34 +217,71 @@ export function Cabinet3DModel({
   const rightFiller = cabinet.rightFillerWidth ?? 0;
   const totalSpanW = W + leftFiller + rightFiller;
   const ex = exploded ? 95 : 0;
+  const dragLiftY = isDragging ? 22 : 0;
 
   // Architectural Studio Color Palette (Warm Rift White Oak / Birch CAD Look vs Pure Clay)
-  const plyColor = isColliding ? '#fecaca' : clayMode ? '#f1f0ec' : '#dfc8a4';
-  const backColor = isColliding ? '#fca5a5' : clayMode ? '#e5e3dd' : '#d2b78e';
+  const plyColor = isColliding
+    ? '#fecaca'
+    : isSwapTarget
+      ? '#fde68a'
+      : isDragging
+        ? '#bbf7d0'
+        : clayMode
+          ? '#f1f0ec'
+          : '#dfc8a4';
+  const backColor = isColliding
+    ? '#fca5a5'
+    : isSwapTarget
+      ? '#fcd34d'
+      : clayMode
+        ? '#e5e3dd'
+        : '#d2b78e';
   const mapleColor = clayMode ? '#f7f6f2' : '#ecd9b9';
   const mapleBottomColor = clayMode ? '#e9e7e1' : '#dec59c';
   const shakerFrameColor = isColliding
     ? '#fca5a5'
-    : clayMode
-      ? '#faf9f7'
-      : selected
-        ? '#c4a476'
-        : '#d5ba92';
+    : isSwapTarget
+      ? '#fbbf24'
+      : isDragging
+        ? '#86efac'
+        : clayMode
+          ? '#faf9f7'
+          : selected
+            ? '#c4a476'
+            : '#d5ba92';
   const shakerPanelColor = isColliding
     ? '#f87171'
-    : clayMode
-      ? '#eceae4'
-      : selected
-        ? '#b89668'
-        : '#c8ab80';
+    : isSwapTarget
+      ? '#f59e0b'
+      : isDragging
+        ? '#4ade80'
+        : clayMode
+          ? '#eceae4'
+          : selected
+            ? '#b89668'
+            : '#c8ab80';
   const fillerColor = isColliding
     ? '#ef4444'
-    : clayMode
-      ? '#e4e2dc'
-      : '#b89b72';
+    : isDragging
+      ? '#34d399'
+      : clayMode
+        ? '#e4e2dc'
+        : '#b89b72';
   const toeKickColor = clayMode ? '#d4d4d8' : '#78716c';
   const nicheLinerColor = clayMode ? '#e4e4e7' : '#d6d3d1';
-  const edgeTint = isColliding ? '#dc2626' : '#3f3f46';
+  const edgeTint = isColliding
+    ? '#dc2626'
+    : isSwapTarget
+      ? '#b45309'
+      : isDragging
+        ? '#047857'
+        : '#3f3f46';
+
+  const handleGroupPointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (!onPointerDownCabinet) return;
+    e.stopPropagation();
+    onPointerDownCabinet(cabinet.id, e);
+  };
 
   const makeClick =
     (partId: string, fallbackName: string, l: number, w: number, t: number) =>
@@ -274,7 +319,11 @@ export function Cabinet3DModel({
   if (!build.hasCarcassBox) {
     const cfg = cabinet.undercounterConfig;
     return (
-      <group position={[worldXMm * S, 0, worldZMm * S]} rotation={[0, rotationY, 0]}>
+      <group
+        position={[worldXMm * S, dragLiftY * S, worldZMm * S]}
+        rotation={[0, rotationY, 0]}
+        onPointerDown={handleGroupPointerDown}
+      >
         <group position={[carcassCenterX * S, 0, carcassCenterZ * S]}>
           {cfg?.leftEndPanel && (
             <BoxPart
@@ -375,19 +424,31 @@ export function Cabinet3DModel({
   const doorShaker = build.shakerFronts.find((f) => f.id === 'doors');
 
   return (
-    <group position={[worldXMm * S, 0, worldZMm * S]} rotation={[0, rotationY, 0]}>
+    <group
+      position={[worldXMm * S, dragLiftY * S, worldZMm * S]}
+      rotation={[0, rotationY, 0]}
+      onPointerDown={handleGroupPointerDown}
+    >
       <group position={[carcassCenterX * S, 0, carcassCenterZ * S]}>
-        {/* Subtle Architectural Selection Outline on Floor (or Crimson Collision Alert) */}
-        {(selected || isColliding) && (
+        {/* Subtle Architectural Selection Outline on Floor (or Drag / Swap / Collision Alert) */}
+        {(selected || isColliding || isDragging || isSwapTarget) && (
           <mesh
-            position={[(rightFiller - leftFiller) / 2 * S, (baseElevationY + 2) * S, 0]}
+            position={[(rightFiller - leftFiller) / 2 * S, (baseElevationY - dragLiftY + 2) * S, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
           >
-            <planeGeometry args={[(totalSpanW + 24) * S, (D + 24) * S]} />
+            <planeGeometry args={[(totalSpanW + 28) * S, (D + 28) * S]} />
             <meshBasicMaterial
-              color={isColliding ? '#dc2626' : '#18181b'}
+              color={
+                isColliding
+                  ? '#dc2626'
+                  : isSwapTarget
+                    ? '#d97706'
+                    : isDragging
+                      ? '#059669'
+                      : '#18181b'
+              }
               transparent
-              opacity={isColliding ? 0.25 : 0.1}
+              opacity={isColliding || isDragging || isSwapTarget ? 0.3 : 0.1}
             />
           </mesh>
         )}

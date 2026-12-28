@@ -1,16 +1,25 @@
-import { Component, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
+import {
+  Component,
+  type ComponentRef,
+  type MutableRefObject,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Canvas, type ThreeEvent, useThree } from '@react-three/fiber';
 import { ContactShadows, OrbitControls } from '@react-three/drei';
+import * as THREE from 'three';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
-  ArrowRight,
   Camera,
-  ChevronLeft,
-  ChevronRight,
   Focus,
   Layers,
+  MoveHorizontal,
   Plus,
   Sparkles,
   Trash2,
@@ -22,6 +31,7 @@ import type { ShopSpecs } from '../types/specs';
 import { buildCabinet } from '../engine/cabinetEngine';
 import {
   analyzeRoomWalls,
+  calculateDragDropX,
   DEFAULT_WALL_CABINET_ELEVATION_MM,
   detectWallCollisions,
   findNearestValidX,
@@ -51,7 +61,71 @@ interface WallPlacement3D {
   isIsland: boolean;
 }
 
+interface SceneApi {
+  camera: THREE.Camera;
+  domElement: HTMLCanvasElement;
+  invalidate: () => void;
+}
+
+interface ActiveDragState {
+  cabinetId: string;
+  cabinetLabel: string;
+  wallId: string;
+  grabOffsetMm: number;
+  previewX: number;
+  mode: 'place' | 'swap';
+  snapReason?: string;
+  swapTargetId?: string;
+  swapTargetLabel?: string;
+}
+
 const S = 0.001; // mm -> meters
+const LONG_PRESS_MS = 300;
+const LONG_PRESS_MOVE_TOLERANCE_PX = 12;
+
+/**
+ * Projects a screen pointer coordinate (clientX, clientY) onto a wall's local X axis (in mm).
+ * Automatically falls back to a horizontal plane when viewing from steep overhead (Top view).
+ */
+function projectPointerToWallLocalXMm(
+  clientX: number,
+  clientY: number,
+  wp: WallPlacement3D,
+  cabCenterYMm: number,
+  cabDepthMm: number,
+  camera: THREE.Camera,
+  domElement: HTMLCanvasElement,
+): number | null {
+  const rect = domElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+
+  const ndc = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  const raycaster = new THREE.Raycaster();
+  raycaster.setFromCamera(ndc, camera);
+
+  const origin = new THREE.Vector3(wp.originXMm * S, 0, wp.originZMm * S);
+  const dirX = new THREE.Vector3(Math.cos(wp.rotationY), 0, -Math.sin(wp.rotationY));
+  const normalZ = new THREE.Vector3(Math.sin(wp.rotationY), 0, Math.cos(wp.rotationY));
+
+  const hit = new THREE.Vector3();
+  const facingDot = Math.abs(raycaster.ray.direction.dot(normalZ));
+
+  if (facingDot >= 0.18) {
+    // Intersect vertical plane passing through cabinet mid-depth
+    const planePoint = origin.clone().addScaledVector(normalZ, (cabDepthMm / 2) * S);
+    const verticalPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(normalZ, planePoint);
+    if (!raycaster.ray.intersectPlane(verticalPlane, hit)) return null;
+  } else {
+    // Top / steep angle fallback: intersect horizontal plane at cabinet vertical center
+    const horizPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -cabCenterYMm * S);
+    if (!raycaster.ray.intersectPlane(horizPlane, hit)) return null;
+  }
+
+  return roundMm(hit.sub(origin).dot(dirX) / S);
+}
 
 class CanvasErrorBoundary extends Component<
   { children: ReactNode; onReset: () => void },
@@ -88,15 +162,24 @@ function StudioCameraRig({
   isolated,
   singleWall,
   onContextStatus,
+  sceneApiRef,
   depsKey,
 }: {
   preset: CameraPreset;
   isolated: boolean;
   singleWall: boolean;
   onContextStatus: (lost: boolean) => void;
+  sceneApiRef: MutableRefObject<SceneApi | null>;
   depsKey: string;
 }) {
   const { camera, gl, invalidate } = useThree();
+
+  useEffect(() => {
+    sceneApiRef.current = { camera, domElement: gl.domElement, invalidate };
+    return () => {
+      sceneApiRef.current = null;
+    };
+  }, [camera, gl, invalidate, sceneApiRef]);
 
   useEffect(() => {
     const d = isolated ? 1.85 : singleWall ? 3.5 : 4.5;
@@ -291,18 +374,26 @@ export function Viewer3DTab({
   const [exploded, setExploded] = useState(false);
   const [isolated, setIsolated] = useState(false);
   const [clayMode, setClayMode] = useState(false);
+  const [dragMode, setDragMode] = useState(false);
+  const [activeDrag, setActiveDrag] = useState<ActiveDragState | null>(null);
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [canvasKey, setCanvasKey] = useState(0);
   const [contextLost, setContextLost] = useState(false);
   const [layoutToast, setLayoutToast] = useState<string | null>(null);
+
   const toastTimerRef = useRef<number | null>(null);
   const canvasWrapperRef = useRef<HTMLDivElement>(null);
+  const sceneApiRef = useRef<SceneApi | null>(null);
+  const orbitRef = useRef<ComponentRef<typeof OrbitControls>>(null);
+  const activeDragRef = useRef<ActiveDragState | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const justDraggedRef = useRef(false);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setLayoutToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setLayoutToast(null), 4200);
-  };
+  }, []);
 
   useEffect(() => {
     setActiveWallScope('all');
@@ -320,7 +411,6 @@ export function Viewer3DTab({
     [cabinets, specs],
   );
 
-  // Wall run metrics & 3D collision detection across the room
   const wallMetrics = useMemo(
     () => analyzeRoomWalls(room, cabinets, specs),
     [room, cabinets, specs],
@@ -351,8 +441,6 @@ export function Viewer3DTab({
     return builds;
   }, [builds, isolated, activeBuild, activeWallScope, walls]);
 
-  // Compute architectural 3D wall placements (L-shape perimeter + front island when viewing All Room,
-  // or single linear drafting elevation when focusing one wall).
   const wallPlacements = useMemo<WallPlacement3D[]>(() => {
     if (activeWallScope !== 'all') {
       const target = walls.find((w) => w.id === activeWallScope) ?? walls[0];
@@ -384,7 +472,6 @@ export function Viewer3DTab({
           isIsland: false,
         });
       } else if (idx === 1) {
-        // Right perpendicular L-wall (offset +680mm past corner so base depths never collide)
         placements.push({
           wall,
           originXMm: primaryLen / 2,
@@ -393,7 +480,6 @@ export function Viewer3DTab({
           isIsland: false,
         });
       } else if (idx === 2) {
-        // Left perpendicular U-wall
         placements.push({
           wall,
           originXMm: -primaryLen / 2,
@@ -422,7 +508,7 @@ export function Viewer3DTab({
       placements.push({
         wall,
         originXMm: -centerSpan / 2,
-        originZMm: backWallZ + 1750 + idx * 1200, // 1140mm (~45") clear work aisle behind 610mm base cabinets
+        originZMm: backWallZ + 1750 + idx * 1200,
         rotationY: 0,
         isIsland: true,
       });
@@ -439,6 +525,237 @@ export function Viewer3DTab({
   const activeWallMetric = useMemo(
     () => wallMetrics.find((m) => m.wall.id === activeCabinetWall.id),
     [wallMetrics, activeCabinetWall.id],
+  );
+
+  // Commit final drop (either snapped X placement OR clean same-tier swap)
+  const commitDragDrop = useCallback(
+    async (drag: ActiveDragState) => {
+      const draggedCab = cabinets.find((c) => c.id === drag.cabinetId);
+      if (!draggedCab) return;
+      const wall = walls.find((w) => w.id === drag.wallId) ?? walls[0];
+
+      if (drag.mode === 'swap' && drag.swapTargetId) {
+        const isWallType = draggedCab.type === 'wall';
+        const sameTier = cabinets
+          .filter(
+            (c) =>
+              (c.wallId ?? walls[0].id) === drag.wallId &&
+              (c.type === 'wall') === isWallType,
+          )
+          .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
+
+        const idxA = sameTier.findIndex((c) => c.id === draggedCab.id);
+        const idxB = sameTier.findIndex((c) => c.id === drag.swapTargetId);
+        if (idxA >= 0 && idxB >= 0 && idxA !== idxB) {
+          const reordered = [...sameTier];
+          const tmp = reordered[idxA];
+          reordered[idxA] = reordered[idxB];
+          reordered[idxB] = tmp;
+
+          let cursorX = Math.min(...sameTier.map((c) => c.position?.x ?? 0));
+          const otherTier = cabinets.filter(
+            (c) =>
+              (c.wallId ?? walls[0].id) === drag.wallId &&
+              (c.type === 'wall') !== isWallType,
+          );
+          const updatedTier: Cabinet[] = [];
+          for (const cab of reordered) {
+            const check = findNearestValidX(
+              cab,
+              cursorX,
+              [...otherTier, ...updatedTier],
+              wall.lengthMm,
+            );
+            const placed: Cabinet = {
+              ...cab,
+              position: { ...cab.position, x: check.x },
+            };
+            updatedTier.push(placed);
+            cursorX = roundMm(check.x + getCabinetTotalWidthMm(placed));
+          }
+          await db.cabinets.bulkPut(updatedTier);
+          showToast(`Swapped ${draggedCab.label} ⇄ ${drag.swapTargetLabel}`);
+          return;
+        }
+      }
+
+      // Standard collision-free snapped drop
+      if (Math.abs((draggedCab.position?.x ?? 0) - drag.previewX) >= 0.5) {
+        await db.cabinets.put({
+          ...draggedCab,
+          position: { ...draggedCab.position, x: drag.previewX },
+        });
+        showToast(
+          `Moved ${draggedCab.label} → ${formatDimension(drag.previewX, specs.unit, 0)}${
+            drag.snapReason ? ` (${drag.snapReason})` : ''
+          }`,
+        );
+      }
+    },
+    [cabinets, walls, specs.unit, showToast],
+  );
+
+  // Handle long-press (300ms hold) or immediate Drag-Mode pointer down on any 3D cabinet
+  const handlePointerDownCabinet = useCallback(
+    (cabinetId: string, e: ThreeEvent<PointerEvent>) => {
+      if (isolated || exploded) return;
+      if (e.nativeEvent.pointerType === 'mouse' && e.nativeEvent.button !== 0) return;
+
+      const cab = cabinets.find((c) => c.id === cabinetId);
+      if (!cab) return;
+      const wallId = cab.wallId ?? walls[0].id;
+      const wp = wallPlacements.find((p) => p.wall.id === wallId);
+      if (!wp) return;
+
+      setSelectedCabinetId(cabinetId);
+
+      const startX = e.nativeEvent.clientX;
+      const startY = e.nativeEvent.clientY;
+      const activePointerId = e.nativeEvent.pointerId;
+      let latestX = startX;
+      let latestY = startY;
+      let started = false;
+
+      const cabMinY =
+        cab.type === 'wall'
+          ? cab.position?.y > 0
+            ? cab.position.y
+            : DEFAULT_WALL_CABINET_ELEVATION_MM
+          : 0;
+      const cabCenterYMm = cabMinY + cab.height / 2;
+      const peersOnWall = cabinets.filter(
+        (c) => c.id !== cab.id && (c.wallId ?? walls[0].id) === wallId,
+      );
+
+      const startDragNow = (cx: number, cy: number) => {
+        if (started) return;
+        const api = sceneApiRef.current;
+        if (!api) return;
+        const hitX = projectPointerToWallLocalXMm(
+          cx,
+          cy,
+          wp,
+          cabCenterYMm,
+          cab.depth,
+          api.camera,
+          api.domElement,
+        );
+        if (hitX === null) return;
+
+        started = true;
+        justDraggedRef.current = true;
+        // Cleanly abort OrbitControls' active pointer tracking so iPad touch never gets stuck
+        try {
+          api.domElement.dispatchEvent(
+            new PointerEvent('pointercancel', { pointerId: activePointerId, bubbles: false }),
+          );
+        } catch {
+          // ignore on older browsers
+        }
+        if (orbitRef.current) orbitRef.current.enabled = false;
+        navigator.vibrate?.(15);
+
+        const initialDrag: ActiveDragState = {
+          cabinetId: cab.id,
+          cabinetLabel: cab.label,
+          wallId,
+          grabOffsetMm: roundMm(hitX - (cab.position?.x ?? 0)),
+          previewX: roundMm(cab.position?.x ?? 0),
+          mode: 'place',
+          snapReason: 'Slide along wall · Release to drop',
+        };
+        activeDragRef.current = initialDrag;
+        setActiveDrag(initialDrag);
+        setSelectedPart(null);
+        api.invalidate();
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        latestX = ev.clientX;
+        latestY = ev.clientY;
+
+        if (!started) {
+          // If pointer moved significantly before 300ms hold completes -> user wants to orbit camera!
+          if (Math.hypot(latestX - startX, latestY - startY) > LONG_PRESS_MOVE_TOLERANCE_PX) {
+            cleanup();
+          }
+          return;
+        }
+
+        const currentDrag = activeDragRef.current;
+        const api = sceneApiRef.current;
+        if (!currentDrag || !api) return;
+
+        const hitX = projectPointerToWallLocalXMm(
+          ev.clientX,
+          ev.clientY,
+          wp,
+          cabCenterYMm,
+          cab.depth,
+          api.camera,
+          api.domElement,
+        );
+        if (hitX === null) return;
+
+        const rawTargetX = roundMm(hitX - currentDrag.grabOffsetMm);
+        const drop = calculateDragDropX(
+          cab,
+          rawTargetX,
+          peersOnWall,
+          wp.wall.lengthMm,
+          45,
+        );
+
+        const nextDrag: ActiveDragState = {
+          ...currentDrag,
+          previewX: drop.x,
+          mode: drop.mode,
+          snapReason: drop.snapReason,
+          swapTargetId: drop.swapTargetId,
+          swapTargetLabel: drop.swapTargetLabel,
+        };
+        activeDragRef.current = nextDrag;
+        setActiveDrag(nextDrag);
+        api.invalidate();
+      };
+
+      const onEnd = () => {
+        const finishedDrag = activeDragRef.current;
+        cleanup();
+        if (started && finishedDrag) {
+          activeDragRef.current = null;
+          setActiveDrag(null);
+          if (orbitRef.current) orbitRef.current.enabled = true;
+          void commitDragDrop(finishedDrag);
+          window.setTimeout(() => {
+            justDraggedRef.current = false;
+          }, 120);
+        }
+      };
+
+      const cleanup = () => {
+        if (longPressTimerRef.current) {
+          window.clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+      };
+
+      window.addEventListener('pointermove', onMove, { passive: true });
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+
+      if (dragMode) {
+        startDragNow(startX, startY);
+      } else {
+        longPressTimerRef.current = window.setTimeout(() => {
+          startDragNow(latestX, latestY);
+        }, LONG_PRESS_MS);
+      }
+    },
+    [isolated, exploded, cabinets, walls, wallPlacements, dragMode, commitDragDrop],
   );
 
   const handleExportClayPng = () => {
@@ -499,85 +816,6 @@ export function Viewer3DTab({
     await db.cabinets.put(candidate);
   };
 
-  const handleNudgeSelected = async (deltaMm: number) => {
-    if (!activeBuild) return;
-    const current = activeBuild.cabinet;
-    const wallId = current.wallId ?? walls[0].id;
-    const wall = walls.find((w) => w.id === wallId) ?? walls[0];
-    const peers = cabinets.filter(
-      (c) => c.id !== current.id && (c.wallId ?? walls[0].id) === wallId,
-    );
-
-    const desiredX = roundMm((current.position?.x ?? 0) + deltaMm);
-    const res = findNearestValidX(current, desiredX, peers, wall.lengthMm);
-
-    await db.cabinets.put({
-      ...current,
-      position: { ...current.position, x: res.x },
-    });
-
-    if (res.blocked) {
-      showToast(
-        `Collision prevented with ${res.blockedBy} — stopped at ${formatDimension(res.x, specs.unit, 0)}.`,
-      );
-    }
-  };
-
-  const handleSwapOrder = async (direction: 'left' | 'right') => {
-    if (!activeBuild) return;
-    const current = activeBuild.cabinet;
-    const wallId = current.wallId ?? walls[0].id;
-    const isWallType = current.type === 'wall';
-
-    const sameTier = cabinets
-      .filter(
-        (c) =>
-          (c.wallId ?? walls[0].id) === wallId &&
-          (c.type === 'wall') === isWallType,
-      )
-      .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
-
-    const idx = sameTier.findIndex((c) => c.id === current.id);
-    const swapIdx = direction === 'left' ? idx - 1 : idx + 1;
-    if (idx < 0 || swapIdx < 0 || swapIdx >= sameTier.length) {
-      showToast(`Already at the ${direction} end of ${activeCabinetWall.name}.`);
-      return;
-    }
-
-    const reordered = [...sameTier];
-    const temp = reordered[idx];
-    reordered[idx] = reordered[swapIdx];
-    reordered[swapIdx] = temp;
-
-    // Pack the swapped tier cleanly left-to-right starting from leftmost cabinet's X
-    let cursorX = Math.min(...sameTier.map((c) => c.position?.x ?? 0));
-    const wall = walls.find((w) => w.id === wallId) ?? walls[0];
-    const otherTier = cabinets.filter(
-      (c) =>
-        (c.wallId ?? walls[0].id) === wallId &&
-        (c.type === 'wall') !== isWallType,
-    );
-
-    const updatedTier: Cabinet[] = [];
-    for (const cab of reordered) {
-      const check = findNearestValidX(
-        cab,
-        cursorX,
-        [...otherTier, ...updatedTier],
-        wall.lengthMm,
-      );
-      const placed: Cabinet = {
-        ...cab,
-        position: { ...cab.position, x: check.x },
-      };
-      updatedTier.push(placed);
-      cursorX = roundMm(check.x + getCabinetTotalWidthMm(placed));
-    }
-
-    await db.cabinets.bulkPut(updatedTier);
-    showToast(`Swapped ${current.label} ${direction} on ${wall.name}.`);
-  };
-
   const handleMoveToWall = async (targetWallId: string) => {
     if (!activeBuild) return;
     const current = activeBuild.cabinet;
@@ -586,7 +824,6 @@ export function Viewer3DTab({
       (c) => c.id !== current.id && (c.wallId ?? walls[0].id) === targetWallId,
     );
 
-    // Find first open non-colliding X on the target wall
     const sameTierPeers = peers.filter(
       (p) => (p.type === 'wall') === (current.type === 'wall'),
     );
@@ -598,7 +835,6 @@ export function Viewer3DTab({
     const candidate: Cabinet = { ...current, wallId: targetWallId };
     let placedX = findNearestValidX(candidate, preferredStart, peers, targetWall.lengthMm).x;
 
-    // Double-check against tall cabinets if moving a wall upper
     const testCollision = detectWallCollisions([
       ...peers,
       { ...candidate, position: { ...candidate.position, x: placedX } },
@@ -618,7 +854,9 @@ export function Viewer3DTab({
       ...candidate,
       position: { ...candidate.position, x: placedX },
     });
-    showToast(`Moved ${current.label} to ${targetWall.name} at ${formatDimension(placedX, specs.unit, 0)}.`);
+    showToast(
+      `Moved ${current.label} to ${targetWall.name} at ${formatDimension(placedX, specs.unit, 0)}.`,
+    );
   };
 
   const handleOptimizeWall = async (wallToOptimize: RoomWall) => {
@@ -659,7 +897,9 @@ export function Viewer3DTab({
     }
     if (updates.length > 0) {
       await db.cabinets.bulkPut(updates);
-      showToast(`Resolved all 3D collisions & balanced scribe fillers across ${affectedWallIds.size} wall(s).`);
+      showToast(
+        `Resolved all 3D collisions & balanced scribe fillers across ${affectedWallIds.size} wall(s).`,
+      );
     }
   };
 
@@ -667,7 +907,6 @@ export function Viewer3DTab({
     if (!room?.id) return;
     const count = cabinets.filter((c) => c.type === tpl.type).length + 1;
 
-    // Pick sensible default wall (island for feeding niche, focused wall otherwise)
     const islandWall = walls.find((w) => w.name.toLowerCase().includes('island'));
     const targetWall =
       tpl.type === 'island_feeding_niche' && islandWall
@@ -706,7 +945,6 @@ export function Viewer3DTab({
       ...tpl.build(),
     };
 
-    // Guarantee zero collision on spawn (shifts wall uppers past tall/appliance cabinets automatically)
     const placedCheck = findNearestValidX(draftCab, startX, peers, targetWall.lengthMm);
     draftCab.position = { ...draftCab.position, x: placedCheck.x };
 
@@ -762,18 +1000,15 @@ export function Viewer3DTab({
     );
   }
 
-  const nudgeFine = specs.unit === 'in' ? 12.7 : 10; // 1/2" or 10mm
-  const nudgeCoarse = specs.unit === 'in' ? 101.6 : 100; // 4" or 100mm
-  const fineLabel = specs.unit === 'in' ? '½"' : '10';
-  const coarseLabel = specs.unit === 'in' ? '4"' : '100';
-
   // FULL-BLEED ARCHITECTURAL 3D STUDIO WORKSPACE
   return (
     <div className="flex h-full min-h-[540px] flex-col lg:flex-row">
       {/* Left/Center: Full-Bleed Architectural 3D Viewport */}
       <div
         ref={canvasWrapperRef}
-        className="touch-canvas relative flex-1 bg-[#f4f3ef] dark:bg-zinc-950"
+        className={`touch-canvas relative flex-1 select-none bg-[#f4f3ef] [-webkit-touch-callout:none] dark:bg-zinc-950 ${
+          activeDrag ? 'cursor-grabbing' : dragMode ? 'cursor-grab' : ''
+        }`}
       >
         {/* Floating Minimal Top Viewport Control Bar */}
         <div className="pointer-events-auto absolute top-3 right-3 left-3 z-10 flex flex-col gap-2">
@@ -802,6 +1037,20 @@ export function Viewer3DTab({
               ))}
 
               <span className="mx-1 hidden h-5 w-px bg-zinc-300 sm:inline-block" />
+
+              <button
+                type="button"
+                onClick={() => setDragMode((v) => !v)}
+                title="Instant Drag Mode (or simply long-press any cabinet for 0.3s anytime)"
+                className={`flex min-h-9 items-center gap-1 rounded border px-3 text-xs font-semibold shadow-2xs transition ${
+                  dragMode
+                    ? 'border-emerald-700 bg-emerald-700 text-white'
+                    : 'border-zinc-300 bg-white/95 text-zinc-800 hover:border-zinc-500'
+                }`}
+              >
+                <MoveHorizontal className="h-3.5 w-3.5" />
+                {dragMode ? 'Drag: ON' : 'Drag'}
+              </button>
 
               <button
                 type="button"
@@ -874,7 +1123,7 @@ export function Viewer3DTab({
             </div>
           </div>
 
-          {/* Wall Scope Strip (All Room L-Shape + Island OR Individual Wall Elevation) */}
+          {/* Wall Scope Strip */}
           {!isolated && walls.length > 1 && (
             <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
               <button
@@ -911,8 +1160,34 @@ export function Viewer3DTab({
             </div>
           )}
 
-          {/* Active 3D Collision Alert Banner (Never lets overlaps hide!) */}
-          {allCollisions.length > 0 && (
+          {/* Live 3D Drag & Auto-Snap HUD */}
+          {activeDrag && (
+            <div className="flex items-center justify-center">
+              <div
+                className={`flex items-center gap-2 rounded border px-3.5 py-2 text-xs font-bold text-white shadow-lg ${
+                  activeDrag.mode === 'swap'
+                    ? 'border-amber-600 bg-amber-600'
+                    : 'border-emerald-700 bg-emerald-700'
+                }`}
+              >
+                <MoveHorizontal className="h-4 w-4 shrink-0" />
+                {activeDrag.mode === 'swap' ? (
+                  <span>
+                    Swap {activeDrag.cabinetLabel} ⇄ {activeDrag.swapTargetLabel} · Release to swap
+                  </span>
+                ) : (
+                  <span>
+                    Moving {activeDrag.cabinetLabel} · X:{' '}
+                    {formatDimension(activeDrag.previewX, specs.unit, 0)}
+                    {activeDrag.snapReason ? ` · ${activeDrag.snapReason}` : ''}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Active 3D Collision Alert Banner */}
+          {!activeDrag && allCollisions.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-rose-400 bg-rose-50/95 px-3 py-2 text-xs text-rose-900 shadow-sm backdrop-blur-xs">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
@@ -952,7 +1227,8 @@ export function Viewer3DTab({
               isolated={isolated}
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}`).join('|')}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}`}
+              sceneApiRef={sceneApiRef}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -999,13 +1275,14 @@ export function Viewer3DTab({
                 const wallBuilds = visibleBuilds.filter(
                   (b) => (b.cabinet.wallId ?? walls[0].id) === wp.wall.id,
                 );
+                const isDragWall = activeDrag?.wallId === wp.wall.id;
                 return (
                   <group
                     key={wp.wall.id}
                     position={[wp.originXMm * S, 0, wp.originZMm * S]}
                     rotation={[0, wp.rotationY, 0]}
                   >
-                    {/* Architectural Wall Plane & End-of-Wall Guides (Perimeter walls only) */}
+                    {/* Architectural Wall Plane & End-of-Wall Guides */}
                     {!wp.isIsland && (
                       <group>
                         <mesh
@@ -1015,51 +1292,74 @@ export function Viewer3DTab({
                           <planeGeometry args={[wp.wall.lengthMm * S, 2.7]} />
                           <meshStandardMaterial
                             color={
-                              activeCabinetWall.id === wp.wall.id ? '#ecebe6' : '#e5e4de'
+                              isDragWall
+                                ? '#e9eee9'
+                                : activeCabinetWall.id === wp.wall.id
+                                  ? '#ecebe6'
+                                  : '#e5e4de'
                             }
                             roughness={0.95}
                           />
                         </mesh>
-                        {/* Subtle Wall Start & End Boundary Lines */}
                         <mesh position={[0, 1.35, -0.006]}>
                           <boxGeometry args={[0.008, 2.7, 0.012]} />
-                          <meshBasicMaterial color="#a1a1aa" />
+                          <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
                         </mesh>
                         <mesh position={[wp.wall.lengthMm * S, 1.35, -0.006]}>
                           <boxGeometry args={[0.008, 2.7, 0.012]} />
-                          <meshBasicMaterial color="#a1a1aa" />
+                          <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
                         </mesh>
                       </group>
                     )}
 
-                    {/* Cabinets positioned strictly by real position.x + left/right fillers */}
-                    {wallBuilds.map((b, idx) => (
-                      <Cabinet3DModel
-                        key={b.cabinet.id}
-                        build={b}
-                        specs={specs}
-                        worldXMm={(b.cabinet.position?.x ?? 0) + (exploded ? idx * 140 : 0)}
-                        worldZMm={0}
-                        rotationY={0}
-                        isColliding={collidingCabinetIds.has(b.cabinet.id)}
-                        selected={activeBuild?.cabinet.id === b.cabinet.id}
-                        selectedPartId={selectedPart?.partId ?? null}
-                        hideDoors={hideDoors}
-                        exploded={exploded}
-                        clayMode={clayMode}
-                        onSelectCabinet={(id) => {
-                          setSelectedCabinetId(id);
-                        }}
-                        onSelectPart={(info) => setSelectedPart(info)}
-                      />
-                    ))}
+                    {/* Live Cabinet Models (Dragged cabinet moves smoothly to calculated snap preview!) */}
+                    {wallBuilds.map((b, idx) => {
+                      const isThisDragged = activeDrag?.cabinetId === b.cabinet.id;
+                      const isThisSwapTarget =
+                        activeDrag?.mode === 'swap' &&
+                        activeDrag.swapTargetId === b.cabinet.id;
+                      const liveXMm =
+                        isThisDragged && activeDrag.mode === 'place'
+                          ? activeDrag.previewX
+                          : (b.cabinet.position?.x ?? 0) + (exploded ? idx * 140 : 0);
+
+                      return (
+                        <Cabinet3DModel
+                          key={b.cabinet.id}
+                          build={b}
+                          specs={specs}
+                          worldXMm={liveXMm}
+                          worldZMm={0}
+                          rotationY={0}
+                          isColliding={collidingCabinetIds.has(b.cabinet.id)}
+                          isDragging={isThisDragged}
+                          isSwapTarget={isThisSwapTarget}
+                          selected={activeBuild?.cabinet.id === b.cabinet.id}
+                          selectedPartId={selectedPart?.partId ?? null}
+                          hideDoors={hideDoors}
+                          exploded={exploded}
+                          clayMode={clayMode}
+                          onPointerDownCabinet={handlePointerDownCabinet}
+                          onSelectCabinet={(id) => {
+                            if (justDraggedRef.current) return;
+                            setSelectedCabinetId(id);
+                          }}
+                          onSelectPart={(info) => {
+                            if (justDraggedRef.current) return;
+                            setSelectedPart(info);
+                          }}
+                        />
+                      );
+                    })}
                   </group>
                 );
               })
             )}
 
             <OrbitControls
+              ref={orbitRef}
               makeDefault
+              enabled={!activeDrag}
               enableDamping
               dampingFactor={0.08}
               minDistance={0.75}
@@ -1088,7 +1388,6 @@ export function Viewer3DTab({
           </div>
         )}
 
-        {/* Toast Notification for Collision Blocks / Optimization */}
         {layoutToast && (
           <div className="pointer-events-none absolute right-3 bottom-12 left-3 z-20 flex justify-center">
             <div className="rounded border border-zinc-900 bg-zinc-900/95 px-3.5 py-2 text-xs font-semibold text-white shadow-lg">
@@ -1098,11 +1397,13 @@ export function Viewer3DTab({
         )}
 
         <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-zinc-300/80 bg-white/85 px-2.5 py-1 text-[11px] font-medium text-zinc-600 backdrop-blur-xs">
-          Drag to orbit · Pinch to zoom · Select cabinet to move, add fillers, or optimize wall
+          {dragMode
+            ? 'Drag Mode ON: Drag any cabinet to slide, snap flush, or drop onto a neighbor to swap'
+            : 'Hold (long-press) any cabinet to drag & snap · Drag background to orbit · Tap panel for cut specs'}
         </div>
       </div>
 
-      {/* Right Docked Crisp White Inspector & Layout Controls */}
+      {/* Right Docked Crisp White Inspector & Wall Optimizer */}
       <aside className="flex w-full shrink-0 flex-col border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-88 lg:border-t-0 lg:border-l">
         {/* Top Header: Room Cabinets + Add Button */}
         <div className="relative flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
@@ -1110,7 +1411,7 @@ export function Viewer3DTab({
             <div className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
               Room Cabinets ({builds.length})
             </div>
-            <div className="text-xs text-zinc-500">Tap to move/edit · Double-tap to isolate</div>
+            <div className="text-xs text-zinc-500">Long-press in 3D to drag &amp; snap</div>
           </div>
 
           <button
@@ -1144,7 +1445,7 @@ export function Viewer3DTab({
           )}
         </div>
 
-        {/* Cabinet List (Grouped with Wall Badges & Collision Indicator) */}
+        {/* Cabinet List */}
         <div className="max-h-44 divide-y divide-zinc-100 overflow-y-auto border-b border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800 lg:max-h-52">
           {builds.map((b) => {
             const active = activeBuild?.cabinet.id === b.cabinet.id;
@@ -1202,7 +1503,7 @@ export function Viewer3DTab({
           })}
         </div>
 
-        {/* Technical Inspector: Position, Fillers, Wall Optimizer OR Clicked Part Specs */}
+        {/* Technical Inspector: Precision Placement, Fillers & Wall Optimizer OR Part Specs */}
         <div className="flex-1 overflow-y-auto p-4">
           {selectedPart ? (
             <div className="space-y-3 text-xs">
@@ -1213,7 +1514,7 @@ export function Viewer3DTab({
                   className="flex items-center gap-1 text-[11px] font-bold text-zinc-700 hover:text-zinc-950 dark:text-zinc-300"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
-                  Back to Move &amp; Fillers
+                  Back to Cabinet &amp; Fillers
                 </button>
                 <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-400 uppercase">
                   Part Specs
@@ -1298,18 +1599,17 @@ export function Viewer3DTab({
                 </button>
               </div>
 
-              {/* MOVE & WALL ASSIGNMENT (Collision-Protected) */}
+              {/* PLACEMENT & DIMENSIONS */}
               <div className="space-y-2.5 rounded border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
-                    Move &amp; Wall Position
+                    Placement &amp; Size
                   </span>
-                  <span className="font-mono text-[10px] text-zinc-500">
-                    Collision-Locked
+                  <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                    Hold in 3D to Drag
                   </span>
                 </div>
 
-                {/* Wall Selector */}
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
                     Assigned Wall
@@ -1327,62 +1627,7 @@ export function Viewer3DTab({
                   </select>
                 </div>
 
-                {/* Tactile Nudge Buttons */}
-                <div className="grid grid-cols-4 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => void handleNudgeSelected(-nudgeCoarse)}
-                    className="flex h-9 items-center justify-center rounded border border-zinc-300 bg-white font-mono text-[11px] font-bold text-zinc-800 hover:border-zinc-900 active:bg-zinc-900 active:text-white dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                  >
-                    -{coarseLabel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleNudgeSelected(-nudgeFine)}
-                    className="flex h-9 items-center justify-center gap-0.5 rounded border border-zinc-300 bg-white font-mono text-[11px] font-bold text-zinc-800 hover:border-zinc-900 active:bg-zinc-900 active:text-white dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                    {fineLabel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleNudgeSelected(nudgeFine)}
-                    className="flex h-9 items-center justify-center gap-0.5 rounded border border-zinc-300 bg-white font-mono text-[11px] font-bold text-zinc-800 hover:border-zinc-900 active:bg-zinc-900 active:text-white dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                  >
-                    {fineLabel}
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleNudgeSelected(nudgeCoarse)}
-                    className="flex h-9 items-center justify-center rounded border border-zinc-300 bg-white font-mono text-[11px] font-bold text-zinc-800 hover:border-zinc-900 active:bg-zinc-900 active:text-white dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                  >
-                    +{coarseLabel}
-                  </button>
-                </div>
-
-                {/* Swap Order Left / Right */}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleSwapOrder('left')}
-                    className="flex h-8 items-center justify-center gap-1 rounded border border-zinc-300 bg-white text-[11px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                  >
-                    <ArrowLeft className="h-3 w-3" />
-                    Swap Left
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleSwapOrder('right')}
-                    className="flex h-8 items-center justify-center gap-1 rounded border border-zinc-300 bg-white text-[11px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                  >
-                    Swap Right
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
-                </div>
-
-                {/* Exact X Pos & Box Width (plus Mount Y for wall cabinets) */}
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="grid grid-cols-2 gap-2">
                   <DimensionInput
                     compact
                     label="X From Wall Left"
@@ -1539,30 +1784,6 @@ export function Viewer3DTab({
                   <Wand2 className="h-3.5 w-3.5" />
                   Optimize Wall &amp; Fillers
                 </button>
-                <p className="text-[10px] leading-snug text-zinc-500">
-                  Packs cabinets flush, balances wall-end scribe &amp; ledgestone fillers, and
-                  shifts uppers strictly clear of tall/appliance units.
-                </p>
-              </div>
-
-              {/* Compact Technical Readout */}
-              <div className="divide-y divide-zinc-100 border-t border-b border-zinc-100 font-mono text-[11px] dark:divide-zinc-800 dark:border-zinc-800">
-                <div className="flex justify-between py-1.5">
-                  <span className="font-sans text-zinc-500">Opening Width</span>
-                  <span>{formatDimension(activeBuild.openingWidth, specs.unit)}</span>
-                </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="font-sans text-zinc-500">Interior Depth</span>
-                  <span>{formatDimension(activeBuild.interiorDepth, specs.unit)}</span>
-                </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="font-sans text-zinc-500">Door Overlay</span>
-                  <span>{formatDimension(activeBuild.calculatedDoorOverlay, specs.unit, 2)}</span>
-                </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="font-sans text-zinc-500">Blum Drawer Boxes</span>
-                  <span>{activeBuild.drawers.length}</span>
-                </div>
               </div>
 
               <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">

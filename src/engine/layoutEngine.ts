@@ -338,6 +338,178 @@ export function optimizeWallRun(
   };
 }
 
+export interface DragDropResult {
+  /** Calculated collision-free X coordinate (mm) if mode === 'place' */
+  x: number;
+  /** 'place' slides/snaps into an open collision-free slot; 'swap' swaps order with a same-tier neighbor */
+  mode: 'place' | 'swap';
+  /** Human-readable snap hint (e.g. 'Wall left edge', 'Flush to IC1', 'Aligned with DB1') */
+  snapReason?: string;
+  /** Cabinet ID to swap with when mode === 'swap' */
+  swapTargetId?: string;
+  swapTargetLabel?: string;
+}
+
+/**
+ * Auto-calculates the exact collision-free drop position (or clean neighbor swap)
+ * when dragging a cabinet along a wall in 3D:
+ * - Never allows dropping inside a tall/appliance cabinet or overlapping any peer.
+ * - Jumps cleanly over blocking cabinets if dragged past them.
+ * - Magnetically snaps flush (±snapThresholdMm) to wall ends, adjacent cabinet edges,
+ *   and (for wall uppers) aligns cleanly with base cabinets underneath.
+ * - When dragged squarely onto a same-tier neighbor in a tight run, offers a clean Swap.
+ */
+export function calculateDragDropX(
+  cabinet: Cabinet,
+  rawTargetX: number,
+  peersOnWall: Cabinet[],
+  wallLengthMm: number,
+  snapThresholdMm = 45,
+): DragDropResult {
+  const totalW = getCabinetTotalWidthMm(cabinet);
+  const cabBox = getCabinetLocalBox(cabinet);
+  const maxAllowedX = Math.max(0, roundMm(wallLengthMm - totalW));
+  const clampedRawX = roundMm(Math.max(0, Math.min(maxAllowedX, rawTargetX)));
+
+  const otherPeers = peersOnWall.filter((p) => p.id !== cabinet.id);
+  const otherBoxes = otherPeers.map((p) => ({
+    cab: p,
+    box: getCabinetLocalBox(p),
+  }));
+
+  // 1. Check if dragged squarely over the center zone of a same-tier peer -> clean Swap!
+  const isWallType = cabinet.type === 'wall';
+  const rawCenterX = rawTargetX + totalW / 2;
+  for (const { cab: peer, box } of otherBoxes) {
+    const peerIsWall = peer.type === 'wall';
+    if (peerIsWall !== isWallType) continue;
+    const margin = Math.min(80, (box.maxX - box.minX) * 0.22);
+    if (rawCenterX >= box.minX + margin && rawCenterX <= box.maxX - margin) {
+      return {
+        x: roundMm(box.minX),
+        mode: 'swap',
+        swapTargetId: peer.id,
+        swapTargetLabel: peer.label,
+        snapReason: `Release to swap with ${peer.label}`,
+      };
+    }
+  }
+
+  // 2. Collect peers whose vertical span overlaps this cabinet (blocks X movement)
+  const blockingBoxes = otherBoxes
+    .filter(
+      ({ box }) =>
+        box.minY < cabBox.maxY - 0.5 && box.maxY > cabBox.minY + 0.5,
+    )
+    .map(({ box }) => box)
+    .sort((a, b) => a.minX - b.minX);
+
+  // Merge overlapping blocker intervals along X
+  const mergedBlockers: { minX: number; maxX: number; leftLabel: string; rightLabel: string }[] = [];
+  for (const b of blockingBoxes) {
+    const prev = mergedBlockers[mergedBlockers.length - 1];
+    if (prev && b.minX <= prev.maxX + 0.5) {
+      if (b.maxX > prev.maxX) {
+        prev.maxX = b.maxX;
+        prev.rightLabel = b.label;
+      }
+    } else {
+      mergedBlockers.push({
+        minX: b.minX,
+        maxX: b.maxX,
+        leftLabel: b.label,
+        rightLabel: b.label,
+      });
+    }
+  }
+
+  // Build all open X intervals [start, end] where this cabinet fits cleanly
+  const openGaps: { minX: number; maxX: number }[] = [];
+  let cursor = 0;
+  for (const blk of mergedBlockers) {
+    if (blk.minX - cursor >= totalW - 0.5) {
+      openGaps.push({ minX: roundMm(cursor), maxX: roundMm(blk.minX) });
+    }
+    cursor = Math.max(cursor, blk.maxX);
+  }
+  if (wallLengthMm - cursor >= totalW - 0.5) {
+    openGaps.push({ minX: roundMm(cursor), maxX: roundMm(wallLengthMm) });
+  }
+
+  if (openGaps.length === 0) {
+    return {
+      x: roundMm(cabinet.position?.x ?? 0),
+      mode: 'place',
+      snapReason: 'No open space on wall',
+    };
+  }
+
+  // Find the nearest valid X across all legal open gaps
+  let bestX = roundMm(cabinet.position?.x ?? 0);
+  let bestDist = Number.POSITIVE_INFINITY;
+  let chosenGap = openGaps[0];
+
+  for (const gap of openGaps) {
+    const validMin = gap.minX;
+    const validMax = roundMm(gap.maxX - totalW);
+    const candidate = roundMm(Math.max(validMin, Math.min(validMax, clampedRawX)));
+    const dist = Math.abs(candidate - clampedRawX);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestX = candidate;
+      chosenGap = gap;
+    }
+  }
+
+  // 3. Magnetic flush snap points inside the chosen legal gap
+  const snapPoints: { x: number; label: string }[] = [
+    { x: 0, label: 'Wall left edge' },
+    { x: maxAllowedX, label: 'Wall right edge' },
+  ];
+
+  for (const { cab: peer, box } of otherBoxes) {
+    const verticallyOverlaps =
+      box.minY < cabBox.maxY - 0.5 && box.maxY > cabBox.minY + 0.5;
+    if (verticallyOverlaps) {
+      snapPoints.push({ x: roundMm(box.maxX), label: `Flush right of ${peer.label}` });
+      snapPoints.push({ x: roundMm(box.minX - totalW), label: `Flush left of ${peer.label}` });
+    } else if (isWallType) {
+      // Align wall upper cleanly with base cabinet edges below!
+      snapPoints.push({ x: roundMm(box.minX), label: `Aligned left with ${peer.label}` });
+      snapPoints.push({
+        x: roundMm(box.maxX - totalW),
+        label: `Aligned right with ${peer.label}`,
+      });
+    }
+  }
+
+  const gapValidMin = chosenGap.minX;
+  const gapValidMax = roundMm(chosenGap.maxX - totalW);
+
+  let closestSnap: { x: number; label: string; dist: number } | null = null;
+  for (const sp of snapPoints) {
+    if (sp.x < gapValidMin - 0.5 || sp.x > gapValidMax + 0.5) continue;
+    const clampedSp = roundMm(Math.max(gapValidMin, Math.min(gapValidMax, sp.x)));
+    const d = Math.abs(clampedSp - bestX);
+    if (d <= snapThresholdMm && (!closestSnap || d < closestSnap.dist)) {
+      closestSnap = { x: clampedSp, label: sp.label, dist: d };
+    }
+  }
+
+  if (closestSnap) {
+    return {
+      x: closestSnap.x,
+      mode: 'place',
+      snapReason: closestSnap.label,
+    };
+  }
+
+  return {
+    x: bestX,
+    mode: 'place',
+  };
+}
+
 /**
  * Computes metrics & collisions for every wall in a Room.
  */

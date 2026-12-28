@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SHOP_SPECS } from '../../types/specs';
 import type { Cabinet, RoomWall } from '../../types/cabinet';
 import {
+  calculateDragDropX,
   detectWallCollisions,
   findNearestValidX,
   getCabinetTotalWidthMm,
@@ -155,5 +156,65 @@ describe('3D Cabinet Collision Engine & Wall Filler Optimizer', () => {
     const optB2 = opt.updatedCabinets.find((c) => c.id === 'b2')!;
     expect(optB2.rightFillerWidth).toBe(74);
     expect(opt.floorUsedMm).toBe(2600);
+  });
+
+  it('auto-calculates magnetic flush snaps and skips tall blockers during 3D drag-and-drop', () => {
+    const tall = makeCab({
+      id: 'app1',
+      label: 'APP1',
+      type: 'appliance_cabinet',
+      width: 660,
+      height: 2148,
+      position: { x: 1000, y: 0, z: 0, rotationY: 0 }, // spans 1000..1660mm
+    });
+    const baseRight = makeCab({
+      id: 'b2',
+      label: 'B2',
+      width: 762,
+      height: 868,
+      position: { x: 1660, y: 0, z: 0, rotationY: 0 }, // spans 1660..2422mm
+    });
+    const upper = makeCab({
+      id: 'w1',
+      label: 'W1',
+      type: 'wall',
+      width: 762,
+      height: 928,
+      depth: 330,
+      position: { x: 0, y: 1372, z: 0, rotationY: 0 },
+    });
+
+    // Dragging W1 near right side of tall APP1 (1685mm -> within 45mm of 1660mm) snaps dead-flush to 1660mm!
+    const snapRight = calculateDragDropX(upper, 1685, [tall, baseRight, upper], 3600);
+    expect(snapRight.mode).toBe('place');
+    expect(snapRight.x).toBe(1660);
+
+    // Dragging W1 directly onto tall APP1 (x = 1200) refuses to collide and snaps cleanly outside APP1!
+    const avoidTall = calculateDragDropX(upper, 1200, [tall, baseRight, upper], 3600);
+    expect(avoidTall.mode).toBe('place');
+    expect(avoidTall.x === 1660 || avoidTall.x + 762 <= 1000).toBe(true);
+  });
+
+  it('detects a clean Swap when dragging a base cabinet squarely onto a same-tier neighbor', () => {
+    const db1 = makeCab({
+      id: 'db1',
+      label: 'DB1',
+      type: 'base_drawer_bank',
+      width: 762,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+    });
+    const ic1 = makeCab({
+      id: 'ic1',
+      label: 'IC1',
+      type: 'induction_cooktop_base',
+      width: 914,
+      position: { x: 762, y: 0, z: 0, rotationY: 0 },
+    });
+
+    // Drag DB1 so its center lands squarely inside IC1 (762..1676 -> center ~1220 -> x ~ 840)
+    const drop = calculateDragDropX(db1, 840, [db1, ic1], 3600);
+    expect(drop.mode).toBe('swap');
+    expect(drop.swapTargetId).toBe('ic1');
+    expect(drop.swapTargetLabel).toBe('IC1');
   });
 });
