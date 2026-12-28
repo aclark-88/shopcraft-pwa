@@ -913,32 +913,125 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
       >
         <group position={[(footprintX / 2) * S, 0, (footprintZ / 2) * S]} rotation={[0, cabRotRad, 0]}>
         <group position={[-spanOffsetX * S, 0, 0]}>
-          {cfg?.leftEndPanel && (
-            <BoxPart
-              id={`${cabinet.id}-end-panel-left`}
-              pos={[-W / 2 - T / 2 - ex, H / 2, specs.fauxInsetMode ? (specs.shakerThickness + bumper) / 2 : 0]}
-              size={[T, H, specs.fauxInsetMode ? D + specs.shakerThickness + bumper : D]}
-              color={shakerFrameColor}
-              map={frontWoodMap}
-              roughness={frontRoughness}
-              edgeColor={edgeTint}
-              selected={selectedPartId === `${cabinet.id}-end-panel-left`}
-              onClick={makeClick(`${cabinet.id}-end-panel-left`, 'Left Flanking End Panel', H, D, T)}
-            />
-          )}
-          {cfg?.rightEndPanel && (
-            <BoxPart
-              id={`${cabinet.id}-end-panel-right`}
-              pos={[W / 2 + T / 2 + ex, H / 2, specs.fauxInsetMode ? (specs.shakerThickness + bumper) / 2 : 0]}
-              size={[T, H, specs.fauxInsetMode ? D + specs.shakerThickness + bumper : D]}
-              color={shakerFrameColor}
-              map={frontWoodMap}
-              roughness={frontRoughness}
-              edgeColor={edgeTint}
-              selected={selectedPartId === `${cabinet.id}-end-panel-right`}
-              onClick={makeClick(`${cabinet.id}-end-panel-right`, 'Right Flanking End Panel', H, D, T)}
-            />
-          )}
+          {/* Left End Panel: True 5-Piece Decorative Shaker End Panel OR Flat Veneer Flanking Gable */}
+          {(() => {
+            const leftTreat = cabinet.leftEndTreatment ?? 'raw';
+            const endExt = specs.fauxInsetMode ? specs.shakerThickness + bumper : specs.shakerThickness;
+            const panelD = D + endExt;
+            const panelZ = endExt / 2;
+
+            if (leftTreat === 'applied_shaker_panel') {
+              return (
+                <group
+                  position={[(-W / 2 - specs.shakerThickness / 2 - ex * 1.25) * S, 0, panelZ * S]}
+                  rotation={[0, -Math.PI / 2, 0]}
+                >
+                  <ShakerPanel3D
+                    idPrefix={`${cabinet.id}-end-shaker-left-stiles`}
+                    centerX={0}
+                    centerY={H / 2}
+                    centerZ={0}
+                    width={panelD}
+                    height={H}
+                    thickness={specs.shakerThickness}
+                    stileWidth={specs.shakerStileWidth}
+                    railWidth={specs.shakerRailWidth}
+                    panelThickness={specs.shakerPanelThickness}
+                    colorFrame={shakerFrameColor}
+                    colorPanel={shakerPanelColor}
+                    doorStyle={activeDoorStyle}
+                    woodMap={frontWoodMap}
+                    roughness={frontRoughness}
+                    selectedPartId={selectedPartId}
+                    onSelect={makeClick(
+                      `${cabinet.id}-end-shaker-left-stiles`,
+                      'Left Decorative Shaker Fridge/Appliance End Panel',
+                      H,
+                      panelD,
+                      specs.shakerThickness,
+                    )}
+                  />
+                </group>
+              );
+            }
+
+            if (cfg?.leftEndPanel || leftTreat === 'veneer_skin' || leftTreat === 'finished_veneer') {
+              return (
+                <BoxPart
+                  id={`${cabinet.id}-end-panel-left`}
+                  pos={[-W / 2 - T / 2 - ex, H / 2, specs.fauxInsetMode ? (specs.shakerThickness + bumper) / 2 : 0]}
+                  size={[T, H, specs.fauxInsetMode ? D + specs.shakerThickness + bumper : D]}
+                  color={shakerFrameColor}
+                  map={frontWoodMap}
+                  roughness={frontRoughness}
+                  edgeColor={edgeTint}
+                  selected={selectedPartId === `${cabinet.id}-end-panel-left`}
+                  onClick={makeClick(`${cabinet.id}-end-panel-left`, 'Left Flanking End Panel', H, D, T)}
+                />
+              );
+            }
+            return null;
+          })()}
+
+          {/* Right End Panel: True 5-Piece Decorative Shaker End Panel OR Flat Veneer Flanking Gable */}
+          {(() => {
+            const rightTreat = cabinet.rightEndTreatment ?? 'raw';
+            const endExt = specs.fauxInsetMode ? specs.shakerThickness + bumper : specs.shakerThickness;
+            const panelD = D + endExt;
+            const panelZ = endExt / 2;
+
+            if (rightTreat === 'applied_shaker_panel') {
+              return (
+                <group
+                  position={[(W / 2 + specs.shakerThickness / 2 + ex * 1.25) * S, 0, panelZ * S]}
+                  rotation={[0, Math.PI / 2, 0]}
+                >
+                  <ShakerPanel3D
+                    idPrefix={`${cabinet.id}-end-shaker-right-stiles`}
+                    centerX={0}
+                    centerY={H / 2}
+                    centerZ={0}
+                    width={panelD}
+                    height={H}
+                    thickness={specs.shakerThickness}
+                    stileWidth={specs.shakerStileWidth}
+                    railWidth={specs.shakerRailWidth}
+                    panelThickness={specs.shakerPanelThickness}
+                    colorFrame={shakerFrameColor}
+                    colorPanel={shakerPanelColor}
+                    doorStyle={activeDoorStyle}
+                    woodMap={frontWoodMap}
+                    roughness={frontRoughness}
+                    selectedPartId={selectedPartId}
+                    onSelect={makeClick(
+                      `${cabinet.id}-end-shaker-right-stiles`,
+                      'Right Decorative Shaker Fridge/Appliance End Panel',
+                      H,
+                      panelD,
+                      specs.shakerThickness,
+                    )}
+                  />
+                </group>
+              );
+            }
+
+            if (cfg?.rightEndPanel || rightTreat === 'veneer_skin' || rightTreat === 'finished_veneer') {
+              return (
+                <BoxPart
+                  id={`${cabinet.id}-end-panel-right`}
+                  pos={[W / 2 + T / 2 + ex, H / 2, specs.fauxInsetMode ? (specs.shakerThickness + bumper) / 2 : 0]}
+                  size={[T, H, specs.fauxInsetMode ? D + specs.shakerThickness + bumper : D]}
+                  color={shakerFrameColor}
+                  map={frontWoodMap}
+                  roughness={frontRoughness}
+                  edgeColor={edgeTint}
+                  selected={selectedPartId === `${cabinet.id}-end-panel-right`}
+                  onClick={makeClick(`${cabinet.id}-end-panel-right`, 'Right Flanking End Panel', H, D, T)}
+                />
+              );
+            }
+            return null;
+          })()}
           {leftFiller > 0 && (
             <BoxPart
               id={`${cabinet.id}-filler-left`}

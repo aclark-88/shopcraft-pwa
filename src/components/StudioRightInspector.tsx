@@ -1718,13 +1718,38 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                         Left End Panel
                       </label>
                       <select
-                        value={cab.leftEndTreatment ?? 'raw'}
+                        value={
+                          cab.leftEndTreatment && cab.leftEndTreatment !== 'raw'
+                            ? cab.leftEndTreatment
+                            : cab.type === 'undercounter_appliance_opening' &&
+                                cab.undercounterConfig?.leftEndPanel
+                              ? 'finished_veneer'
+                              : 'raw'
+                        }
                         onChange={(e) => {
                           const next = e.target.value as ExposedEndTreatment;
+                          const isOpening = cab.type === 'undercounter_appliance_opening';
+                          const ucPatch = isOpening
+                            ? {
+                                undercounterConfig: {
+                                  ...(cab.undercounterConfig ?? {}),
+                                  applianceName:
+                                    cab.undercounterConfig?.applianceName ?? cab.name,
+                                  leftEndPanel: next !== 'raw',
+                                  rightEndPanel: Boolean(
+                                    cab.undercounterConfig?.rightEndPanel,
+                                  ),
+                                },
+                              }
+                            : {};
                           void onUpdateCabinet(
                             next !== 'raw'
-                              ? { leftEndTreatment: next, leftFillerWidth: 0 }
-                              : { leftEndTreatment: 'raw' },
+                              ? {
+                                  leftEndTreatment: next,
+                                  leftFillerWidth: 0,
+                                  ...ucPatch,
+                                }
+                              : { leftEndTreatment: 'raw', ...ucPatch },
                             { allowDirectX: true, undoLabel: `Set ${cab.name} left end panel` },
                           );
                         }}
@@ -1742,13 +1767,38 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                         Right End Panel
                       </label>
                       <select
-                        value={cab.rightEndTreatment ?? 'raw'}
+                        value={
+                          cab.rightEndTreatment && cab.rightEndTreatment !== 'raw'
+                            ? cab.rightEndTreatment
+                            : cab.type === 'undercounter_appliance_opening' &&
+                                cab.undercounterConfig?.rightEndPanel
+                              ? 'finished_veneer'
+                              : 'raw'
+                        }
                         onChange={(e) => {
                           const next = e.target.value as ExposedEndTreatment;
+                          const isOpening = cab.type === 'undercounter_appliance_opening';
+                          const ucPatch = isOpening
+                            ? {
+                                undercounterConfig: {
+                                  ...(cab.undercounterConfig ?? {}),
+                                  applianceName:
+                                    cab.undercounterConfig?.applianceName ?? cab.name,
+                                  leftEndPanel: Boolean(
+                                    cab.undercounterConfig?.leftEndPanel,
+                                  ),
+                                  rightEndPanel: next !== 'raw',
+                                },
+                              }
+                            : {};
                           void onUpdateCabinet(
                             next !== 'raw'
-                              ? { rightEndTreatment: next, rightFillerWidth: 0 }
-                              : { rightEndTreatment: 'raw' },
+                              ? {
+                                  rightEndTreatment: next,
+                                  rightFillerWidth: 0,
+                                  ...ucPatch,
+                                }
+                              : { rightEndTreatment: 'raw', ...ucPatch },
                             { allowDirectX: true, undoLabel: `Set ${cab.name} right end panel` },
                           );
                         }}

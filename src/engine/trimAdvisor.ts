@@ -463,8 +463,10 @@ export function analyzeRoomTrimAndEnds(
             const edgeX = side === 'left' ? box.minX : box.maxX;
             const hasPanel =
               side === 'left'
-                ? Boolean(cab.undercounterConfig?.leftEndPanel)
-                : Boolean(cab.undercounterConfig?.rightEndPanel);
+                ? Boolean(cab.undercounterConfig?.leftEndPanel) ||
+                  (cab.leftEndTreatment !== undefined && cab.leftEndTreatment !== 'raw')
+                : Boolean(cab.undercounterConfig?.rightEndPanel) ||
+                  (cab.rightEndTreatment !== undefined && cab.rightEndTreatment !== 'raw');
             if (hasPanel) return;
 
             const inCorner =
@@ -510,8 +512,31 @@ export function analyzeRoomTrimAndEnds(
                 },
                 quickFixes: [
                   {
-                    label: `+ Decorative ${side === 'left' ? 'Left' : 'Right'} Fridge Panel`,
+                    label: `+ Shaker ${side === 'left' ? 'Left' : 'Right'} Fridge Panel`,
                     patch: {
+                      ...(side === 'left'
+                        ? { leftEndTreatment: 'applied_shaker_panel' as ExposedEndTreatment, leftFillerWidth: 0 }
+                        : { rightEndTreatment: 'applied_shaker_panel' as ExposedEndTreatment, rightFillerWidth: 0 }),
+                      undercounterConfig: {
+                        ...(cab.undercounterConfig ?? {}),
+                        applianceName: cab.undercounterConfig?.applianceName ?? friendlyName,
+                        leftEndPanel:
+                          side === 'left'
+                            ? true
+                            : Boolean(cab.undercounterConfig?.leftEndPanel),
+                        rightEndPanel:
+                          side === 'right'
+                            ? true
+                            : Boolean(cab.undercounterConfig?.rightEndPanel),
+                      },
+                    },
+                  },
+                  {
+                    label: `+ Flat Veneer ${side === 'left' ? 'Left' : 'Right'} Panel`,
+                    patch: {
+                      ...(side === 'left'
+                        ? { leftEndTreatment: 'finished_veneer' as ExposedEndTreatment, leftFillerWidth: 0 }
+                        : { rightEndTreatment: 'finished_veneer' as ExposedEndTreatment, rightFillerWidth: 0 }),
                       undercounterConfig: {
                         ...(cab.undercounterConfig ?? {}),
                         applianceName: cab.undercounterConfig?.applianceName ?? friendlyName,
