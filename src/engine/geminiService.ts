@@ -19,7 +19,11 @@ export interface AiArchitectResponse {
   deterministicIssues: ValidationIssue[];
 }
 
-export type GeminiArchitectModel = 'gemini-helium' | 'gemini-4-neon' | 'gemini-4-carbon';
+export type GeminiArchitectModel =
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-helium'
+  | 'gemini-4-neon'
+  | 'gemini-4-carbon';
 export type GeminiImageModel = 'gemini-nano-banana-3' | 'gemini-nano-banana-2.1';
 
 export interface GeminiConnectionTestResult {
@@ -72,17 +76,30 @@ async function discoverAccountModels(apiKey: string): Promise<string[]> {
 }
 
 function pickOrderedCandidateModels(preferred: string, accountModels: string[]): string[] {
-  const priority = [
-    preferred,
-    'gemini-helium',
-    'gemini-4-hydrogen',
-    'gemini-4-neon',
-    'gemini-3.8-flash',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
-    'gemini-2.5-flash',
-    'gemini-flash-latest',
-  ];
+  const isFastPreferred = /flash-lite/i.test(preferred);
+  const priority = isFastPreferred
+    ? [
+        preferred,
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+        'gemini-flash-lite-latest',
+        'gemini-helium',
+        'gemini-4-hydrogen',
+        'gemini-2.5-flash-lite',
+        'gemini-2.5-flash',
+        'gemini-flash-latest',
+      ]
+    : [
+        preferred,
+        'gemini-helium',
+        'gemini-4-hydrogen',
+        'gemini-3.5-flash-lite',
+        'gemini-4-neon',
+        'gemini-3.8-flash',
+        'gemini-3.5-flash',
+        'gemini-2.5-flash',
+        'gemini-flash-latest',
+      ];
 
   const ordered: string[] = [];
   const addUnique = (m: string) => {
@@ -96,7 +113,7 @@ function pickOrderedCandidateModels(preferred: string, accountModels: string[]):
     }
     // Then any other active flash/pro Gemini chat model on the account
     for (const m of accountModels) {
-      if (/flash|helium|hydrogen|neon|pro/i.test(m)) addUnique(m);
+      if (/flash-lite|flash|helium|hydrogen|neon|pro/i.test(m)) addUnique(m);
     }
   }
   // Always keep preferred + primary defaults in case models.list isn't reachable
@@ -129,6 +146,7 @@ export async function callGeminiResilient(params: {
   expectJson?: boolean;
   previousInteractionId?: string;
   store?: boolean;
+  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
 }): Promise<{ text: string; modelUsed: string; interactionId?: string; apiPath: 'interactions' | 'generateContent' }> {
   const cleanKey = params.apiKey.trim();
   if (!cleanKey) {
@@ -153,7 +171,7 @@ export async function callGeminiResilient(params: {
 
   let lastError: unknown;
 
-  // Attempt 1: Fast direct call to preferred model via Interactions API
+  // Attempt 1: Fast direct call to preferred model via Interactions API (with optional low/minimal thinking for speed!)
   try {
     const res = await ai.interactions.create({
       model: params.preferredModel,
@@ -161,6 +179,7 @@ export async function callGeminiResilient(params: {
       ...(params.previousInteractionId ? { previous_interaction_id: params.previousInteractionId } : {}),
       input: inputForInteractions,
       ...(params.store === false ? { store: false } : {}),
+      ...(params.thinkingLevel ? { generation_config: { thinking_level: params.thinkingLevel } } : {}),
       ...(params.expectJson
         ? { response_format: { type: 'text', mime_type: 'application/json' } }
         : {}),
@@ -608,16 +627,18 @@ export interface Studio3DCopilotResponse {
 export async function askStudio3DCopilot(params: {
   apiKey: string;
   model?: GeminiArchitectModel;
+  thinkingLevel?: 'minimal' | 'low' | 'medium';
   userMessage: string;
   room: Room;
   cabinets: Cabinet[];
   specs: ShopSpecs;
   selectedCabinetId?: string | null;
   previousInteractionId?: string;
-}): Promise<{ result: Studio3DCopilotResponse; interactionId?: string }> {
+}): Promise<{ result: Studio3DCopilotResponse; interactionId?: string; modelUsed: string; latencyMs: number }> {
   const {
     apiKey,
-    model = 'gemini-helium',
+    model = 'gemini-3.5-flash-lite',
+    thinkingLevel = model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
     userMessage,
     room,
     cabinets,
@@ -629,127 +650,118 @@ export async function askStudio3DCopilot(params: {
   const paintRef = PAINT_COLOR_PRESETS.map((p) => `${p.name}=${p.hex}`).join(', ');
   const ctRef = COUNTERTOP_MATERIAL_OPTIONS.map((m) => `${m.id} (${m.label})`).join(', ');
 
-  const systemInstruction = `You are ShopCraft's Live 3D Kitchen Studio Copilot. The user is talking to you directly while looking at their live 3D frameless kitchen model on an iPad or computer.
+  const systemInstruction = `You are ShopCraft's Live 3D Kitchen Studio Copilot. Translate the user's request into exact JSON edit commands in \`commands\` and a 1-2 sentence \`reply\`.
 
-YOUR JOB:
-Translate the user's plain-English or spoken request into exact, safe, immediate 3D edit commands in the \`commands\` array — and confirm clearly in \`reply\`.
+COMMANDS (mm units; 1"=25.4, 24"=610, 30"=762, 36"=914, 48"=1219, 8ft=2438, 9ft=2743):
+1. flip_island_cabinets: { type:"flip_island_cabinets", rotationDeg:180|0 } (180=faces kitchen aisle; NEVER rotate perimeter_wall cabinets)
+2. update_cabinet: { type:"update_cabinet", cabinetId:"<exact id>", patch:{ name?, width?, height?, depth?, x?, y?, rotationY?, doorSwing?, leftFillerWidth?, rightFillerWidth?, leftEndTreatment?, rightEndTreatment?, backPanelTreatment?, joineryMethod?, sinkConfig?, lightingConfig? } }
+   - Wall upper/shelf vertical move: patch.y in mm from floor (18" gap = 1372mm).
+   - Sink: sinkConfig:{ enabled:true, style:"undermount_single"|"undermount_double"|"apron_farmhouse"|"prep_bar", finish:"stainless"|"white_fireclay"|"matte_black", widthMm?:762, faucetFinish?:"brushed_nickel"|"matte_black"|"brushed_brass"|"chrome" }.
+   - End panels: "applied_shaker_panel"|"veneer_skin"|"finished_veneer"|"raw" (NEVER add applied panels on wall-facing or flush-neighbor internal sides; use "finished_veneer" for step-downs beside range hood uppers or tall sides).
+3. add_window: { type:"add_window", wallId?, behindCabinetId?, name?, widthMm?:1219, heightMm?:1219, sillElevationMm?:1067, style?:"casement_pair"|"double_hung"|"picture" } (pass behindCabinetId for sink windows)
+4. delete_window: { type:"delete_window", windowId:"<id or label>" }
+5. add_cabinet: { type:"add_cabinet", wallId?, presetType:"base_door"|"base_drawer_bank"|"sink_base"|"wall"|"tall"|"induction_cooktop_base"|"appliance_cabinet"|"island_feeding_niche"|"undercounter_appliance_opening"|"floating_shelf", name?, widthMm?, heightMm?, depthMm?, drawerPattern?:"three_drawer"|"four_drawer"|"one_top_drawer"|"two_deep"|"none", sinkConfig? }
+6. delete_cabinet: { type:"delete_cabinet", cabinetId:"<exact id>" }
+7. update_specs: { type:"update_specs", patch:{ doorStyle?:"shaker"|"inset"|"beaded_inset"|"flat_panel", finishType?:"wood_grain"|"painted", woodSpecies?:"rift_white_oak"|"walnut"|"natural_maple"|"lakehouse_pine", paintColorHex?:"#hex", crownMoldingStyle?:"none"|"shaker_fascia"|"modern_cove"|"traditional_stepped", crownMoldingHeightMm?, ledPreviewOn?, countertop?:{ enabled?, material?, customColorHex?, thicknessMm?, includeBackSplashCurb? } } }
+   - Paints: ${paintRef}. Countertops: ${ctRef}.
+8. update_island_design: { type:"update_island_design", patch?:{ panelStyle?:"shaker_wainscot"|"vertical_v_groove"|"recessed_slat"|"flat_veneer"|"none", seatingOverhangMm?, waterfallLeft?, waterfallRight?, endSupportColumns? }, aisleMm? }
+9. update_room_structure: { type:"update_room_structure", ceilingHeightMm?, layoutPreset?:"single_wall"|"l_shape_right"|"l_shape_left"|"u_shape"|"galley", wallLengthUpdates?:[{ wallId, lengthMm }] }
+10. optimize_wall: { type:"optimize_wall", wallId? } (custom-sizes cabinet widths wall-to-wall & wraps windows!)
+11. run_to_ceiling: { type:"run_to_ceiling", mode?:"single_tall_upper"|"stacked_transom_uppers", glassBacklitTransoms? }
 
-COMMAND RULES & EXACT PAYLOAD FORMATS:
-1. \`flip_island_cabinets\`: { type: "flip_island_cabinets", rotationDeg: 180 | 0 }.
-   - 180° = doors/drawers face the kitchen perimeter work aisle (standard kitchen island, seating paneling on room side).
-   - 0° = doors/drawers face outward toward the living room.
-   - NEVER rotate or flip perimeter_wall cabinets! Only freestanding_island cabinets can rotate.
-2. \`update_cabinet\`: { type: "update_cabinet", cabinetId: "<exact id from state>", patch: { name?, width?, height?, depth?, x?, y?, rotationY?, leftFillerWidth?, rightFillerWidth?, leftEndTreatment?, rightEndTreatment?, backPanelTreatment?, joineryMethod?, sinkConfig?, lightingConfig? } }.
-   - For moving wall upper cabinets or floating shelves UP/DOWN: set \`patch.y\` in millimeters from finished floor (e.g. +2 inches = current y + 51; standard 18" backsplash = 1372mm / 54").
-   - For adding/changing a sink on a sink_base: set \`patch.sinkConfig\` = { enabled: true, style: "undermount_single" | "undermount_double" | "apron_farmhouse" | "prep_bar", finish: "stainless" | "white_fireclay" | "matte_black", widthMm?: 762, faucetFinish?: "brushed_nickel" | "matte_black" | "brushed_brass" | "chrome" }.
-   - For end panels: leftEndTreatment / rightEndTreatment = "applied_shaker_panel" | "veneer_skin" | "finished_veneer" | "raw".
-   - For LED lighting: patch.lightingConfig = { underCabinet?: "front_task" | "back_wash" | "none", interiorBacklit?: "rear_vertical_pair" | "none", glassDoorInsert?: boolean, toeKickAccent?: boolean }.
-3. \`add_window\`: { type: "add_window", wallId?: "<perimeter wall id>", behindCabinetId?: "<sink cabinet id>", name?: "Sink Window", widthMm?: 1219, heightMm?: 1219, sillElevationMm?: 1067, style?: "casement_pair" | "double_hung" | "picture" }.
-   - Whenever the user says "behind the sink" or "above the sink", ALWAYS pass \`behindCabinetId\` set to the sink_base cabinet's id so it centers dead-on behind the sink!
-4. \`delete_window\`: { type: "delete_window", windowId: "<id or label>" }.
-5. \`add_cabinet\`: { type: "add_cabinet", wallId: "<wall id>", presetType: "base_door"|"base_drawer_bank"|"sink_base"|"wall"|"tall"|"induction_cooktop_base"|"appliance_cabinet"|"island_feeding_niche"|"undercounter_appliance_opening"|"floating_shelf", name?: string, widthMm?: number, heightMm?: number, depthMm?: number, drawerPattern?: "three_drawer"|"four_drawer"|"one_top_drawer"|"two_deep"|"none", sinkConfig?: {...} }.
-6. \`delete_cabinet\`: { type: "delete_cabinet", cabinetId: "<exact id>" }.
-7. \`update_specs\`: { type: "update_specs", patch: { doorStyle?: "shaker"|"inset"|"beaded_inset"|"flat_panel", finishType?: "wood_grain"|"painted", woodSpecies?: "rift_white_oak"|"walnut"|"natural_maple"|"lakehouse_pine", paintColorHex?: "#hex", crownMoldingStyle?: "none"|"shaker_fascia"|"modern_cove"|"traditional_stepped", crownMoldingHeightMm?: number, ledPreviewOn?: boolean, countertop?: { enabled?: boolean, material?: "<material id>", customColorHex?: string, thicknessMm?: number, includeBackSplashCurb?: boolean } } }.
-   - Designer paint hex reference: ${paintRef} (or any valid 6-digit hex color the user asks for!).
-   - Countertop material IDs: ${ctRef}.
-8. \`update_island_design\`: { type: "update_island_design", patch?: { panelStyle?: "shaker_wainscot"|"vertical_v_groove"|"recessed_slat"|"flat_veneer"|"none", seatingOverhangMm?: number, waterfallLeft?: boolean, waterfallRight?: boolean, endSupportColumns?: boolean }, aisleMm?: number }.
-9. \`update_room_structure\`: { type: "update_room_structure", ceilingHeightMm?: number, layoutPreset?: "single_wall"|"l_shape_right"|"l_shape_left"|"u_shape"|"galley", wallLengthUpdates?: [{ wallId, lengthMm }] }.
-10. \`optimize_wall\`: { type: "optimize_wall", wallId?: "<wall id or omit for all>" }.
-11. \`run_to_ceiling\`: { type: "run_to_ceiling", mode?: "single_tall_upper"|"stacked_transom_uppers", glassBacklitTransoms?: boolean }.
+CUSTOM CABINETRY RULES:
+- Custom cabinetry adjusts box widths cleanly to fit non-standard walls & wrap symmetrically around windows instead of slapping stock boxes with giant gaps/fillers.
+- Never trap tall towers inside a 90° countertop corner; keep 3" filler for fridge/range against walls, 1.5" for wall-adjacent drawers/doors, >=30" (66" off floor) above cooktops.
+- If user says "this"/"selected", use selectedCabinetId.
 
-APPLIANCE, DOOR SWING & HANDLE CLEARANCE EXPERTISE:
-- Always inspect \`detectedClearanceWarnings\` in the live state! You intimately understand kitchen ergonomics:
-  - Refrigerators next to a side wall need 3" (76mm) hinge filler so doors open past 90° and crisper bins pull out.
-  - Ranges & wall ovens have 3"+ proud handles — adjacent drawers/doors need 1.5" (38mm) filler, and 90° corners facing a range/fridge need 4" (102mm) corner filler so drawers don't smash into handles!
-  - Drawers or wall-hinged doors against a side wall need 1.5" (38mm) filler so handles/pulls clear drywall & trim (or flip single-door hinge swing!).
-  - Dishwashers drop 27" when open — avoid trapping them in tight 90° corners, keep them within 36" of the sink base, and always ensure a 3/4" support end panel on open counter ends.
-  - REAL-WORLD LAYOUT GOTCHAS: NEVER place a full-height tall cabinet, pantry, wall oven, or refrigerator directly inside a 90° L-shape/U-shape inside corner where a countertop runs in (it creates a dark unreachable corner cave and blocks adjacent doors/uppers!). Tall towers ALWAYS anchor the far outer ends of a wall run. Never split a continuous prep countertop with a mid-wall tall tower, and keep upper cabinets >= 30" (66" off floor) above cooktops/ranges for fire & hood clearance.
-- When the user asks to check or fix awkward areas, door swings, handle clearances, corner traps, or appliances, explain each real issue clearly in plain English and emit the exact \`update_cabinet\` commands to resolve them!
+RETURN ONLY ONE RAW JSON OBJECT: {"reply":"...","commands":[...]}`;
 
-UNITS: All dimensions in JSON MUST be in millimeters (1" = 25.4mm, 12" = 305mm, 24" = 610mm, 30" = 762mm, 36" = 914mm, 42" = 1067mm, 48" = 1219mm, 8ft = 2438mm, 9ft = 2743mm, 10ft = 3048mm).
-If the user refers to "this cabinet" or "the selected one", use \`selectedCabinetId\`.
-Keep \`reply\` crisp, practical, and friendly (1-2 sentences).`;
+  const needsDiagnostics =
+    /check|fix|awkward|clash|hit|clear|filler|trim|panel|gotcha|issue|problem|wrong|review|audit|swing|handle|corner|appliance|optimiz/i.test(
+      userMessage,
+    );
 
-  const detectedClearanceWarnings = analyzeRoomTrimAndEnds(room, cabinets, specs)
-    .filter((r) => r.severity === 'action' || r.severity === 'recommended')
-    .map((r) => ({
-      kind: r.kind,
-      severity: r.severity,
-      cabinetId: r.cabinetId,
-      cabinetName: r.cabinetName,
-      location: r.locationHint,
-      title: r.title,
-      reason: r.reason,
-      recommendation: r.recommendation,
-    }));
+  const detectedClearanceWarnings = needsDiagnostics
+    ? analyzeRoomTrimAndEnds(room, cabinets, specs)
+        .filter((r) => r.severity === 'action' || r.severity === 'recommended')
+        .map((r) => ({
+          kind: r.kind,
+          cabinetId: r.cabinetId,
+          cabinetName: r.cabinetName,
+          title: r.title,
+          recommendation: r.recommendation,
+        }))
+    : undefined;
 
-  const liveState = JSON.stringify(
-    {
-      selectedCabinetId: selectedCabinetId ?? null,
-      detectedClearanceWarnings,
-      room: {
-        id: room.id,
-        name: room.name,
-        ceilingHeightMm: room.ceilingHeightMm,
-        layoutPreset: room.layoutPreset ?? 'l_shape_right',
-        walls: room.walls.map((w) => ({
-          id: w.id,
-          name: w.name,
-          zone: getWallPlacementZone(w),
-          lengthMm: w.lengthMm,
-          islandAisleMm: w.islandAisleMm,
-          islandDesign: w.islandDesign,
-          windows: (w.windows ?? []).map((win) => ({
-            id: win.id,
-            label: win.label,
-            name: win.name,
-            xMm: win.xMm,
-            widthMm: win.widthMm,
-            heightMm: win.heightMm,
-            sillElevationMm: win.sillElevationMm,
-          })),
-        })),
-      },
-      cabinets: cabinets.map((c) => ({
-        id: c.id,
-        label: c.label,
-        name: c.name,
-        type: c.type,
-        wallId: c.wallId,
-        width: c.width,
-        height: c.height,
-        depth: c.depth,
-        x: c.position.x,
-        y: c.position.y,
-        rotationY: c.position.rotationY ?? 0,
-        sinkConfig: c.sinkConfig,
-        leftEndTreatment: c.leftEndTreatment,
-        rightEndTreatment: c.rightEndTreatment,
-        lightingConfig: c.lightingConfig,
+  const liveState = JSON.stringify({
+    selectedCabinetId: selectedCabinetId ?? null,
+    ...(detectedClearanceWarnings ? { warnings: detectedClearanceWarnings } : {}),
+    room: {
+      id: room.id,
+      name: room.name,
+      ceilingHeightMm: room.ceilingHeightMm,
+      layoutPreset: room.layoutPreset ?? 'l_shape_right',
+      walls: room.walls.map((w) => ({
+        id: w.id,
+        name: w.name,
+        zone: getWallPlacementZone(w),
+        lengthMm: w.lengthMm,
+        ...(w.islandAisleMm ? { islandAisleMm: w.islandAisleMm } : {}),
+        ...(w.islandDesign ? { islandDesign: w.islandDesign } : {}),
+        ...(w.windows?.length
+          ? {
+              windows: w.windows.map((win) => ({
+                id: win.id,
+                label: win.label,
+                name: win.name,
+                xMm: win.xMm,
+                widthMm: win.widthMm,
+                heightMm: win.heightMm,
+                sillElevationMm: win.sillElevationMm,
+              })),
+            }
+          : {}),
       })),
-      finishes: {
-        doorStyle: specs.doorStyle,
-        finishType: specs.finishType,
-        woodSpecies: specs.woodSpecies,
-        paintColorHex: specs.paintColorHex,
-        crownMoldingStyle: specs.crownMoldingStyle,
-        countertop: specs.countertop,
-      },
     },
-    null,
-    2,
-  );
+    cabinets: cabinets.map((c) => ({
+      id: c.id,
+      label: c.label,
+      name: c.name,
+      type: c.type,
+      wallId: c.wallId,
+      w: c.width,
+      h: c.height,
+      d: c.depth,
+      x: c.position.x,
+      y: c.position.y,
+      ...(c.position.rotationY ? { rot: c.position.rotationY } : {}),
+      ...(c.leftFillerWidth ? { lf: c.leftFillerWidth } : {}),
+      ...(c.rightFillerWidth ? { rf: c.rightFillerWidth } : {}),
+      ...(c.sinkConfig?.enabled ? { sink: c.sinkConfig.style } : {}),
+      ...(c.leftEndTreatment && c.leftEndTreatment !== 'raw' ? { le: c.leftEndTreatment } : {}),
+      ...(c.rightEndTreatment && c.rightEndTreatment !== 'raw' ? { re: c.rightEndTreatment } : {}),
+    })),
+    finishes: {
+      doorStyle: specs.doorStyle,
+      finishType: specs.finishType,
+      woodSpecies: specs.woodSpecies,
+      paintColorHex: specs.paintColorHex,
+      crownMoldingStyle: specs.crownMoldingStyle,
+      countertop: specs.countertop?.material,
+    },
+  });
 
+  const startedAt = performance.now();
   const response = await callGeminiResilient({
     apiKey,
     preferredModel: model,
-    systemInstruction:
-      systemInstruction +
-      '\n\nRETURN ONLY ONE RAW JSON OBJECT: { "reply": "...", "commands": [ ... ] }',
+    thinkingLevel,
+    systemInstruction,
     previousInteractionId,
-    userText: `LIVE 3D MODEL STATE:\n${liveState}\n\nUSER SPOKEN/TYPED REQUEST:\n${userMessage}`,
+    userText: `STATE:${liveState}\nREQUEST:${userMessage}`,
     expectJson: true,
   });
+  const latencyMs = Math.round(performance.now() - startedAt);
 
   const rawText = response.text;
   try {
@@ -759,6 +771,8 @@ Keep \`reply\` crisp, practical, and friendly (1-2 sentences).`;
     };
     return {
       interactionId: response.interactionId,
+      modelUsed: response.modelUsed,
+      latencyMs,
       result: {
         reply: parsed.reply || 'Updated your 3D model.',
         commands: Array.isArray(parsed.commands) ? parsed.commands : [],
@@ -767,6 +781,8 @@ Keep \`reply\` crisp, practical, and friendly (1-2 sentences).`;
   } catch {
     return {
       interactionId: response.interactionId,
+      modelUsed: response.modelUsed,
+      latencyMs,
       result: {
         reply: rawText || 'Done.',
         commands: [],

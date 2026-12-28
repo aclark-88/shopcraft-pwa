@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -74,6 +75,7 @@ interface StudioRightInspectorProps {
   geminiApiKey?: string;
   canUndo?: boolean;
   onUndo?: () => Promise<void>;
+  onPushUndoSnapshot?: (label: string) => void;
   onExecuteAiCommands?: (commands: Studio3DCommand[], undoLabel: string) => Promise<string[]>;
   onOpenApiKeySettings?: () => void;
   activeBuild: CabinetBuildResult | undefined;
@@ -120,12 +122,13 @@ interface StudioRightInspectorProps {
   onPreviewRecommendation?: (rec: TrimRecommendation | null) => void;
 }
 
-export function StudioRightInspector({
+export const StudioRightInspector = memo(function StudioRightInspector({
   room,
   allCabinets = [],
   geminiApiKey = '',
   canUndo = false,
   onUndo,
+  onPushUndoSnapshot,
   onExecuteAiCommands,
   onOpenApiKeySettings,
   activeBuild,
@@ -326,6 +329,7 @@ export function StudioRightInspector({
             geminiApiKey={geminiApiKey}
             canUndo={canUndo}
             onUndo={onUndo ?? (async () => {})}
+            onPushUndoSnapshot={onPushUndoSnapshot}
             onExecuteCommands={onExecuteAiCommands ?? (async () => [])}
             onOpenApiKeySettings={onOpenApiKeySettings ?? (() => {})}
           />
@@ -1829,4 +1833,4 @@ export function StudioRightInspector({
       </div>
     </aside>
   );
-}
+});

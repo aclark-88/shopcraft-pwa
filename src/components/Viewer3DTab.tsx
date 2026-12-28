@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import { Canvas, type ThreeEvent, useThree } from '@react-three/fiber';
-import { ContactShadows, OrbitControls } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   AlertTriangle,
@@ -141,7 +141,10 @@ interface SceneApi {
   camera: THREE.Camera;
   domElement: HTMLCanvasElement;
   invalidate: () => void;
+  capturePng: () => string;
 }
+
+const DEFAULT_ORBIT_TARGET: [number, number, number] = [0, 0.85, 0];
 
 interface ActiveDragState {
   cabinetId: string;
@@ -311,23 +314,33 @@ function StudioCameraRig({
   singleWall,
   onContextStatus,
   sceneApiRef,
-  depsKey,
+  orbitRef,
+  renderTrigger,
 }: {
   preset: CameraPreset;
   isolated: boolean;
   singleWall: boolean;
   onContextStatus: (lost: boolean) => void;
   sceneApiRef: MutableRefObject<SceneApi | null>;
-  depsKey: string;
+  orbitRef: MutableRefObject<ComponentRef<typeof OrbitControls> | null>;
+  renderTrigger: number;
 }) {
-  const { camera, gl, invalidate } = useThree();
+  const { camera, gl, scene, invalidate } = useThree();
 
   useEffect(() => {
-    sceneApiRef.current = { camera, domElement: gl.domElement, invalidate };
+    sceneApiRef.current = {
+      camera,
+      domElement: gl.domElement,
+      invalidate,
+      capturePng: () => {
+        gl.render(scene, camera);
+        return gl.domElement.toDataURL('image/png');
+      },
+    };
     return () => {
       sceneApiRef.current = null;
     };
-  }, [camera, gl, invalidate, sceneApiRef]);
+  }, [camera, gl, scene, invalidate, sceneApiRef]);
 
   useEffect(() => {
     const d = isolated ? 1.85 : singleWall ? 3.5 : 4.5;
@@ -340,14 +353,19 @@ function StudioCameraRig({
     } else {
       camera.position.set(-d * 0.58, d * 0.54, d * 0.88);
     }
-    camera.lookAt(0, 0.85, 0);
+    if (orbitRef.current) {
+      orbitRef.current.target.set(0, 0.85, 0);
+      orbitRef.current.update();
+    } else {
+      camera.lookAt(0, 0.85, 0);
+    }
     camera.updateProjectionMatrix();
     invalidate();
-  }, [preset, isolated, singleWall, camera, invalidate]);
+  }, [preset, isolated, singleWall, camera, orbitRef, invalidate]);
 
   useEffect(() => {
     invalidate();
-  }, [depsKey, invalidate]);
+  }, [renderTrigger, invalidate]);
 
   useEffect(() => {
     const canvas = gl.domElement;
@@ -359,11 +377,22 @@ function StudioCameraRig({
       onContextStatus(false);
       invalidate();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (gl.getContext().isContextLost()) {
+          onContextStatus(true);
+        } else {
+          invalidate();
+        }
+      }
+    };
     canvas.addEventListener('webglcontextlost', onLost, false);
     canvas.addEventListener('webglcontextrestored', onRestored, false);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [gl, invalidate, onContextStatus]);
 
@@ -417,8 +446,19 @@ export function Viewer3DTab({
   const sceneApiRef = useRef<SceneApi | null>(null);
   const orbitRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const activeDragRef = useRef<ActiveDragState | null>(null);
-  const longPressTimerRef = useRef<number | null>(null);
+  const activeGestureCleanupRef = useRef<(() => void) | null>(null);
   const justDraggedRef = useRef(false);
+  const sceneRenderTickRef = useRef(0);
+  sceneRenderTickRef.current += 1;
+
+  // Guarantee cleanup if component unmounts mid-drag (never leaves orphaned listeners or timers)
+  useEffect(() => {
+    return () => {
+      activeGestureCleanupRef.current?.();
+      activeGestureCleanupRef.current = null;
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setLayoutToast(msg);
@@ -818,11 +858,30 @@ export function Viewer3DTab({
     [cabinets, walls, specs.unit, showToast, getWallTrackLengthMm, updateIslandAisleMm, pushUndoSnapshot],
   );
 
+  // Stable memoized selection callbacks so React.memo on Cabinet3DModel prevents needless re-renders
+  const handleSelectCabinet = useCallback((id: string) => {
+    if (justDraggedRef.current) return;
+    setSelectedWindowRef(null);
+    setSelectedCabinetId(id);
+  }, []);
+
+  const handleSelectPart = useCallback((info: SelectedPartInfo) => {
+    if (justDraggedRef.current) return;
+    setSelectedWindowRef(null);
+    setSelectedPart(info);
+  }, []);
+
   // Handle long-press (300ms hold) or immediate Drag-Mode pointer down on any 3D cabinet
+  // Hardened against iPad multi-touch pinch-to-zoom races, orphaned timers, and OrbitControls pointer lockups!
   const handlePointerDownCabinet = useCallback(
     (cabinetId: string, e: ThreeEvent<PointerEvent>) => {
       if (isolated || exploded) return;
       if (e.nativeEvent.pointerType === 'mouse' && e.nativeEvent.button !== 0) return;
+      // Ignore secondary touch fingers (e.g. 2-finger pinch-to-zoom or pan on iPad!)
+      if (e.nativeEvent.isPrimary === false) {
+        activeGestureCleanupRef.current?.();
+        return;
+      }
 
       const cab = cabinets.find((c) => c.id === cabinetId);
       if (!cab) return;
@@ -830,6 +889,8 @@ export function Viewer3DTab({
       const wp = wallPlacements.find((p) => p.wall.id === wallId);
       if (!wp) return;
 
+      // Always tear down any prior pending gesture BEFORE starting a new one (prevents orphaned timers!)
+      activeGestureCleanupRef.current?.();
       setSelectedCabinetId(cabinetId);
 
       const startX = e.nativeEvent.clientX;
@@ -838,6 +899,10 @@ export function Viewer3DTab({
       let latestX = startX;
       let latestY = startY;
       let started = false;
+      let cancelled = false;
+      let localTimerId: number | null = null;
+      let rafId: number | null = null;
+      let pendingDragState: ActiveDragState | null = null;
 
       const elevated = isElevatedWallUnit(cab);
       const cabMinY = elevated
@@ -856,8 +921,17 @@ export function Viewer3DTab({
           : 0;
       const counterTopMm = countertopSummary.finishedCounterHeightMm || 914;
 
+      const flushPendingDrag = () => {
+        rafId = null;
+        if (cancelled || !pendingDragState) return;
+        const next = pendingDragState;
+        pendingDragState = null;
+        setActiveDrag(next);
+        sceneApiRef.current?.invalidate();
+      };
+
       const startDragNow = (cx: number, cy: number) => {
-        if (started) return;
+        if (started || cancelled) return;
         const api = sceneApiRef.current;
         if (!api) return;
 
@@ -897,9 +971,14 @@ export function Viewer3DTab({
 
         started = true;
         justDraggedRef.current = true;
+        // Bubble pointercancel so OrbitControls's ownerDocument listener cleans up its internal _pointers array!
         try {
           api.domElement.dispatchEvent(
-            new PointerEvent('pointercancel', { pointerId: activePointerId, bubbles: false }),
+            new PointerEvent('pointercancel', {
+              pointerId: activePointerId,
+              bubbles: true,
+              cancelable: true,
+            }),
           );
         } catch {
           // ignore on older browsers
@@ -937,7 +1016,15 @@ export function Viewer3DTab({
         api.invalidate();
       };
 
+      const onSecondPointerDown = (ev: PointerEvent) => {
+        // Multi-touch detected (pinch-to-zoom / 2-finger pan) -> abort pending long-press or drag cleanly!
+        if (ev.pointerId !== activePointerId) {
+          abortDrag();
+        }
+      };
+
       const onMove = (ev: PointerEvent) => {
+        if (cancelled || ev.pointerId !== activePointerId) return;
         latestX = ev.clientX;
         latestY = ev.clientY;
 
@@ -957,7 +1044,11 @@ export function Viewer3DTab({
         let nextAisleMm = currentDrag.previewAisleMm;
         let nextAisleLabel: string | undefined;
 
-        if (currentDrag.isIsland && currentDrag.grabStartWorldZMm !== undefined && currentDrag.initialAisleMm !== undefined) {
+        if (
+          currentDrag.isIsland &&
+          currentDrag.grabStartWorldZMm !== undefined &&
+          currentDrag.initialAisleMm !== undefined
+        ) {
           const horizHit = projectPointerToHorizontalXZMm(
             ev.clientX,
             ev.clientY,
@@ -994,7 +1085,6 @@ export function Viewer3DTab({
         }
         if (hitX === null) return;
 
-        // Compute vertical elevation Y FIRST for elevated wall uppers & floating shelves
         let nextY = currentDrag.previewY;
         let nextVerticalSnap: string | undefined;
         if (currentDrag.isElevated && hitY !== null && currentDrag.grabOffsetYMm !== undefined) {
@@ -1026,6 +1116,17 @@ export function Viewer3DTab({
           wp.wall.windows ?? [],
         );
 
+        // Skip React re-render if snapped position didn't actually change!
+        if (
+          drop.x === currentDrag.previewX &&
+          nextY === currentDrag.previewY &&
+          nextAisleMm === currentDrag.previewAisleMm &&
+          drop.mode === currentDrag.mode &&
+          drop.swapTargetId === currentDrag.swapTargetId
+        ) {
+          return;
+        }
+
         const nextDrag: ActiveDragState = {
           ...currentDrag,
           previewX: drop.x,
@@ -1039,42 +1140,86 @@ export function Viewer3DTab({
           swapTargetLabel: drop.swapTargetLabel,
         };
         activeDragRef.current = nextDrag;
-        setActiveDrag(nextDrag);
-        api.invalidate();
+        pendingDragState = nextDrag;
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(flushPendingDrag);
+        }
       };
 
-      const onEnd = () => {
+      const finishAndRestoreOrbit = (commit: boolean) => {
         const finishedDrag = activeDragRef.current;
         cleanup();
-        if (started && finishedDrag) {
+        if (started) {
           activeDragRef.current = null;
           setActiveDrag(null);
-          if (orbitRef.current) orbitRef.current.enabled = true;
-          void commitDragDrop(finishedDrag);
+          if (orbitRef.current) {
+            orbitRef.current.enabled = true;
+            orbitRef.current.update();
+          }
+          if (commit && finishedDrag) {
+            void commitDragDrop(finishedDrag);
+          }
           window.setTimeout(() => {
             justDraggedRef.current = false;
           }, 120);
         }
       };
 
-      const cleanup = () => {
-        if (longPressTimerRef.current) {
-          window.clearTimeout(longPressTimerRef.current);
-          longPressTimerRef.current = null;
-        }
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onEnd);
-        window.removeEventListener('pointercancel', onEnd);
+      const abortDrag = () => finishAndRestoreOrbit(false);
+
+      const onEnd = (ev: PointerEvent) => {
+        if (ev.pointerId !== activePointerId) return;
+        finishAndRestoreOrbit(true);
       };
 
+      const onCancel = (ev: PointerEvent) => {
+        if (ev.pointerId !== activePointerId) return;
+        // Ignore our own synthetic pointercancel fired on startDragNow
+        if (!ev.isTrusted && started) return;
+        finishAndRestoreOrbit(false);
+      };
+
+      const onKeyEscape = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') abortDrag();
+      };
+
+      const onWindowBlur = () => abortDrag();
+
+      const cleanup = () => {
+        cancelled = true;
+        if (localTimerId !== null) {
+          window.clearTimeout(localTimerId);
+          localTimerId = null;
+        }
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        pendingDragState = null;
+        window.removeEventListener('pointerdown', onSecondPointerDown);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('blur', onWindowBlur);
+        window.removeEventListener('keydown', onKeyEscape);
+        if (activeGestureCleanupRef.current === abortDrag) {
+          activeGestureCleanupRef.current = null;
+        }
+      };
+
+      activeGestureCleanupRef.current = abortDrag;
+      window.addEventListener('pointerdown', onSecondPointerDown, { passive: true });
       window.addEventListener('pointermove', onMove, { passive: true });
       window.addEventListener('pointerup', onEnd);
-      window.addEventListener('pointercancel', onEnd);
+      window.addEventListener('pointercancel', onCancel);
+      window.addEventListener('blur', onWindowBlur);
+      window.addEventListener('keydown', onKeyEscape);
 
       if (dragMode) {
         startDragNow(startX, startY);
       } else {
-        longPressTimerRef.current = window.setTimeout(() => {
+        localTimerId = window.setTimeout(() => {
+          localTimerId = null;
           startDragNow(latestX, latestY);
         }, LONG_PRESS_MS);
       }
@@ -1096,9 +1241,10 @@ export function Viewer3DTab({
   );
 
   const handleExportClayPng = () => {
-    const canvas = canvasWrapperRef.current?.querySelector('canvas');
-    if (!canvas) return;
-    const dataUrl = canvas.toDataURL('image/png');
+    const dataUrl =
+      sceneApiRef.current?.capturePng() ??
+      canvasWrapperRef.current?.querySelector('canvas')?.toDataURL('image/png');
+    if (!dataUrl) return;
     const a = document.createElement('a');
     a.href = dataUrl;
     a.download = `shopcraft-3d-${clayMode ? 'clay' : 'studio'}-${new Date().toISOString().slice(0, 10)}.png`;
@@ -1106,9 +1252,11 @@ export function Viewer3DTab({
   };
 
   const handleSendToAiRender = () => {
-    const canvas = canvasWrapperRef.current?.querySelector('canvas');
-    if (!canvas) return;
-    onSendClayToRender(canvas.toDataURL('image/png'));
+    const dataUrl =
+      sceneApiRef.current?.capturePng() ??
+      canvasWrapperRef.current?.querySelector('canvas')?.toDataURL('image/png');
+    if (!dataUrl) return;
+    onSendClayToRender(dataUrl);
   };
 
   const updateSelectedCabinet = async (
@@ -1240,13 +1388,16 @@ export function Viewer3DTab({
       maxEndFillerMm: 90,
       startCornerBaseReserveMm: reserves.startBaseMm,
       startCornerUpperReserveMm: reserves.startUpperMm,
+      endCornerBaseReserveMm: reserves.endBaseMm,
+      endCornerUpperReserveMm: reserves.endUpperMm,
+      customFitWidths: true,
     });
 
     await db.cabinets.bulkPut(result.updatedCabinets);
     const summary =
       result.notes.length > 0
-        ? result.notes[0]
-        : `Packed ${wallToOptimize.name} flush with scribe & corner fillers (0 collisions).`;
+        ? result.notes.slice(0, 2).join(' · ')
+        : `Custom-fitted ${wallToOptimize.name} flush with minimal scribes & zero collisions.`;
     showToast(summary);
   };
 
@@ -1264,6 +1415,9 @@ export function Viewer3DTab({
         maxEndFillerMm: 90,
         startCornerBaseReserveMm: reserves.startBaseMm,
         startCornerUpperReserveMm: reserves.startUpperMm,
+        endCornerBaseReserveMm: reserves.endBaseMm,
+        endCornerUpperReserveMm: reserves.endUpperMm,
+        customFitWidths: true,
       });
       updates.push(...res.updatedCabinets);
     }
@@ -1618,24 +1772,26 @@ export function Viewer3DTab({
   };
 
   // Keyboard Delete / Backspace removes the currently selected window or cabinet (instant Undo available!)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedWindow) {
-          e.preventDefault();
-          void handleDeleteWindow(selectedWindow.wall.id, selectedWindow.win);
-        } else if (activeBuild && !libraryOpen && !applianceModalOpen && !archModalOpen && !roomDimsOpen) {
-          e.preventDefault();
-          void handleDeleteCabinet(activeBuild.cabinet);
-        }
+  const deleteKeyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  deleteKeyHandlerRef.current = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (selectedWindow) {
+        e.preventDefault();
+        void handleDeleteWindow(selectedWindow.wall.id, selectedWindow.win);
+      } else if (activeBuild && !libraryOpen && !applianceModalOpen && !archModalOpen && !roomDimsOpen) {
+        e.preventDefault();
+        void handleDeleteCabinet(activeBuild.cabinet);
       }
-    };
+    }
+  };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => deleteKeyHandlerRef.current(e);
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, []);
 
   // PLANS & ELEVATIONS VIEW
   if (forcedMode === 'elevations') {
@@ -2648,15 +2804,14 @@ export function Viewer3DTab({
           )}
         </div>
 
-        {/* Three.js Canvas */}
+        {/* Three.js Canvas — Optimized for 60fps iPadOS Safari (no ContactShadows 5-pass loop, no preserveDrawingBuffer stalls) */}
         <CanvasErrorBoundary onReset={() => setCanvasKey((k) => k + 1)}>
           <Canvas
             key={canvasKey}
             frameloop="demand"
             shadows
-            dpr={[1, 2]}
+            dpr={[1, 1.5]}
             gl={{
-              preserveDrawingBuffer: true,
               antialias: true,
               powerPreference: 'default',
             }}
@@ -2668,31 +2823,33 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.name}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.position.rotationY ?? 0}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.backPanelTreatment ?? 'raw'}:${b.cabinet.sinkConfig?.enabled ?? false}:${b.cabinet.sinkConfig?.style ?? ''}:${b.cabinet.sinkConfig?.finish ?? ''}:${b.cabinet.sinkConfig?.widthMm ?? 0}:${b.cabinet.sinkConfig?.faucetFinish ?? ''}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${room?.layoutPreset ?? ''}-${walls.map((w) => `${w.id}:${w.zone ?? ''}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${w.islandDesign?.panelStyle ?? ''}:${w.islandDesign?.seatingOverhangMm ?? ''}:${w.islandDesign?.waterfallLeft ?? ''}:${w.islandDesign?.waterfallRight ?? ''}:${w.islandDesign?.endSupportColumns ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewY ?? ''}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${previewedRec?.id ?? 'noprev'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${selectedWindowRef?.windowId ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}-${specs.countertop?.enabled ?? true}-${specs.countertop?.material ?? ''}-${specs.countertop?.customColorHex ?? ''}-${specs.countertop?.thicknessMm ?? 38}-${specs.countertop?.frontOverhangMm ?? 38}-${specs.countertop?.sideOverhangMm ?? 25}-${specs.countertop?.includeBackSplashCurb ?? false}`}
+              orbitRef={orbitRef}
+              renderTrigger={sceneRenderTickRef.current}
             />
             <color attach="background" args={['#f4f3ef']} />
-            <ambientLight intensity={0.82} />
+            <ambientLight intensity={0.68} />
+            <hemisphereLight args={['#ffffff', '#d6d3d1', 0.32]} />
             <directionalLight
               position={[4.5, 7, 5.5]}
               intensity={0.95}
               castShadow
               shadow-mapSize={[1024, 1024]}
+              shadow-bias={-0.0004}
+              shadow-radius={3}
+              shadow-camera-left={-4.8}
+              shadow-camera-right={4.8}
+              shadow-camera-top={4.8}
+              shadow-camera-bottom={-4.8}
+              shadow-camera-near={0.5}
+              shadow-camera-far={18}
             />
-            <directionalLight position={[-4, 5, -3]} intensity={0.35} />
+            <directionalLight position={[-4, 5, -3]} intensity={0.32} />
 
             {/* Warm Studio Floor Slab */}
             <mesh position={[0, -0.004, 0.35]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
               <planeGeometry args={[8.5, 6.5]} />
               <meshStandardMaterial color={clayMode ? '#e4e4e7' : '#d6c19e'} roughness={0.92} />
             </mesh>
-
-            <ContactShadows
-              position={[0, 0.002, 0]}
-              opacity={0.26}
-              scale={10}
-              blur={2.2}
-              far={3.2}
-            />
 
             {isolated && activeBuild ? (
               <Cabinet3DModel
@@ -2707,8 +2864,8 @@ export function Viewer3DTab({
                 hideDoors={hideDoors}
                 exploded={exploded}
                 clayMode={clayMode}
-                onSelectCabinet={(id) => setSelectedCabinetId(id)}
-                onSelectPart={(info) => setSelectedPart(info)}
+                onSelectCabinet={handleSelectCabinet}
+                onSelectPart={handleSelectPart}
               />
             ) : (
               wallPlacements.map((wp) => {
@@ -2940,16 +3097,8 @@ export function Viewer3DTab({
                           exploded={exploded}
                           clayMode={clayMode}
                           onPointerDownCabinet={handlePointerDownCabinet}
-                          onSelectCabinet={(id) => {
-                            if (justDraggedRef.current) return;
-                            setSelectedWindowRef(null);
-                            setSelectedCabinetId(id);
-                          }}
-                          onSelectPart={(info) => {
-                            if (justDraggedRef.current) return;
-                            setSelectedWindowRef(null);
-                            setSelectedPart(info);
-                          }}
+                          onSelectCabinet={handleSelectCabinet}
+                          onSelectPart={handleSelectPart}
                         />
                       );
                     })}
@@ -3184,7 +3333,7 @@ export function Viewer3DTab({
               minDistance={0.75}
               maxDistance={11}
               maxPolarAngle={Math.PI / 2 - 0.01}
-              target={[0, 0.85, 0]}
+              target={DEFAULT_ORBIT_TARGET}
             />
           </Canvas>
         </CanvasErrorBoundary>
@@ -3483,6 +3632,7 @@ export function Viewer3DTab({
           geminiApiKey={geminiApiKey}
           canUndo={canUndo}
           onUndo={undo}
+          onPushUndoSnapshot={pushUndoSnapshot}
           onExecuteAiCommands={handleExecuteAiCommands}
           onOpenApiKeySettings={onOpenApiKeySettings}
           activeBuild={activeBuild}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SHOP_SPECS } from '../../types/specs';
-import type { Cabinet, RoomWall } from '../../types/cabinet';
+import type { Cabinet, Room, RoomWall } from '../../types/cabinet';
 import {
   calculateDragDropX,
   detectWallCollisions,
@@ -8,6 +8,7 @@ import {
   getCabinetTotalWidthMm,
   optimizeWallRun,
 } from '../layoutEngine';
+import { analyzeRoomTrimAndEnds } from '../trimAdvisor';
 
 const makeCab = (overrides: Partial<Cabinet>): Cabinet => ({
   id: 'c1',
@@ -216,5 +217,118 @@ describe('3D Cabinet Collision Engine & Wall Filler Optimizer', () => {
     expect(drop.mode).toBe('swap');
     expect(drop.swapTargetId).toBe('ic1');
     expect(drop.swapTargetLabel).toBe('IC1');
+  });
+
+  it('custom-fits cabinet widths to non-standard walls, centers sink under window, and wraps uppers symmetrically', () => {
+    const wall: RoomWall = {
+      id: 'wall-win',
+      name: 'Sink & Window Wall',
+      lengthMm: 3500, // Non-standard wall width!
+      hasLedgestoneBacksplash: false,
+      windows: [
+        {
+          id: 'win-1',
+          label: 'WIN1',
+          name: 'Lakeview Window',
+          xMm: 1150, // centered at 1750mm
+          widthMm: 1200,
+          heightMm: 1200,
+          sillElevationMm: 1067,
+          casingWidthMm: 89, // outer trim 1061..2439mm
+          style: 'casement_pair',
+        },
+      ],
+    };
+
+    const baseL = makeCab({ id: 'bL', label: 'B1', width: 610, position: { x: 0, y: 0, z: 0, rotationY: 0 } });
+    const sink = makeCab({ id: 'sb', label: 'SB1', type: 'sink_base', width: 914, position: { x: 700, y: 0, z: 0, rotationY: 0 } });
+    const baseR = makeCab({ id: 'bR', label: 'B2', width: 610, position: { x: 1700, y: 0, z: 0, rotationY: 0 } });
+    const up1 = makeCab({ id: 'u1', label: 'W1', type: 'wall', width: 610, height: 928, depth: 330, position: { x: 0, y: 1372, z: 0, rotationY: 0 } });
+    const up2 = makeCab({ id: 'u2', label: 'W2', type: 'wall', width: 610, height: 928, depth: 330, position: { x: 650, y: 1372, z: 0, rotationY: 0 } });
+
+    const opt = optimizeWallRun(wall, [baseL, sink, baseR, up1, up2], DEFAULT_SHOP_SPECS, {
+      minWallScribeMm: 38,
+      customFitWidths: true,
+    });
+
+    expect(opt.collisions).toHaveLength(0);
+    // Floor run fills the entire 3500mm non-standard wall cleanly with 38mm end scribes (no giant gap!)
+    expect(opt.floorUsedMm).toBe(3500);
+    const optSink = opt.updatedCabinets.find((c) => c.id === 'sb')!;
+    const optBaseL = opt.updatedCabinets.find((c) => c.id === 'bL')!;
+    const optBaseR = opt.updatedCabinets.find((c) => c.id === 'bR')!;
+    // Sink base is dead-centered under the window (center 1750mm -> x = 1293mm)
+    expect(Math.abs(optSink.position.x + optSink.width / 2 - 1750)).toBeLessThanOrEqual(1);
+    // Left and right custom bases resized symmetrically!
+    expect(Math.abs(optBaseL.width - optBaseR.width)).toBeLessThanOrEqual(1);
+    expect(optBaseL.width).toBeGreaterThan(1000);
+
+    // Uppers wrapped symmetrically left & right of window casing trim (0..1061 and 2439..3500)
+    const optU1 = opt.updatedCabinets.find((c) => c.id === 'u1')!;
+    const optU2 = opt.updatedCabinets.find((c) => c.id === 'u2')!;
+    expect(optU1.position.x).toBe(0);
+    expect(optU1.position.x + getCabinetTotalWidthMm(optU1)).toBe(1061);
+    expect(optU2.position.x).toBe(2439);
+    expect(optU2.position.x + getCabinetTotalWidthMm(optU2)).toBe(3500);
+    expect(Math.abs(optU1.width - optU2.width)).toBeLessThanOrEqual(1);
+  });
+
+  it('understands sightline visibility: never recommends full Shaker panels on internal sides or short range-hood step-downs', () => {
+    const room: Room = {
+      id: 'r-sight',
+      projectId: 'p1',
+      name: 'Sightline Test Kitchen',
+      ceilingHeightMm: 2743,
+      layoutPreset: 'single_wall',
+      walls: [
+        {
+          id: 'wall-1',
+          name: 'Range Wall',
+          lengthMm: 3000,
+          hasLedgestoneBacksplash: false,
+        },
+      ],
+      updatedAt: Date.now(),
+    };
+
+    const tallLeft = makeCab({
+      id: 'tall1',
+      label: 'T1',
+      name: 'Tall Pantry',
+      type: 'tall',
+      width: 610,
+      height: 2300,
+      depth: 610,
+      leftFillerWidth: 38,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 }, // 0..648
+    });
+    const upperMid = makeCab({
+      id: 'up1',
+      label: 'W1',
+      name: '36" Upper Next to Tall & Hood',
+      type: 'wall',
+      width: 762,
+      height: 928,
+      depth: 330,
+      position: { x: 648, y: 1372, z: 0, rotationY: 0 }, // 648..1410 (left touches tall1, right touches shorter hoodUpper!)
+    });
+    const hoodUpper = makeCab({
+      id: 'hood1',
+      label: 'W2',
+      name: 'Over-Hood Upper',
+      type: 'wall',
+      width: 762,
+      height: 576,
+      depth: 330,
+      position: { x: 1410, y: 1724, z: 0, rotationY: 0 }, // top flush at 2300, bottom 352mm higher than up1!
+    });
+
+    const recs = analyzeRoomTrimAndEnds(room, [tallLeft, upperMid, hoodUpper], DEFAULT_SHOP_SPECS);
+    // Left side of upperMid is buried against tallLeft -> MUST NOT recommend an exposed end panel!
+    expect(recs.some((r) => r.cabinetId === 'up1' && r.side === 'left' && r.kind === 'exposed_end_panel')).toBe(false);
+    // Right side of upperMid steps down beside shorter hoodUpper -> recommends flat finished gable (partial step-down), NEVER a full-height 3/4" Shaker panel!
+    const stepRec = recs.find((r) => r.id === 'partial-exposed-up1-right');
+    expect(stepRec).toBeDefined();
+    expect(stepRec!.reason).toContain('Never use a full-height Shaker end panel');
   });
 });

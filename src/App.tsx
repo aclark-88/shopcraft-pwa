@@ -9,9 +9,14 @@ import {
   RefreshCw,
   Share,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
+import {
+  clearStudioCopilotBanner,
+  useStudioCopilotGlobalStatus,
+} from './engine/studioCopilotStore';
 import {
   db,
   ensureInitialData,
@@ -61,6 +66,7 @@ export function App() {
   const [showInstallBanner, setShowInstallBanner] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>('unconfigured');
   const [syncError, setSyncError] = useState<string | null>(null);
+  const aiBgStatus = useStudioCopilotGlobalStatus();
 
   const wakeLockSentinelRef = useRef<{ release: () => Promise<void> } | null>(null);
   const syncInFlightRef = useRef(false);
@@ -124,22 +130,25 @@ export function App() {
     [allProjectCabinets, activeRoom?.id],
   );
 
-  const specs: ShopSpecs = {
-    ...DEFAULT_SHOP_SPECS,
-    ...(settings?.shopSpecs ?? {}),
-    shopTools:
-      settings?.shopSpecs?.shopTools && settings.shopSpecs.shopTools.length > 0
-        ? settings.shopSpecs.shopTools
-        : DEFAULT_SHOP_SPECS.shopTools,
-    pricing: {
-      ...DEFAULT_SHOP_SPECS.pricing,
-      ...(settings?.shopSpecs?.pricing ?? {}),
-    },
-    countertop: {
-      ...DEFAULT_SHOP_SPECS.countertop,
-      ...(settings?.shopSpecs?.countertop ?? {}),
-    },
-  };
+  const specs: ShopSpecs = useMemo(
+    () => ({
+      ...DEFAULT_SHOP_SPECS,
+      ...(settings?.shopSpecs ?? {}),
+      shopTools:
+        settings?.shopSpecs?.shopTools && settings.shopSpecs.shopTools.length > 0
+          ? settings.shopSpecs.shopTools
+          : DEFAULT_SHOP_SPECS.shopTools,
+      pricing: {
+        ...DEFAULT_SHOP_SPECS.pricing,
+        ...(settings?.shopSpecs?.pricing ?? {}),
+      },
+      countertop: {
+        ...DEFAULT_SHOP_SPECS.countertop,
+        ...(settings?.shopSpecs?.countertop ?? {}),
+      },
+    }),
+    [settings?.shopSpecs],
+  );
   const theme = settings?.theme ?? 'light';
   const gistToken = settings?.githubGistToken ?? '';
   const gistId = settings?.githubGistId ?? '';
@@ -288,9 +297,26 @@ export function App() {
     }
   };
 
-  const handleUpdateSpecs = async (patch: Partial<ShopSpecs>) => {
+  const handleUpdateSpecs = useCallback(async (patch: Partial<ShopSpecs>) => {
     await updateShopSpecs(patch);
-  };
+  }, []);
+
+  const handleUpdateSpecsSync = useCallback(
+    (patch: Partial<ShopSpecs>) => {
+      void handleUpdateSpecs(patch);
+    },
+    [handleUpdateSpecs],
+  );
+
+  const handleSendClayToRender = useCallback((png: string) => {
+    setAttachedClayPng(png);
+    setActiveTab('ai');
+  }, []);
+
+  const handleOpenApiKeySettings = useCallback(() => {
+    setFocusSyncSection(true);
+    setSpecsOpen(true);
+  }, []);
 
   const toggleTheme = async () => {
     const current = await ensureInitialData();
@@ -415,8 +441,34 @@ export function App() {
             </div>
           </div>
 
-          {/* Right: Live Sync Pill + Minimal Studio Controls */}
+          {/* Right: Live Background AI Pill + Sync Pill + Minimal Studio Controls */}
           <div className="flex shrink-0 items-center gap-1.5">
+            {aiBgStatus.runningCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('model3d')}
+                title={`AI working in background: ${aiBgStatus.runningPrompt ?? ''}`}
+                className="flex h-9 items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-2.5 text-[11px] font-semibold tracking-wider text-white uppercase"
+              >
+                <Sparkles className="h-3.5 w-3.5 animate-spin text-zinc-200" />
+                <span className="hidden md:inline">AI Working</span>
+              </button>
+            )}
+            {aiBgStatus.runningCount === 0 && aiBgStatus.lastBanner && (
+              <button
+                type="button"
+                onClick={() => clearStudioCopilotBanner()}
+                title={aiBgStatus.lastBanner.text}
+                className={`hidden h-9 max-w-[240px] items-center gap-1.5 rounded border px-2.5 text-[10px] font-semibold md:flex ${
+                  aiBgStatus.lastBanner.isError
+                    ? 'border-rose-500/70 bg-rose-950/60 text-rose-200'
+                    : 'border-emerald-700/70 bg-zinc-900 text-emerald-300'
+                }`}
+              >
+                <span className="truncate">{aiBgStatus.lastBanner.text}</span>
+                <X className="h-3 w-3 shrink-0 opacity-70" />
+              </button>
+            )}
             {/* Live Auto-Sync Status Pill */}
             <button
               type="button"
@@ -603,15 +655,9 @@ export function App() {
             specs={specs}
             geminiApiKey={settings?.geminiApiKey ?? ''}
             forcedMode={activeTab === 'elevations' ? 'elevations' : '3d'}
-            onUpdateSpecs={(patch) => void handleUpdateSpecs(patch)}
-            onSendClayToRender={(png) => {
-              setAttachedClayPng(png);
-              setActiveTab('ai');
-            }}
-            onOpenApiKeySettings={() => {
-              setFocusSyncSection(true);
-              setSpecsOpen(true);
-            }}
+            onUpdateSpecs={handleUpdateSpecsSync}
+            onSendClayToRender={handleSendClayToRender}
+            onOpenApiKeySettings={handleOpenApiKeySettings}
           />
         )}
 

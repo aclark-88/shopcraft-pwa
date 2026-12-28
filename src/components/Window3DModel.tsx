@@ -1,6 +1,7 @@
+import { memo } from 'react';
 import type { ThreeEvent } from '@react-three/fiber';
-import { Edges } from '@react-three/drei';
 import type { RoomWindow } from '../types/cabinet';
+import { SharedBoxMm } from '../utils/threeShared';
 
 const S = 0.001;
 
@@ -17,8 +18,9 @@ interface Window3DModelProps {
  * - Outer perimeter casing trim (exact casingWidthMm used by collision engine)
  * - Projecting sill & apron
  * - Style mullions (Picture, Double-Hung, or Casement Pair)
+ * Uses shared unit box geometry & cached materials to keep iPad WebGL frame times rock-solid.
  */
-export function Window3DModel({
+export const Window3DModel = memo(function Window3DModel({
   win,
   selected = false,
   clayMode = false,
@@ -44,91 +46,108 @@ export function Window3DModel({
   return (
     <group position={[centerX * S, centerY * S, 0]} onClick={handleClick}>
       {/* Recessed Window Opening Backer / Daylight Sky Glass */}
-      <mesh position={[0, 0, -0.004]}>
-        <boxGeometry args={[W * S, H * S, 0.012]} />
-        <meshStandardMaterial
-          color={glassColor}
-          emissive={clayMode ? '#000000' : '#e0f2fe'}
-          emissiveIntensity={clayMode ? 0 : 0.45}
-          roughness={0.12}
-          metalness={0.15}
-        />
-        <Edges threshold={15} color="#0284c7" />
-      </mesh>
+      <SharedBoxMm
+        posMm={[0, 0, -4]}
+        sizeMm={[W, H, 12]}
+        color={glassColor}
+        emissive={clayMode ? '#000000' : '#e0f2fe'}
+        emissiveIntensity={clayMode ? 0 : 0.45}
+        roughness={0.12}
+        metalness={0.15}
+        edgeColor="#0284c7"
+        castShadow={false}
+      />
 
       {/* Inner Window Jamb / Sash Frame */}
-      {/* Top Sash Bar */}
-      <mesh position={[0, (H / 2 - 18) * S, 0.008]} castShadow>
-        <boxGeometry args={[W * S, 36 * S, 24 * S]} />
-        <meshStandardMaterial color={sashColor} roughness={0.55} />
-        <Edges threshold={15} color={edgeColor} />
-      </mesh>
-      {/* Bottom Sash Bar */}
-      <mesh position={[0, (-H / 2 + 18) * S, 0.008]} castShadow>
-        <boxGeometry args={[W * S, 36 * S, 24 * S]} />
-        <meshStandardMaterial color={sashColor} roughness={0.55} />
-        <Edges threshold={15} color={edgeColor} />
-      </mesh>
-      {/* Left Sash Bar */}
-      <mesh position={[(-W / 2 + 18) * S, 0, 0.008]} castShadow>
-        <boxGeometry args={[36 * S, (H - 72) * S, 24 * S]} />
-        <meshStandardMaterial color={sashColor} roughness={0.55} />
-        <Edges threshold={15} color={edgeColor} />
-      </mesh>
-      {/* Right Sash Bar */}
-      <mesh position={[(W / 2 - 18) * S, 0, 0.008]} castShadow>
-        <boxGeometry args={[36 * S, (H - 72) * S, 24 * S]} />
-        <meshStandardMaterial color={sashColor} roughness={0.55} />
-        <Edges threshold={15} color={edgeColor} />
-      </mesh>
+      <SharedBoxMm
+        posMm={[0, H / 2 - 18, 8]}
+        sizeMm={[W, 36, 24]}
+        color={sashColor}
+        roughness={0.55}
+        edgeColor={edgeColor}
+      />
+      <SharedBoxMm
+        posMm={[0, -H / 2 + 18, 8]}
+        sizeMm={[W, 36, 24]}
+        color={sashColor}
+        roughness={0.55}
+        edgeColor={edgeColor}
+      />
+      <SharedBoxMm
+        posMm={[-W / 2 + 18, 0, 8]}
+        sizeMm={[36, H - 72, 24]}
+        color={sashColor}
+        roughness={0.55}
+        edgeColor={edgeColor}
+      />
+      <SharedBoxMm
+        posMm={[W / 2 - 18, 0, 8]}
+        sizeMm={[36, H - 72, 24]}
+        color={sashColor}
+        roughness={0.55}
+        edgeColor={edgeColor}
+      />
 
       {/* Style Mullions */}
       {win.style === 'double_hung' && (
-        <mesh position={[0, 0, 0.012]}>
-          <boxGeometry args={[(W - 36) * S, 28 * S, 18 * S]} />
-          <meshStandardMaterial color={sashColor} roughness={0.55} />
-          <Edges threshold={15} color={edgeColor} />
-        </mesh>
+        <SharedBoxMm
+          posMm={[0, 0, 12]}
+          sizeMm={[W - 36, 28, 18]}
+          color={sashColor}
+          roughness={0.55}
+          edgeColor={edgeColor}
+          castShadow={false}
+        />
       )}
       {win.style === 'casement_pair' && (
-        <mesh position={[0, 0, 0.012]}>
-          <boxGeometry args={[32 * S, (H - 36) * S, 18 * S]} />
-          <meshStandardMaterial color={sashColor} roughness={0.55} />
-          <Edges threshold={15} color={edgeColor} />
-        </mesh>
+        <SharedBoxMm
+          posMm={[0, 0, 12]}
+          sizeMm={[32, H - 36, 18]}
+          color={sashColor}
+          roughness={0.55}
+          edgeColor={edgeColor}
+          castShadow={false}
+        />
       )}
 
       {/* Perimeter Architectural Casing Trim (Left, Right, Top Header) */}
-      {/* Left Casing */}
-      <mesh position={[(-W / 2 - trim / 2) * S, 0, 0.01]} castShadow>
-        <boxGeometry args={[trim * S, H * S, 20 * S]} />
-        <meshStandardMaterial color={casingColor} roughness={0.58} />
-        <Edges threshold={15} color={edgeColor} />
-      </mesh>
-      {/* Right Casing */}
-      <mesh position={[(W / 2 + trim / 2) * S, 0, 0.01]} castShadow>
-        <boxGeometry args={[trim * S, H * S, 20 * S]} />
-        <meshStandardMaterial color={casingColor} roughness={0.58} />
-        <Edges threshold={15} color={edgeColor} />
-      </mesh>
-      {/* Top Header Casing */}
-      <mesh position={[0, (H / 2 + trim / 2) * S, 0.012]} castShadow>
-        <boxGeometry args={[(W + trim * 2 + 16) * S, trim * S, 24 * S]} />
-        <meshStandardMaterial color={casingColor} roughness={0.58} />
-        <Edges threshold={15} color={edgeColor} />
-      </mesh>
+      <SharedBoxMm
+        posMm={[-W / 2 - trim / 2, 0, 10]}
+        sizeMm={[trim, H, 20]}
+        color={casingColor}
+        roughness={0.58}
+        edgeColor={edgeColor}
+      />
+      <SharedBoxMm
+        posMm={[W / 2 + trim / 2, 0, 10]}
+        sizeMm={[trim, H, 20]}
+        color={casingColor}
+        roughness={0.58}
+        edgeColor={edgeColor}
+      />
+      <SharedBoxMm
+        posMm={[0, H / 2 + trim / 2, 12]}
+        sizeMm={[W + trim * 2 + 16, trim, 24]}
+        color={casingColor}
+        roughness={0.58}
+        edgeColor={edgeColor}
+      />
 
       {/* Projecting Window Sill & Lower Apron */}
-      <mesh position={[0, (-H / 2 - 14) * S, 0.022]} castShadow>
-        <boxGeometry args={[(W + trim * 2 + 32) * S, 28 * S, 48 * S]} />
-        <meshStandardMaterial color={casingColor} roughness={0.52} />
-        <Edges threshold={15} color={edgeColor} />
-      </mesh>
-      <mesh position={[0, (-H / 2 - 42) * S, 0.009]} castShadow>
-        <boxGeometry args={[(W + trim * 1.6) * S, 30 * S, 18 * S]} />
-        <meshStandardMaterial color={casingColor} roughness={0.58} />
-        <Edges threshold={15} color={edgeColor} />
-      </mesh>
+      <SharedBoxMm
+        posMm={[0, -H / 2 - 14, 22]}
+        sizeMm={[W + trim * 2 + 32, 28, 48]}
+        color={casingColor}
+        roughness={0.52}
+        edgeColor={edgeColor}
+      />
+      <SharedBoxMm
+        posMm={[0, -H / 2 - 42, 9]}
+        sizeMm={[W + trim * 1.6, 30, 18]}
+        color={casingColor}
+        roughness={0.58}
+        edgeColor={edgeColor}
+      />
     </group>
   );
-}
+});

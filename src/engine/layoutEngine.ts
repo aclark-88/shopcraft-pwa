@@ -303,6 +303,177 @@ export interface OptimizeWallOptions {
   /** Inside-corner dead-zone reserve at X=0 for L/U-shape return walls (default 0; e.g. 686mm base / 380mm upper) */
   startCornerBaseReserveMm?: number;
   startCornerUpperReserveMm?: number;
+  /** Inside-corner dead-zone reserve at X=wall.lengthMm for U-shape / L-left return walls */
+  endCornerBaseReserveMm?: number;
+  endCornerUpperReserveMm?: number;
+  /**
+   * True Custom Cabinetry Mode:
+   * Dynamically resizes custom cabinet carcass widths (stretchers, decks, backs, doors/drawers)
+   * to fit non-standard walls and wrap cleanly around windows with uniform, centered, symmetrical
+   * proportions — instead of slapping fixed stock boxes against a wall with awkward gaps or huge fillers!
+   */
+  customFitWidths?: boolean;
+}
+
+function isFixedWidthApplianceCabinet(cab: Cabinet): boolean {
+  return (
+    cab.type === 'undercounter_appliance_opening' ||
+    cab.type === 'appliance_cabinet' ||
+    cab.type === 'induction_cooktop_base'
+  );
+}
+
+/**
+ * Proportionally custom-sizes resizable cabinets inside a contiguous wall zone [zoneStart..zoneEnd]
+ * so custom boxes fit dead-flush with zero awkward gaps and minimal scribes.
+ * Fixed-width appliances keep their exact manufacturer widths.
+ */
+function customFitCabinetsInZone(
+  cabsInZone: Cabinet[],
+  zoneStartMm: number,
+  zoneEndMm: number,
+  minCustomWidthMm = 305,
+  maxCustomWidthMm = 1372,
+): { usedEndMm: number; resizedCount: number } {
+  if (cabsInZone.length === 0) return { usedEndMm: zoneStartMm, resizedCount: 0 };
+  const availableSpan = roundMm(zoneEndMm - zoneStartMm);
+  if (availableSpan <= 0) return { usedEndMm: zoneStartMm, resizedCount: 0 };
+
+  const fixedFillersSum = cabsInZone.reduce(
+    (s, c) => s + (c.leftFillerWidth ?? 0) + (c.rightFillerWidth ?? 0),
+    0,
+  );
+  const fixedBoxSum = cabsInZone
+    .filter(isFixedWidthApplianceCabinet)
+    .reduce((s, c) => s + c.width, 0);
+  const resizable = cabsInZone.filter((c) => !isFixedWidthApplianceCabinet(c));
+
+  let resizedCount = 0;
+
+  if (resizable.length > 0) {
+    const rawTargetResizableTotal = roundMm(availableSpan - fixedFillersSum - fixedBoxSum);
+    const minPossible = resizable.length * minCustomWidthMm;
+    const maxPossible = resizable.length * maxCustomWidthMm;
+    const targetResizableTotal = Math.max(
+      minPossible,
+      Math.min(maxPossible, rawTargetResizableTotal),
+    );
+
+    if (targetResizableTotal > 0) {
+      const currentSum = resizable.reduce((s, c) => s + c.width, 0) || resizable.length * 600;
+      const allSimilar =
+        resizable.length >= 2 &&
+        Math.max(...resizable.map((c) => c.width)) - Math.min(...resizable.map((c) => c.width)) <= 160;
+
+      // Uniform widths when cabinets in the zone are peers (looks clean, balanced & architectural!),
+      // or proportional scaling when deliberately mixing narrow + wide boxes.
+      const rawWidths = resizable.map((c) => {
+        const w = allSimilar
+          ? targetResizableTotal / resizable.length
+          : (c.width / currentSum) * targetResizableTotal;
+        return Math.max(minCustomWidthMm, Math.min(maxCustomWidthMm, w));
+      });
+
+      // Floor to whole mm and distribute exact 1mm remainder evenly so total matches zone to 0mm!
+      const floored = rawWidths.map((w) => Math.floor(w));
+      let remainder = Math.round(targetResizableTotal - floored.reduce((a, b) => a + b, 0));
+      let idx = 0;
+      while (remainder !== 0 && idx < floored.length * 4) {
+        const slot = idx % floored.length;
+        if (remainder > 0 && floored[slot] < maxCustomWidthMm) {
+          floored[slot] += 1;
+          remainder -= 1;
+        } else if (remainder < 0 && floored[slot] > minCustomWidthMm) {
+          floored[slot] -= 1;
+          remainder += 1;
+        }
+        idx += 1;
+      }
+
+      resizable.forEach((cab, i) => {
+        const nextW = floored[i];
+        if (Math.abs(nextW - cab.width) >= 1) {
+          cab.width = nextW;
+          resizedCount += 1;
+          // Auto-keep door count architectural (1 door <= 24"/610mm, 2 doors > 610mm) for door cabinets
+          if (cab.doorConfig.count > 0) {
+            const nextDoors: 1 | 2 = nextW > 610 ? 2 : 1;
+            if (cab.doorConfig.count !== nextDoors) {
+              cab.doorConfig = {
+                ...cab.doorConfig,
+                count: nextDoors,
+                swing: nextDoors === 2 ? 'pair' : cab.doorConfig.swing === 'right' ? 'right' : 'left',
+              };
+            }
+          }
+        }
+      });
+    }
+  }
+
+  let cursor = roundMm(zoneStartMm);
+  for (const cab of cabsInZone) {
+    cab.position = { ...cab.position, x: roundMm(cursor) };
+    cursor = roundMm(cursor + getCabinetTotalWidthMm(cab));
+  }
+  return { usedEndMm: cursor, resizedCount };
+}
+
+/**
+ * Strips hidden/internal applied end panels on any cabinet edge that sits flush against
+ * drywall or against an adjacent cabinet of equal or greater height/depth (raw carcass ply
+ * joined flush with Domino / Lamello / screws — NEVER wasted decorative panels on invisible faces!).
+ */
+function stripHiddenEndPanelsOnWall(
+  wall: RoomWall,
+  wallCabs: Cabinet[],
+  isIsland: boolean,
+  notes: string[],
+): void {
+  const tol = 18;
+  const boxes = wallCabs.map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
+  let stripped = 0;
+
+  for (const { cab, box } of boxes) {
+    if (cab.type === 'floating_shelf' || cab.type === 'undercounter_appliance_opening') continue;
+
+    (['left', 'right'] as const).forEach((side) => {
+      const treatment = side === 'left' ? cab.leftEndTreatment : cab.rightEndTreatment;
+      if (!treatment || treatment === 'raw') return;
+
+      const edgeX = side === 'left' ? box.minX : box.maxX;
+      const fillerW = side === 'left' ? (cab.leftFillerWidth ?? 0) : (cab.rightFillerWidth ?? 0);
+      const againstWall =
+        !isIsland &&
+        ((side === 'left' && edgeX <= tol) ||
+          (side === 'right' && Math.abs(wall.lengthMm - edgeX) <= tol));
+
+      const coveredByNeighbor = boxes.some(({ cab: o, box: ob }) => {
+        if (o.id === cab.id) return false;
+        const touches =
+          side === 'left'
+            ? Math.abs(ob.maxX - edgeX) <= tol
+            : Math.abs(ob.minX - edgeX) <= tol;
+        if (!touches) return false;
+        // Covered vertically by an equal/taller neighbor (e.g. upper next to tall cabinet or peer!)
+        const coversVert = ob.minY <= box.minY + 15 && ob.maxY >= box.maxY - 15;
+        const coversDepth = ob.maxZ >= box.maxZ - 40;
+        return coversVert && coversDepth;
+      });
+
+      if (fillerW > 0 || againstWall || coveredByNeighbor) {
+        if (side === 'left') cab.leftEndTreatment = 'raw';
+        else cab.rightEndTreatment = 'raw';
+        stripped += 1;
+      }
+    });
+  }
+
+  if (stripped > 0) {
+    notes.push(
+      `Cleared ${stripped} hidden internal end panel${stripped === 1 ? '' : 's'} (wall/flush-cabinet joints stay raw ply pulled flush with joinery).`,
+    );
+  }
 }
 
 /**
@@ -357,6 +528,9 @@ export function optimizeWallRun(
   const balanceEndFillers = options.balanceEndFillers ?? true;
   const startCornerBase = options.startCornerBaseReserveMm ?? 0;
   const startCornerUpper = options.startCornerUpperReserveMm ?? 0;
+  const endCornerBase = options.endCornerBaseReserveMm ?? 0;
+  const endCornerUpper = options.endCornerUpperReserveMm ?? 0;
+  const customFitWidths = options.customFitWidths ?? false;
   const ledgestoneExtra = wall.hasLedgestoneBacksplash ? specs.backsplashAllowance : 0;
   const notes: string[] = [];
 
@@ -368,23 +542,42 @@ export function optimizeWallRun(
     .filter((c) => isElevatedWallUnit(c))
     .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
 
-  // 1. Pack Floor & Tall Cabinets flush left-to-right (respecting real 90° inside-corner clearance!)
-  const updatedFloor: Cabinet[] = floorCabs.map((c) => ({ ...c }));
+  const isIsland = isIslandWall(wall);
+  const wallWindows = [...(wall.windows ?? [])].sort((a, b) => a.xMm - b.xMm);
 
-  // Ensure first floor cabinet has at least minScribe filler if against a wall (not an island, and not starting after an inside corner reserve)
-  const isIsland = wall.name.toLowerCase().includes('island');
+  // 1. Pack & Custom-Fit Floor + Tall Cabinets (respecting 90° corners, window-centered sinks, and lean scribes!)
+  const updatedFloor: Cabinet[] = floorCabs.map((c) => ({
+    ...c,
+    position: { ...c.position },
+    doorConfig: { ...c.doorConfig },
+  }));
+
+  const floorStartX = startCornerBase > 0 ? Math.max(0, startCornerBase - 76) : 0;
+  const floorEndX = endCornerBase > 0 ? Math.max(floorStartX, wall.lengthMm - endCornerBase + 76) : wall.lengthMm;
+
   if (!isIsland && updatedFloor.length > 0) {
+    // Clear interior bloat fillers when custom-fitting so boxes fill the space instead of fat filler strips
+    if (customFitWidths) {
+      updatedFloor.forEach((cab, idx) => {
+        if (idx > 0 && cab.type !== 'undercounter_appliance_opening') {
+          cab.leftFillerWidth = 0;
+        }
+        if (idx < updatedFloor.length - 1 && cab.type !== 'undercounter_appliance_opening') {
+          cab.rightFillerWidth = 0;
+        }
+      });
+    }
+
     const first = updatedFloor[0];
     if (first.type !== 'undercounter_appliance_opening') {
       if (startCornerBase > 0) {
-        // Inside 90° corner gets a 76mm (3") corner filler on the left edge so perpendicular drawers clear!
         first.leftFillerWidth = Math.max(first.leftFillerWidth ?? 0, 76);
         first.leftEndTreatment = 'raw';
         notes.push(
           `Reserved 90° inside corner + 3" corner clearance on ${first.name} (${first.label}).`,
         );
       } else {
-        const targetLeft = Math.max(first.leftFillerWidth ?? 0, minScribe);
+        const targetLeft = customFitWidths ? minScribe : Math.max(first.leftFillerWidth ?? 0, minScribe);
         if ((first.leftFillerWidth ?? 0) < targetLeft) {
           notes.push(`Added ${targetLeft}mm left wall scribe on ${first.name} (${first.label}).`);
         }
@@ -393,99 +586,343 @@ export function optimizeWallRun(
         first.againstWallSide = 'left';
       }
     }
-  }
 
-  let floorCursor = startCornerBase > 0 ? Math.max(0, startCornerBase - 76) : 0;
-  for (const cab of updatedFloor) {
-    cab.position = { ...cab.position, x: roundMm(floorCursor), y: 0 };
-    floorCursor = roundMm(floorCursor + getCabinetTotalWidthMm(cab));
-  }
-
-  // Optionally balance remaining small wall gap (<= 2 * maxEndFiller) across right scribe filler
-  const remainingFloor = roundMm(wall.lengthMm - floorCursor);
-  if (
-    !isIsland &&
-    balanceEndFillers &&
-    updatedFloor.length > 0 &&
-    remainingFloor > 0 &&
-    remainingFloor <= maxEndFiller * 2
-  ) {
     const last = updatedFloor[updatedFloor.length - 1];
-    if (last.type !== 'undercounter_appliance_opening') {
-      const addRight = Math.min(maxEndFiller, remainingFloor);
-      last.rightFillerWidth = roundMm((last.rightFillerWidth ?? 0) + addRight);
-      last.rightEndTreatment = 'raw';
-      last.againstWallSide =
-        updatedFloor.length === 1 ? 'both' : 'right';
-      floorCursor = roundMm(floorCursor + addRight);
-      notes.push(
-        `Added ${addRight}mm right wall scribe on ${last.name} (${last.label}) for tight wall-to-wall fit.`,
-      );
+    if (customFitWidths && last.type !== 'undercounter_appliance_opening') {
+      if (endCornerBase > 0) {
+        last.rightFillerWidth = 76;
+        last.rightEndTreatment = 'raw';
+      } else {
+        last.rightFillerWidth = minScribe;
+        last.rightEndTreatment = 'raw';
+        last.againstWallSide = updatedFloor.length === 1 ? 'both' : 'right';
+      }
     }
-  } else if (remainingFloor < 0) {
-    notes.push(
-      `Warning: Floor run (${floorCursor}mm) exceeds ${wall.name} (${wall.lengthMm}mm) by ${Math.abs(remainingFloor)}mm.`,
-    );
   }
 
-  // 2. Pack Wall (Upper) Cabinets & Floating Shelves into NON-COLLIDING corridors (skipping tall cabinets AND windows!)
-  const tallBlockers = [
-    ...updatedFloor
-      .filter((c) => c.height > DEFAULT_WALL_CABINET_ELEVATION_MM - 50)
-      .map(getCabinetLocalBox),
-    ...(wall.windows ?? []).map((w) => getWindowOuterBox(w, wall.id)),
-  ].sort((a, b) => a.minX - b.minX);
+  let floorCursor = floorStartX;
 
-  const updatedUppers: Cabinet[] = [];
-  let upperCursor = startCornerUpper > 0 ? Math.max(0, startCornerUpper - 50) : 0;
+  // Custom Cabinetry Mode: center sink base under primary window & custom-size flanking zones wall-to-wall!
+  if (customFitWidths && !isIsland && updatedFloor.length > 0) {
+    const primaryWin = wallWindows[0];
+    const sinkIdx = primaryWin
+      ? updatedFloor.findIndex((c) => c.type === 'sink_base')
+      : -1;
 
-  for (let i = 0; i < upperCabs.length; i++) {
-    const cab = { ...upperCabs[i] };
-    const mountY =
-      cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+    if (primaryWin && sinkIdx >= 0) {
+      const sinkCab = updatedFloor[sinkIdx];
+      const winCenterX = primaryWin.xMm + primaryWin.widthMm / 2;
+      const leftZone = updatedFloor.slice(0, sinkIdx);
+      const rightZone = updatedFloor.slice(sinkIdx + 1);
 
-    // Account for ledgestone backsplash scribe on first wall cabinet if wall has stone backsplash
-    if (i === 0 && !isIsland && cab.type === 'wall') {
-      const neededLeft =
-        startCornerUpper > 0
-          ? Math.max(cab.leftFillerWidth ?? 0, 50)
-          : Math.max(
-              cab.leftFillerWidth ?? 0,
-              ledgestoneExtra > 0 ? Math.max(minScribe, ledgestoneExtra) : minScribe,
-            );
-      cab.leftFillerWidth = neededLeft;
-      cab.leftEndTreatment = 'raw';
-      cab.adjacentToBacksplash = Boolean(wall.hasLedgestoneBacksplash);
-    }
+      const minLeftNeeded = leftZone.reduce(
+        (s, c) =>
+          s +
+          (isFixedWidthApplianceCabinet(c) ? c.width : 305) +
+          (c.leftFillerWidth ?? 0) +
+          (c.rightFillerWidth ?? 0),
+        0,
+      );
+      const minRightNeeded = rightZone.reduce(
+        (s, c) =>
+          s +
+          (isFixedWidthApplianceCabinet(c) ? c.width : 305) +
+          (c.leftFillerWidth ?? 0) +
+          (c.rightFillerWidth ?? 0),
+        0,
+      );
 
-    const totalW = getCabinetTotalWidthMm(cab);
+      const sinkTotalW = getCabinetTotalWidthMm(sinkCab);
+      const desiredSinkX = roundMm(winCenterX - sinkTotalW / 2);
+      const minSinkX = roundMm(floorStartX + minLeftNeeded);
+      const maxSinkX = roundMm(floorEndX - minRightNeeded - sinkTotalW);
 
-    // Advance upperCursor past any tall cabinet or window that overlaps [upperCursor, upperCursor + totalW]
-    let placedX = upperCursor;
-    let shifted = true;
-    while (shifted) {
-      shifted = false;
-      for (const blocker of tallBlockers) {
-        const overlapsX =
-          placedX < blocker.maxX - 0.5 && placedX + totalW > blocker.minX + 0.5;
-        const overlapsY =
-          mountY < blocker.maxY - 0.5 && mountY + cab.height > blocker.minY + 0.5;
-        if (overlapsX && overlapsY) {
-          placedX = roundMm(blocker.maxX);
-          shifted = true;
+      if (maxSinkX >= minSinkX) {
+        const clampedSinkX = roundMm(Math.max(minSinkX, Math.min(maxSinkX, desiredSinkX)));
+        const leftFit = customFitCabinetsInZone(leftZone, floorStartX, clampedSinkX);
+        sinkCab.position = { ...sinkCab.position, x: clampedSinkX, y: 0 };
+        const rightFit = customFitCabinetsInZone(
+          rightZone,
+          roundMm(clampedSinkX + sinkTotalW),
+          floorEndX,
+        );
+        floorCursor = rightFit.usedEndMm;
+        const totalResized = leftFit.resizedCount + rightFit.resizedCount;
+        notes.push(
+          `Centered ${sinkCab.name} under ${primaryWin.name} & custom-sized ${totalResized} base cabinet${totalResized === 1 ? '' : 's'} flush wall-to-wall.`,
+        );
+      } else {
+        const fit = customFitCabinetsInZone(updatedFloor, floorStartX, floorEndX);
+        floorCursor = fit.usedEndMm;
+        if (fit.resizedCount > 0) {
           notes.push(
-            `Moved ${cab.name} (${cab.label}) clear of ${blocker.label} to prevent 3D overlap.`,
+            `Custom-sized ${fit.resizedCount} base cabinet${fit.resizedCount === 1 ? '' : 's'} to fit ${wall.name} cleanly with minimal ${minScribe}mm wall scribes.`,
           );
         }
       }
+    } else {
+      const fit = customFitCabinetsInZone(updatedFloor, floorStartX, floorEndX);
+      floorCursor = fit.usedEndMm;
+      if (fit.resizedCount > 0) {
+        notes.push(
+          `Custom-sized ${fit.resizedCount} base cabinet${fit.resizedCount === 1 ? '' : 's'} to fit ${wall.name} cleanly with minimal ${minScribe}mm wall scribes.`,
+        );
+      }
+    }
+    updatedFloor.forEach((c) => {
+      c.position = { ...c.position, y: 0 };
+    });
+  } else {
+    for (const cab of updatedFloor) {
+      cab.position = { ...cab.position, x: roundMm(floorCursor), y: 0 };
+      floorCursor = roundMm(floorCursor + getCabinetTotalWidthMm(cab));
     }
 
-    cab.position = { ...cab.position, x: roundMm(placedX), y: mountY };
-    updatedUppers.push(cab);
-    upperCursor = roundMm(placedX + totalW);
+    // Legacy / Fixed-Width Mode: balance remaining small wall gap (<= 2 * maxEndFiller) across right scribe filler
+    const remainingFloor = roundMm(floorEndX - floorCursor);
+    if (
+      !isIsland &&
+      balanceEndFillers &&
+      updatedFloor.length > 0 &&
+      remainingFloor > 0 &&
+      remainingFloor <= maxEndFiller * 2
+    ) {
+      const last = updatedFloor[updatedFloor.length - 1];
+      if (last.type !== 'undercounter_appliance_opening') {
+        const addRight = Math.min(maxEndFiller, remainingFloor);
+        last.rightFillerWidth = roundMm((last.rightFillerWidth ?? 0) + addRight);
+        last.rightEndTreatment = 'raw';
+        last.againstWallSide =
+          updatedFloor.length === 1 ? 'both' : 'right';
+        floorCursor = roundMm(floorCursor + addRight);
+        notes.push(
+          `Added ${addRight}mm right wall scribe on ${last.name} (${last.label}) for tight wall-to-wall fit.`,
+        );
+      }
+    } else if (remainingFloor < 0) {
+      notes.push(
+        `Warning: Floor run (${floorCursor}mm) exceeds ${wall.name} (${wall.lengthMm}mm) by ${Math.abs(remainingFloor)}mm.`,
+      );
+    }
+  }
+
+  // 2. Pack & Custom-Fit Wall (Upper) Cabinets & Floating Shelves into NON-COLLIDING corridors (wrapping around windows & tall towers!)
+  const tallBlockers = [
+    ...updatedFloor
+      .filter((c) => c.height > DEFAULT_WALL_CABINET_ELEVATION_MM - 50)
+      .map((c) => ({ ...getCabinetLocalBox(c), isWindow: false })),
+    ...wallWindows.map((w) => ({ ...getWindowOuterBox(w, wall.id), isWindow: true })),
+  ].sort((a, b) => a.minX - b.minX);
+
+  const upperStartLimit = startCornerUpper > 0 ? Math.max(0, startCornerUpper - 50) : 0;
+  const upperEndLimit =
+    endCornerUpper > 0 ? Math.max(upperStartLimit, wall.lengthMm - endCornerUpper + 50) : wall.lengthMm;
+
+  const updatedUppers: Cabinet[] = [];
+  let upperCursor = upperStartLimit;
+
+  if (customFitWidths && !isIsland && upperCabs.length > 0) {
+    // Build all contiguous open upper corridors between walls, 90° corners, tall cabinets, and windows!
+    interface UpperCorridor {
+      startX: number;
+      endX: number;
+      leftTouchesWall: boolean;
+      rightTouchesWall: boolean;
+      leftTouchesCorner: boolean;
+      rightTouchesCorner: boolean;
+      leftTouchesWindow: boolean;
+      rightTouchesWindow: boolean;
+      cabs: Cabinet[];
+    }
+
+    const corridors: UpperCorridor[] = [];
+    let curX = upperStartLimit;
+    let curLeftIsWall = startCornerUpper === 0;
+    let curLeftIsCorner = startCornerUpper > 0;
+    let curLeftIsWin = false;
+
+    for (const blk of tallBlockers) {
+      if (blk.maxX <= curX + 5) continue;
+      if (blk.minX - curX >= 280) {
+        corridors.push({
+          startX: roundMm(curX),
+          endX: roundMm(Math.min(upperEndLimit, blk.minX)),
+          leftTouchesWall: curLeftIsWall,
+          rightTouchesWall: false,
+          leftTouchesCorner: curLeftIsCorner,
+          rightTouchesCorner: false,
+          leftTouchesWindow: curLeftIsWin,
+          rightTouchesWindow: blk.isWindow,
+          cabs: [],
+        });
+      }
+      if (blk.maxX > curX) {
+        curX = roundMm(blk.maxX);
+        curLeftIsWall = false;
+        curLeftIsCorner = false;
+        curLeftIsWin = blk.isWindow;
+      }
+    }
+    if (upperEndLimit - curX >= 280) {
+      corridors.push({
+        startX: roundMm(curX),
+        endX: roundMm(upperEndLimit),
+        leftTouchesWall: curLeftIsWall,
+        rightTouchesWall: endCornerUpper === 0,
+        leftTouchesCorner: curLeftIsCorner,
+        rightTouchesCorner: endCornerUpper > 0,
+        leftTouchesWindow: curLeftIsWin,
+        rightTouchesWindow: false,
+        cabs: [],
+      });
+    }
+
+    const clonedUppers = upperCabs.map((c) => ({
+      ...c,
+      position: {
+        ...c.position,
+        y: c.position?.y > 0 ? c.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM,
+      },
+      doorConfig: { ...c.doorConfig },
+    }));
+
+    if (corridors.length > 0) {
+      // Distribute upper cabinets cleanly across corridors (if a window creates 2 open corridors and all uppers were
+      // previously clumped on one side, balance them symmetrically left & right of the window!)
+      if (corridors.length >= 2 && clonedUppers.length >= corridors.length) {
+        const totalOpenSpan = corridors.reduce((s, co) => s + (co.endX - co.startX), 0);
+        let assigned = 0;
+        const targetCounts = corridors.map((co, idx) => {
+          if (idx === corridors.length - 1) {
+            return Math.max(1, clonedUppers.length - assigned);
+          }
+          const share = Math.max(
+            1,
+            Math.min(
+              clonedUppers.length - (corridors.length - 1 - idx) - assigned,
+              Math.round(((co.endX - co.startX) / totalOpenSpan) * clonedUppers.length),
+            ),
+          );
+          assigned += share;
+          return share;
+        });
+        let cursorIdx = 0;
+        corridors.forEach((co, idx) => {
+          const take = targetCounts[idx];
+          co.cabs = clonedUppers.slice(cursorIdx, cursorIdx + take);
+          cursorIdx += take;
+        });
+      } else {
+        // Assign each upper to its nearest open corridor by center X
+        for (const cab of clonedUppers) {
+          const cx = (cab.position?.x ?? 0) + getCabinetTotalWidthMm(cab) / 2;
+          let best = corridors[0];
+          let bestDist = Number.POSITIVE_INFINITY;
+          for (const co of corridors) {
+            const clamped = Math.max(co.startX, Math.min(co.endX, cx));
+            const dist = Math.abs(cx - clamped);
+            if (dist < bestDist) {
+              bestDist = dist;
+              best = co;
+            }
+          }
+          best.cabs.push(cab);
+        }
+      }
+
+      let upperResizedCount = 0;
+      for (const co of corridors) {
+        if (co.cabs.length === 0) continue;
+        co.cabs.forEach((c, idx) => {
+          c.leftFillerWidth = 0;
+          c.rightFillerWidth = 0;
+          if (idx === 0 && c.type === 'wall') {
+            if (co.leftTouchesCorner) {
+              c.leftFillerWidth = 50;
+              c.leftEndTreatment = 'raw';
+            } else if (co.leftTouchesWall) {
+              c.leftFillerWidth =
+                ledgestoneExtra > 0 ? Math.max(minScribe, ledgestoneExtra) : minScribe;
+              c.leftEndTreatment = 'raw';
+              c.adjacentToBacksplash = Boolean(wall.hasLedgestoneBacksplash);
+            }
+          }
+          if (idx === co.cabs.length - 1 && c.type === 'wall') {
+            if (co.rightTouchesCorner) {
+              c.rightFillerWidth = 50;
+              c.rightEndTreatment = 'raw';
+            } else if (co.rightTouchesWall) {
+              c.rightFillerWidth =
+                ledgestoneExtra > 0 ? Math.max(minScribe, ledgestoneExtra) : minScribe;
+              c.rightEndTreatment = 'raw';
+            }
+          }
+        });
+
+        const fit = customFitCabinetsInZone(co.cabs, co.startX, co.endX, 250, 1219);
+        upperResizedCount += fit.resizedCount;
+        upperCursor = Math.max(upperCursor, fit.usedEndMm);
+        updatedUppers.push(...co.cabs);
+      }
+
+      if (upperResizedCount > 0) {
+        notes.push(
+          wallWindows.length > 0
+            ? `Custom-fitted ${upperResizedCount} upper cabinet${upperResizedCount === 1 ? '' : 's'} flush around ${wallWindows.map((w) => w.name).join(' & ')} with symmetrical widths.`
+            : `Custom-fitted ${upperResizedCount} upper cabinet${upperResizedCount === 1 ? '' : 's'} uniformly across ${wall.name}.`,
+        );
+      }
+    }
+  } else {
+    for (let i = 0; i < upperCabs.length; i++) {
+      const cab = { ...upperCabs[i], position: { ...upperCabs[i].position } };
+      const mountY =
+        cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+
+      if (i === 0 && !isIsland && cab.type === 'wall') {
+        const neededLeft =
+          startCornerUpper > 0
+            ? Math.max(cab.leftFillerWidth ?? 0, 50)
+            : Math.max(
+                cab.leftFillerWidth ?? 0,
+                ledgestoneExtra > 0 ? Math.max(minScribe, ledgestoneExtra) : minScribe,
+              );
+        cab.leftFillerWidth = neededLeft;
+        cab.leftEndTreatment = 'raw';
+        cab.adjacentToBacksplash = Boolean(wall.hasLedgestoneBacksplash);
+      }
+
+      const totalW = getCabinetTotalWidthMm(cab);
+
+      let placedX = upperCursor;
+      let shifted = true;
+      while (shifted) {
+        shifted = false;
+        for (const blocker of tallBlockers) {
+          const overlapsX =
+            placedX < blocker.maxX - 0.5 && placedX + totalW > blocker.minX + 0.5;
+          const overlapsY =
+            mountY < blocker.maxY - 0.5 && mountY + cab.height > blocker.minY + 0.5;
+          if (overlapsX && overlapsY) {
+            placedX = roundMm(blocker.maxX);
+            shifted = true;
+            notes.push(
+              `Moved ${cab.name} (${cab.label}) clear of ${blocker.label} to prevent 3D overlap.`,
+            );
+          }
+        }
+      }
+
+      cab.position = { ...cab.position, x: roundMm(placedX), y: mountY };
+      updatedUppers.push(cab);
+      upperCursor = roundMm(placedX + totalW);
+    }
   }
 
   const allUpdated = [...updatedFloor, ...updatedUppers];
+  // Automatically clear any hidden end panels buried against walls or flush equal/taller cabinets!
+  stripHiddenEndPanelsOnWall(wall, allUpdated, isIsland, notes);
+
   const winMap = wall.windows?.length ? new Map([[wall.id, wall.windows]]) : undefined;
   const collisions = detectWallCollisions(allUpdated, winMap);
 

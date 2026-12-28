@@ -1,6 +1,5 @@
-import { useMemo } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import type { ThreeEvent } from '@react-three/fiber';
-import { Edges } from '@react-three/drei';
 import * as THREE from 'three';
 import type { CabinetBuildResult, CutPart } from '../types/cabinet';
 import {
@@ -12,6 +11,14 @@ import {
 import { getCustomGeometryMetrics } from '../engine/cabinetEngine';
 import { getNormalizedRotationDeg } from '../engine/layoutEngine';
 import { getLedColorHex } from '../engine/lightingEngine';
+import {
+  getCachedBasicMaterial,
+  getCachedEdgeMaterial,
+  getCachedStandardMaterial,
+  NOOP_RAYCAST,
+  SharedBoxMm,
+  UNIT_CYLINDER_GEO,
+} from '../utils/threeShared';
 
 const woodTextureCache = new Map<string, THREE.CanvasTexture>();
 
@@ -162,27 +169,19 @@ function BoxPart({
   transparent = false,
   onClick,
 }: BoxPartProps) {
-  if (size[0] <= 0 || size[1] <= 0 || size[2] <= 0) return null;
   return (
-    <mesh
-      position={[pos[0] * S, pos[1] * S, pos[2] * S]}
-      castShadow
-      receiveShadow
+    <SharedBoxMm
+      posMm={pos}
+      sizeMm={size}
+      color={selected ? '#18181b' : color}
+      map={selected ? null : map}
+      roughness={roughness}
+      metalness={metalness}
+      opacity={opacity}
+      transparent={transparent}
+      edgeColor={transparent ? null : selected ? '#ffffff' : (edgeColor ?? '#3f3f46')}
       onClick={onClick}
-    >
-      <boxGeometry args={[size[0] * S, size[1] * S, size[2] * S]} />
-      <meshStandardMaterial
-        color={selected ? '#18181b' : map ? '#ffffff' : color}
-        map={selected ? null : map}
-        roughness={roughness}
-        metalness={metalness}
-        opacity={opacity}
-        transparent={transparent}
-      />
-      {!transparent && (
-        <Edges threshold={15} color={selected ? '#ffffff' : (edgeColor ?? '#3f3f46')} />
-      )}
-    </mesh>
+    />
   );
 }
 
@@ -209,7 +208,8 @@ function PolygonSlab({
   edgeColor?: string;
   onClick: (e: ThreeEvent<MouseEvent>) => void;
 }) {
-  const geom = useMemo(() => {
+  const ptsKey = pointsXZ.map(([x, z]) => `${x.toFixed(1)},${z.toFixed(1)}`).join(';');
+  const { geom, edgesGeom } = useMemo(() => {
     const shape = new THREE.Shape();
     pointsXZ.forEach(([x, z], idx) => {
       const sx = x * S;
@@ -218,27 +218,40 @@ function PolygonSlab({
       else shape.lineTo(sx, sy);
     });
     shape.closePath();
-    return new THREE.ExtrudeGeometry(shape, {
+    const g = new THREE.ExtrudeGeometry(shape, {
       depth: thicknessMm * S,
       bevelEnabled: false,
     });
-  }, [pointsXZ, thicknessMm]);
+    const eg = new THREE.EdgesGeometry(g, 15);
+    return { geom: g, edgesGeom: eg };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ptsKey, thicknessMm]);
+
+  useEffect(() => {
+    return () => {
+      geom.dispose();
+      edgesGeom.dispose();
+    };
+  }, [geom, edgesGeom]);
+
+  const material = getCachedStandardMaterial({
+    color: selected ? '#18181b' : color,
+    roughness: 0.74,
+    metalness: 0.02,
+  });
+  const lineMat = getCachedEdgeMaterial(selected ? '#ffffff' : (edgeColor ?? '#3f3f46'));
 
   return (
     <mesh
       geometry={geom}
+      material={material}
       position={[0, yBottomMm * S, 0]}
       rotation={[-Math.PI / 2, 0, 0]}
       castShadow
       receiveShadow
       onClick={onClick}
     >
-      <meshStandardMaterial
-        color={selected ? '#18181b' : color}
-        roughness={0.74}
-        metalness={0.02}
-      />
-      <Edges threshold={15} color={selected ? '#ffffff' : (edgeColor ?? '#3f3f46')} />
+      <lineSegments geometry={edgesGeom} material={lineMat} raycast={NOOP_RAYCAST} />
     </mesh>
   );
 }
@@ -438,7 +451,7 @@ function ShakerPanel3D({
   );
 }
 
-export function Cabinet3DModel({
+export const Cabinet3DModel = memo(function Cabinet3DModel({
   build,
   specs,
   worldXMm,
@@ -2303,38 +2316,43 @@ export function Cabinet3DModel({
       })()}
 
       {/* 32mm System Hole Rows (Visible when Hide Doors is ON!) */}
-      {hideDoors && build.systemHoles && (
-        <group>
-          {build.systemHoles.verticalOffsetsFromBottomInside
-            .filter((_, idx) => idx % 2 === 0)
-            .map((offsetY, i) => (
-              <group key={`hole-${i}`}>
-                <mesh
-                  position={[
-                    (-W / 2 + T + 0.6 - ex) * S,
-                    (boxBottomY + T + offsetY) * S,
-                    (D / 2 - specs.systemHoleSetback) * S,
-                  ]}
-                  rotation={[0, 0, Math.PI / 2]}
-                >
-                  <cylinderGeometry args={[0.0025, 0.0025, 0.002, 8]} />
-                  <meshBasicMaterial color="#1e293b" />
-                </mesh>
-                <mesh
-                  position={[
-                    (W / 2 - T - 0.6 + ex) * S,
-                    (boxBottomY + T + offsetY) * S,
-                    (D / 2 - specs.systemHoleSetback) * S,
-                  ]}
-                  rotation={[0, 0, Math.PI / 2]}
-                >
-                  <cylinderGeometry args={[0.0025, 0.0025, 0.002, 8]} />
-                  <meshBasicMaterial color="#1e293b" />
-                </mesh>
-              </group>
-            ))}
-        </group>
-      )}
+      {hideDoors && build.systemHoles && (() => {
+        const holeMat = getCachedBasicMaterial({ color: '#1e293b' });
+        return (
+          <group>
+            {build.systemHoles.verticalOffsetsFromBottomInside
+              .filter((_, idx) => idx % 2 === 0)
+              .map((offsetY, i) => (
+                <group key={`hole-${i}`}>
+                  <mesh
+                    geometry={UNIT_CYLINDER_GEO}
+                    material={holeMat}
+                    position={[
+                      (-W / 2 + T + 0.6 - ex) * S,
+                      (boxBottomY + T + offsetY) * S,
+                      (D / 2 - specs.systemHoleSetback) * S,
+                    ]}
+                    scale={[0.0025, 0.002, 0.0025]}
+                    rotation={[0, 0, Math.PI / 2]}
+                    raycast={NOOP_RAYCAST}
+                  />
+                  <mesh
+                    geometry={UNIT_CYLINDER_GEO}
+                    material={holeMat}
+                    position={[
+                      (W / 2 - T - 0.6 + ex) * S,
+                      (boxBottomY + T + offsetY) * S,
+                      (D / 2 - specs.systemHoleSetback) * S,
+                    ]}
+                    scale={[0.0025, 0.002, 0.0025]}
+                    rotation={[0, 0, Math.PI / 2]}
+                    raycast={NOOP_RAYCAST}
+                  />
+                </group>
+              ))}
+          </group>
+        );
+      })()}
 
       {/* 1/2" Maple Blum Undermount Drawer Boxes */}
       {drawerVisuals.map(({ slot, drawerCalc, centerY }) => {
@@ -2579,4 +2597,4 @@ export function Cabinet3DModel({
       </group>
     </group>
   );
-}
+});

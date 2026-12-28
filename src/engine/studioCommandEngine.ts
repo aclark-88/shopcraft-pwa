@@ -584,6 +584,9 @@ export function executeStudioCommands(params: {
           maxEndFillerMm: 90,
           startCornerBaseReserveMm: reserves.startBaseMm,
           startCornerUpperReserveMm: reserves.startUpperMm,
+          endCornerBaseReserveMm: reserves.endBaseMm,
+          endCornerUpperReserveMm: reserves.endUpperMm,
+          customFitWidths: true,
         });
         const map = new Map(res.updatedCabinets.map((c) => [c.id, c]));
         nextCabinets = nextCabinets.map((c) => map.get(c.id) ?? c);

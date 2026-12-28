@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import { Edges } from '@react-three/drei';
+import { memo, useMemo } from 'react';
 import * as THREE from 'three';
 import type { IslandDesignConfig } from '../types/cabinet';
 import {
@@ -12,6 +11,14 @@ import type {
   CountertopSegment,
   CountertopSinkCutout,
 } from '../engine/countertopEngine';
+import {
+  getCachedBasicMaterial,
+  getCachedStandardMaterial,
+  NOOP_RAYCAST,
+  SharedBoxMm,
+  UNIT_BOX_GEO,
+  UNIT_CYLINDER_GEO,
+} from '../utils/threeShared';
 
 const S = 0.001;
 const stoneTextureCache = new Map<string, THREE.CanvasTexture>();
@@ -126,123 +133,169 @@ function SinkBasinAndFaucet3D({
   const faucetZ =
     cutout.frontSideZ === 'positive' ? cutout.minZMm - 44 : cutout.maxZMm + 44;
 
+  const faucetMat = getCachedStandardMaterial({
+    color: faucetColor,
+    metalness: 0.78,
+    roughness: 0.24,
+  });
+  const drainMat = getCachedStandardMaterial({
+    color: '#9ca3af',
+    metalness: 0.8,
+    roughness: 0.22,
+  });
+
   return (
     <group>
       {/* Basin Bottom Floor */}
-      <mesh position={[cx * S, floorY * S, cz * S]} receiveShadow>
-        <boxGeometry args={[W * S, wallT * S, D * S]} />
-        <meshStandardMaterial color={bodyColor} metalness={bodyMetal} roughness={bodyRough} />
-      </mesh>
+      <SharedBoxMm
+        posMm={[cx, floorY, cz]}
+        sizeMm={[W, wallT, D]}
+        color={bodyColor}
+        metalness={bodyMetal}
+        roughness={bodyRough}
+        edgeColor={null}
+        castShadow={false}
+        receiveShadow
+      />
 
       {/* Left, Right, Back & Front Basin Walls */}
-      <mesh position={[(cutout.startXMm + wallT / 2) * S, centerY * S, cz * S]}>
-        <boxGeometry args={[wallT * S, H * S, D * S]} />
-        <meshStandardMaterial color={bodyColor} metalness={bodyMetal} roughness={bodyRough} />
-      </mesh>
-      <mesh position={[(cutout.endXMm - wallT / 2) * S, centerY * S, cz * S]}>
-        <boxGeometry args={[wallT * S, H * S, D * S]} />
-        <meshStandardMaterial color={bodyColor} metalness={bodyMetal} roughness={bodyRough} />
-      </mesh>
-      <mesh
-        position={[
-          cx * S,
-          centerY * S,
-          (cutout.frontSideZ === 'positive'
+      <SharedBoxMm
+        posMm={[cutout.startXMm + wallT / 2, centerY, cz]}
+        sizeMm={[wallT, H, D]}
+        color={bodyColor}
+        metalness={bodyMetal}
+        roughness={bodyRough}
+        edgeColor={null}
+        castShadow={false}
+      />
+      <SharedBoxMm
+        posMm={[cutout.endXMm - wallT / 2, centerY, cz]}
+        sizeMm={[wallT, H, D]}
+        color={bodyColor}
+        metalness={bodyMetal}
+        roughness={bodyRough}
+        edgeColor={null}
+        castShadow={false}
+      />
+      <SharedBoxMm
+        posMm={[
+          cx,
+          centerY,
+          cutout.frontSideZ === 'positive'
             ? cutout.minZMm + wallT / 2
-            : cutout.maxZMm - wallT / 2) * S,
+            : cutout.maxZMm - wallT / 2,
         ]}
-      >
-        <boxGeometry args={[W * S, H * S, wallT * S]} />
-        <meshStandardMaterial color={bodyColor} metalness={bodyMetal} roughness={bodyRough} />
-      </mesh>
+        sizeMm={[W, H, wallT]}
+        color={bodyColor}
+        metalness={bodyMetal}
+        roughness={bodyRough}
+        edgeColor={null}
+        castShadow={false}
+      />
 
       {isFarmhouse ? (
         /* Iconic Exposed Farmhouse Apron Front (projects proud of cabinet doors & meets countertop flush!) */
-        <mesh
-          position={[
-            cx * S,
-            (topYMm - H / 2 - 4) * S,
-            (cutout.frontSideZ === 'positive'
+        <SharedBoxMm
+          posMm={[
+            cx,
+            topYMm - H / 2 - 4,
+            cutout.frontSideZ === 'positive'
               ? cutout.maxZMm + 8
-              : cutout.minZMm - 8) * S,
+              : cutout.minZMm - 8,
           ]}
-          castShadow
-          receiveShadow
-        >
-          <boxGeometry args={[(W + 18) * S, (H + thicknessMm - 8) * S, 36 * S]} />
-          <meshStandardMaterial color={bodyColor} metalness={bodyMetal} roughness={bodyRough} />
-          <Edges threshold={15} color="#71717a" />
-        </mesh>
+          sizeMm={[W + 18, H + thicknessMm - 8, 36]}
+          color={bodyColor}
+          metalness={bodyMetal}
+          roughness={bodyRough}
+          edgeColor="#71717a"
+        />
       ) : (
-        <mesh
-          position={[
-            cx * S,
-            centerY * S,
-            (cutout.frontSideZ === 'positive'
+        <SharedBoxMm
+          posMm={[
+            cx,
+            centerY,
+            cutout.frontSideZ === 'positive'
               ? cutout.maxZMm - wallT / 2
-              : cutout.minZMm + wallT / 2) * S,
+              : cutout.minZMm + wallT / 2,
           ]}
-        >
-          <boxGeometry args={[W * S, H * S, wallT * S]} />
-          <meshStandardMaterial color={bodyColor} metalness={bodyMetal} roughness={bodyRough} />
-        </mesh>
+          sizeMm={[W, H, wallT]}
+          color={bodyColor}
+          metalness={bodyMetal}
+          roughness={bodyRough}
+          edgeColor={null}
+          castShadow={false}
+        />
       )}
 
       {/* Center 50/50 Divider Wall for Double-Bowl Undermount */}
       {isDouble && (
-        <mesh position={[cx * S, (floorY + H * 0.42) * S, cz * S]}>
-          <boxGeometry args={[22 * S, (H * 0.84) * S, (D - 24) * S]} />
-          <meshStandardMaterial color={bodyColor} metalness={bodyMetal} roughness={bodyRough} />
-          <Edges threshold={15} color="#71717a" />
-        </mesh>
+        <SharedBoxMm
+          posMm={[cx, floorY + H * 0.42, cz]}
+          sizeMm={[22, H * 0.84, D - 24]}
+          color={bodyColor}
+          metalness={bodyMetal}
+          roughness={bodyRough}
+          edgeColor="#71717a"
+          castShadow={false}
+        />
       )}
 
       {/* Stainless Drain Flange(s) */}
       {(isDouble ? [cx - W * 0.24, cx + W * 0.24] : [cx]).map((dx, i) => (
         <mesh
           key={`drain-${i}`}
+          geometry={UNIT_CYLINDER_GEO}
+          material={drainMat}
           position={[dx * S, (floorY + wallT / 2 + 2) * S, (cz - frontSign * 30) * S]}
-        >
-          <cylinderGeometry args={[44 * S, 44 * S, 4 * S, 20]} />
-          <meshStandardMaterial color="#9ca3af" metalness={0.8} roughness={0.22} />
-        </mesh>
+          scale={[44 * S, 4 * S, 44 * S]}
+          raycast={NOOP_RAYCAST}
+        />
       ))}
 
       {/* Architectural High-Arc Gooseneck Kitchen Faucet */}
       <group position={[cx * S, topYMm * S, faucetZ * S]}>
         {/* Escutcheon Base */}
-        <mesh position={[0, 12 * S, 0]} castShadow>
-          <cylinderGeometry args={[24 * S, 28 * S, 24 * S, 18]} />
-          <meshStandardMaterial color={faucetColor} metalness={0.78} roughness={0.24} />
-        </mesh>
+        <mesh
+          geometry={UNIT_CYLINDER_GEO}
+          material={faucetMat}
+          position={[0, 12 * S, 0]}
+          scale={[26 * S, 24 * S, 26 * S]}
+          castShadow
+        />
         {/* Vertical Riser Neck */}
-        <mesh position={[0, 140 * S, 0]} castShadow>
-          <cylinderGeometry args={[12 * S, 13 * S, 250 * S, 16]} />
-          <meshStandardMaterial color={faucetColor} metalness={0.78} roughness={0.24} />
-        </mesh>
+        <mesh
+          geometry={UNIT_CYLINDER_GEO}
+          material={faucetMat}
+          position={[0, 140 * S, 0]}
+          scale={[12.5 * S, 250 * S, 12.5 * S]}
+          castShadow
+        />
         {/* Top Gooseneck Arch Bridge */}
         <mesh
+          geometry={UNIT_CYLINDER_GEO}
+          material={faucetMat}
           position={[0, 265 * S, (frontSign * 95) * S]}
           rotation={[Math.PI / 2, 0, 0]}
+          scale={[11 * S, 190 * S, 11 * S]}
           castShadow
-        >
-          <cylinderGeometry args={[11 * S, 11 * S, 190 * S, 16]} />
-          <meshStandardMaterial color={faucetColor} metalness={0.78} roughness={0.24} />
-        </mesh>
+        />
         {/* Downward Pull-Down Spray Head */}
-        <mesh position={[0, 215 * S, (frontSign * 185) * S]} castShadow>
-          <cylinderGeometry args={[13 * S, 16 * S, 100 * S, 16]} />
-          <meshStandardMaterial color={faucetColor} metalness={0.78} roughness={0.24} />
-        </mesh>
+        <mesh
+          geometry={UNIT_CYLINDER_GEO}
+          material={faucetMat}
+          position={[0, 215 * S, (frontSign * 185) * S]}
+          scale={[14.5 * S, 100 * S, 14.5 * S]}
+          castShadow
+        />
         {/* Side Temperature Lever Handle */}
         <mesh
+          geometry={UNIT_CYLINDER_GEO}
+          material={faucetMat}
           position={[44 * S, 76 * S, 0]}
           rotation={[0, 0, Math.PI / 2]}
+          scale={[6 * S, 68 * S, 6 * S]}
           castShadow
-        >
-          <cylinderGeometry args={[6 * S, 6 * S, 68 * S, 12]} />
-          <meshStandardMaterial color={faucetColor} metalness={0.78} roughness={0.24} />
-        </mesh>
+        />
       </group>
     </group>
   );
@@ -253,7 +306,7 @@ function SinkBasinAndFaucet3D({
  * with realistic veining texture, true 4-piece framed sink cutouts + 3D recessed sink/faucet,
  * crisp mitered waterfall ends, and optional 4" stone splash curb.
  */
-export function CountertopSegment3D({
+export const CountertopSegment3D = memo(function CountertopSegment3D({
   segment,
   specs,
   clayMode,
@@ -349,21 +402,16 @@ export function CountertopSegment3D({
         const pw = Math.max(4, p.x1 - p.x0);
         const pd = Math.max(4, p.z1 - p.z0);
         return (
-          <mesh
+          <SharedBoxMm
             key={p.id}
-            position={[((p.x0 + p.x1) / 2) * S, centerY * S, ((p.z0 + p.z1) / 2) * S]}
-            castShadow
-            receiveShadow
-          >
-            <boxGeometry args={[pw * S, segment.thicknessMm * S, pd * S]} />
-            <meshStandardMaterial
-              color={tex ? '#ffffff' : color}
-              map={tex}
-              roughness={clayMode ? 0.78 : matMeta.roughness}
-              metalness={0.04}
-            />
-            <Edges threshold={15} color="#71717a" />
-          </mesh>
+            posMm={[(p.x0 + p.x1) / 2, centerY, (p.z0 + p.z1) / 2]}
+            sizeMm={[pw, segment.thicknessMm, pd]}
+            color={color}
+            map={tex}
+            roughness={clayMode ? 0.78 : matMeta.roughness}
+            metalness={0.04}
+            edgeColor="#71717a"
+          />
         );
       })}
 
@@ -380,65 +428,47 @@ export function CountertopSegment3D({
 
       {/* Optional 4" (102mm) Matching Backsplash Stone Curb along Perimeter Walls */}
       {!segment.isIsland && specs.countertop?.includeBackSplashCurb && (
-        <mesh
-          position={[
-            centerX * S,
-            (segment.bottomYMm + segment.thicknessMm + 51) * S,
-            10 * S,
-          ]}
-          castShadow
-        >
-          <boxGeometry args={[lengthMm * S, 102 * S, 20 * S]} />
-          <meshStandardMaterial
-            color={tex ? '#ffffff' : color}
-            map={tex}
-            roughness={clayMode ? 0.78 : matMeta.roughness}
-          />
-          <Edges threshold={15} color="#71717a" />
-        </mesh>
+        <SharedBoxMm
+          posMm={[centerX, segment.bottomYMm + segment.thicknessMm + 51, 10]}
+          sizeMm={[lengthMm, 102, 20]}
+          color={color}
+          map={tex}
+          roughness={clayMode ? 0.78 : matMeta.roughness}
+          edgeColor="#71717a"
+        />
       )}
 
       {/* Optional Mitered Waterfall Stone End Legs (Island) */}
       {segment.waterfallLeft && (
-        <mesh
-          position={[(segment.startXMm - wfThick / 2) * S, (wfHeight / 2) * S, centerZ * S]}
-          castShadow
-          receiveShadow
-        >
-          <boxGeometry args={[wfThick * S, (wfHeight + segment.thicknessMm) * S, depthMm * S]} />
-          <meshStandardMaterial
-            color={tex ? '#ffffff' : color}
-            map={tex}
-            roughness={clayMode ? 0.78 : matMeta.roughness}
-          />
-          <Edges threshold={15} color="#71717a" />
-        </mesh>
+        <SharedBoxMm
+          posMm={[segment.startXMm - wfThick / 2, wfHeight / 2, centerZ]}
+          sizeMm={[wfThick, wfHeight + segment.thicknessMm, depthMm]}
+          color={color}
+          map={tex}
+          roughness={clayMode ? 0.78 : matMeta.roughness}
+          edgeColor="#71717a"
+        />
       )}
       {segment.waterfallRight && (
-        <mesh
-          position={[(segment.endXMm + wfThick / 2) * S, (wfHeight / 2) * S, centerZ * S]}
-          castShadow
-          receiveShadow
-        >
-          <boxGeometry args={[wfThick * S, (wfHeight + segment.thicknessMm) * S, depthMm * S]} />
-          <meshStandardMaterial
-            color={tex ? '#ffffff' : color}
-            map={tex}
-            roughness={clayMode ? 0.78 : matMeta.roughness}
-          />
-          <Edges threshold={15} color="#71717a" />
-        </mesh>
+        <SharedBoxMm
+          posMm={[segment.endXMm + wfThick / 2, wfHeight / 2, centerZ]}
+          sizeMm={[wfThick, wfHeight + segment.thicknessMm, depthMm]}
+          color={color}
+          map={tex}
+          roughness={clayMode ? 0.78 : matMeta.roughness}
+          edgeColor="#71717a"
+        />
       )}
     </group>
   );
-}
+});
 
 /**
  * Renders continuous architectural island decorative wrap paneling across the island seating back
  * (Shaker Wainscot, Beaded / Vertical V-Groove, Modern Wood Slats, or Seamless Flat Veneer)
  * plus optional decorative support posts under the 12" bar-stool seating overhang.
  */
-export function IslandDecorativeWrap3D({
+export const IslandDecorativeWrap3D = memo(function IslandDecorativeWrap3D({
   bounds,
   design,
   specs,
@@ -494,37 +524,40 @@ export function IslandDecorativeWrap3D({
   const fieldH = Math.max(200, H - basePlinthH - topRailH);
   const fieldCenterY = basePlinthH + fieldH / 2;
 
+  const grooveMat = getCachedBasicMaterial({ color: grooveLineColor });
+
   return (
     <group>
       {/* Base Plinth Trim (continuous flush baseboard on island seating side) */}
-      <mesh position={[centerX * S, (basePlinthH / 2) * S, backZ * S]} castShadow receiveShadow>
-        <boxGeometry args={[W * S, basePlinthH * S, (panelT + 4) * S]} />
-        <meshStandardMaterial color={frameColor} roughness={0.62} />
-        <Edges threshold={15} color="#52525b" />
-      </mesh>
+      <SharedBoxMm
+        posMm={[centerX, basePlinthH / 2, backZ]}
+        sizeMm={[W, basePlinthH, panelT + 4]}
+        color={frameColor}
+        roughness={0.62}
+        edgeColor="#52525b"
+      />
 
       {/* Top Under-Counter Rail */}
-      <mesh
-        position={[centerX * S, (H - topRailH / 2) * S, backZ * S]}
-        castShadow
-        receiveShadow
-      >
-        <boxGeometry args={[W * S, topRailH * S, panelT * S]} />
-        <meshStandardMaterial color={frameColor} roughness={0.62} />
-        <Edges threshold={15} color="#52525b" />
-      </mesh>
+      <SharedBoxMm
+        posMm={[centerX, H - topRailH / 2, backZ]}
+        sizeMm={[W, topRailH, panelT]}
+        color={frameColor}
+        roughness={0.62}
+        edgeColor="#52525b"
+      />
 
       {/* Panel Field by Architectural Style */}
       {style === 'shaker_wainscot' && (
         <group>
           {/* Recessed Backing Panel */}
-          <mesh
-            position={[centerX * S, fieldCenterY * S, (backZ - outwardSign * 4) * S]}
-            receiveShadow
-          >
-            <boxGeometry args={[W * S, fieldH * S, 10 * S]} />
-            <meshStandardMaterial color={recessedColor} roughness={0.68} />
-          </mesh>
+          <SharedBoxMm
+            posMm={[centerX, fieldCenterY, backZ - outwardSign * 4]}
+            sizeMm={[W, fieldH, 10]}
+            color={recessedColor}
+            roughness={0.68}
+            edgeColor={null}
+            castShadow={false}
+          />
           {/* Vertical Balanced Wainscot Stiles */}
           {Array.from({ length: bayCount + 1 }).map((_, idx) => {
             const sx =
@@ -534,15 +567,14 @@ export function IslandDecorativeWrap3D({
                   ? bounds.maxX - stileW / 2
                   : bounds.minX + idx * bayWidth;
             return (
-              <mesh
+              <SharedBoxMm
                 key={`isl-stile-${idx}`}
-                position={[sx * S, fieldCenterY * S, backZ * S]}
-                castShadow
-              >
-                <boxGeometry args={[stileW * S, fieldH * S, panelT * S]} />
-                <meshStandardMaterial color={frameColor} roughness={0.62} />
-                <Edges threshold={15} color="#52525b" />
-              </mesh>
+                posMm={[sx, fieldCenterY, backZ]}
+                sizeMm={[stileW, fieldH, panelT]}
+                color={frameColor}
+                roughness={0.62}
+                edgeColor="#52525b"
+              />
             );
           })}
         </group>
@@ -554,22 +586,25 @@ export function IslandDecorativeWrap3D({
         const actualW = W / plankCount;
         return (
           <group>
-            <mesh position={[centerX * S, fieldCenterY * S, backZ * S]} castShadow receiveShadow>
-              <boxGeometry args={[W * S, fieldH * S, panelT * S]} />
-              <meshStandardMaterial color={frameColor} roughness={0.64} />
-              <Edges threshold={15} color="#52525b" />
-            </mesh>
+            <SharedBoxMm
+              posMm={[centerX, fieldCenterY, backZ]}
+              sizeMm={[W, fieldH, panelT]}
+              color={frameColor}
+              roughness={0.64}
+              edgeColor="#52525b"
+            />
             {/* Crisp Vertical V-Groove / Bead Shadow Lines */}
             {Array.from({ length: plankCount - 1 }).map((_, idx) => {
               const gx = bounds.minX + (idx + 1) * actualW;
               return (
                 <mesh
                   key={`vg-${idx}`}
+                  geometry={UNIT_BOX_GEO}
+                  material={grooveMat}
                   position={[gx * S, fieldCenterY * S, (backZ + outwardSign * (panelT / 2 + 0.8)) * S]}
-                >
-                  <boxGeometry args={[3.5 * S, fieldH * S, 2 * S]} />
-                  <meshBasicMaterial color={grooveLineColor} />
-                </mesh>
+                  scale={[3.5 * S, fieldH * S, 2 * S]}
+                  raycast={NOOP_RAYCAST}
+                />
               );
             })}
           </group>
@@ -583,22 +618,26 @@ export function IslandDecorativeWrap3D({
         return (
           <group>
             {/* Dark Acoustic / Shadow Backer */}
-            <mesh position={[centerX * S, fieldCenterY * S, (backZ - outwardSign * 4) * S]}>
-              <boxGeometry args={[W * S, fieldH * S, 10 * S]} />
-              <meshStandardMaterial color="#18181b" roughness={0.85} />
-            </mesh>
+            <SharedBoxMm
+              posMm={[centerX, fieldCenterY, backZ - outwardSign * 4]}
+              sizeMm={[W, fieldH, 10]}
+              color="#18181b"
+              roughness={0.85}
+              edgeColor={null}
+              castShadow={false}
+            />
             {Array.from({ length: count }).map((_, idx) => {
               const sx = bounds.minX + (idx + 0.5) * actualPitch;
               return (
-                <mesh
+                <SharedBoxMm
                   key={`slat-${idx}`}
-                  position={[sx * S, fieldCenterY * S, (backZ + outwardSign * 3) * S]}
-                  castShadow
-                >
-                  <boxGeometry args={[(actualPitch * 0.62) * S, fieldH * S, 14 * S]} />
-                  <meshStandardMaterial color={frameColor} roughness={0.6} />
-                  <Edges threshold={15} color="#52525b" />
-                </mesh>
+                  posMm={[sx, fieldCenterY, backZ + outwardSign * 3]}
+                  sizeMm={[actualPitch * 0.62, fieldH, 14]}
+                  color={frameColor}
+                  roughness={0.6}
+                  edgeColor="#52525b"
+                  castShadow={false}
+                />
               );
             })}
           </group>
@@ -606,11 +645,13 @@ export function IslandDecorativeWrap3D({
       })()}
 
       {style === 'flat_veneer' && (
-        <mesh position={[centerX * S, fieldCenterY * S, backZ * S]} castShadow receiveShadow>
-          <boxGeometry args={[W * S, fieldH * S, panelT * S]} />
-          <meshStandardMaterial color={frameColor} roughness={0.6} />
-          <Edges threshold={15} color="#52525b" />
-        </mesh>
+        <SharedBoxMm
+          posMm={[centerX, fieldCenterY, backZ]}
+          sizeMm={[W, fieldH, panelT]}
+          color={frameColor}
+          roughness={0.6}
+          edgeColor="#52525b"
+        />
       )}
 
       {/* Optional Architectural End Support Columns (frame the 12" seating overhang cleanly!) */}
@@ -623,19 +664,23 @@ export function IslandDecorativeWrap3D({
             : -oh + colW / 2 + 20;
         return (
           <group>
-            <mesh position={[(bounds.minX + colW / 2) * S, (H / 2) * S, colZ * S]} castShadow>
-              <boxGeometry args={[colW * S, H * S, colW * S]} />
-              <meshStandardMaterial color={frameColor} roughness={0.62} />
-              <Edges threshold={15} color="#52525b" />
-            </mesh>
-            <mesh position={[(bounds.maxX - colW / 2) * S, (H / 2) * S, colZ * S]} castShadow>
-              <boxGeometry args={[colW * S, H * S, colW * S]} />
-              <meshStandardMaterial color={frameColor} roughness={0.62} />
-              <Edges threshold={15} color="#52525b" />
-            </mesh>
+            <SharedBoxMm
+              posMm={[bounds.minX + colW / 2, H / 2, colZ]}
+              sizeMm={[colW, H, colW]}
+              color={frameColor}
+              roughness={0.62}
+              edgeColor="#52525b"
+            />
+            <SharedBoxMm
+              posMm={[bounds.maxX - colW / 2, H / 2, colZ]}
+              sizeMm={[colW, H, colW]}
+              color={frameColor}
+              roughness={0.62}
+              edgeColor="#52525b"
+            />
           </group>
         );
       })()}
     </group>
   );
-}
+});
