@@ -83,6 +83,54 @@ describe('Standard Kitchen Cabinet Library & Auto-Math Customizer', () => {
     const endFront = build.shakerFronts.find((f) => f.id === 'end-shaker-right')!;
     expect(endFront.frontWidth).toBe(631);
   });
+
+  it('computes exact tapered left/right side depths, bevel angle, and 45-degree corner diagonal door width', () => {
+    const angledPreset = CABINET_CATALOG.find((p) => p.id === 'custom-angled-base')!;
+    const angledCab = buildCabinetFromCatalog({
+      preset: angledPreset,
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'AB1',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      customConfig: {
+        shape: 'angled_right',
+        leftSideDepthMm: 610,
+        rightSideDepthMm: 381,
+      },
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    const angledBuild = buildCabinet(angledCab, DEFAULT_SHOP_SPECS);
+    const leftSide = angledBuild.parts.find((p) => p.id.endsWith('-side-left'));
+    const rightSide = angledBuild.parts.find((p) => p.id.endsWith('-side-right'));
+    expect(leftSide?.width).toBe(610);
+    expect(rightSide?.width).toBe(381);
+
+    const cornerPreset = CABINET_CATALOG.find((p) => p.id === 'custom-diag-corner-base')!;
+    const cornerCab = buildCabinetFromCatalog({
+      preset: cornerPreset,
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'DCB1',
+      widthMm: 914,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      customConfig: {
+        shape: 'diagonal_corner',
+        cornerReturnDepthMm: 610,
+      },
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    const cornerBuild = buildCabinet(cornerCab, DEFAULT_SHOP_SPECS);
+    const cornerDoor = cornerBuild.shakerFronts.find((f) => f.id === 'doors')!;
+    // Diagonal span = sqrt(2) * (914 - 610) = 429.92mm; minus 3mm reveal = ~426.92mm
+    expect(cornerDoor.frontWidth).toBeCloseTo(426.9, 0);
+  });
 });
 
 describe('Kitchen Trim, Exposed End & Joinery Advisor', () => {

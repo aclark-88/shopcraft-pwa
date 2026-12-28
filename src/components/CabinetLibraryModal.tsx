@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, Layers, Plus, Sparkles, X } from 'lucide-react';
-import type { Cabinet, JoineryMethod, RoomWall } from '../types/cabinet';
+import type {
+  Cabinet,
+  CustomCabinetConfig,
+  CustomCabinetShape,
+  JoineryMethod,
+  RoomWall,
+} from '../types/cabinet';
 import { JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
-import { buildCabinet } from '../engine/cabinetEngine';
+import { buildCabinet, getCustomGeometryMetrics } from '../engine/cabinetEngine';
 import {
   buildCabinetFromCatalog,
   CABINET_CATALOG,
@@ -32,6 +38,14 @@ const CATEGORIES: { id: CatalogCategory; label: string }[] = [
   { id: 'sink_appliance', label: 'Sink & Appliances' },
   { id: 'wall', label: 'Wall Uppers' },
   { id: 'tall', label: 'Tall & Pantry' },
+  { id: 'custom', label: 'Custom / Angled' },
+];
+
+const SHAPE_OPTIONS: { id: CustomCabinetShape; label: string }[] = [
+  { id: 'rectangular', label: 'Rectangular' },
+  { id: 'angled_left', label: 'Tapered Left' },
+  { id: 'angled_right', label: 'Tapered Right' },
+  { id: 'diagonal_corner', label: '45° Corner' },
 ];
 
 const PATTERN_LABELS: Record<DrawerPresetPattern, string> = {
@@ -74,6 +88,14 @@ export function CabinetLibraryModal({
   const [rightFiller, setRightFiller] = useState(0);
   const [carcassMat, setCarcassMat] = useState<string>(CARCASS_MATERIAL_PRESETS[0]);
   const [frontMat, setFrontMat] = useState<string>(FRONT_MATERIAL_PRESETS[0]);
+  const [customShape, setCustomShape] = useState<CustomCabinetShape>('rectangular');
+  const [leftSideDepthMm, setLeftSideDepthMm] = useState(610);
+  const [rightSideDepthMm, setRightSideDepthMm] = useState(610);
+  const [cornerReturnDepthMm, setCornerReturnDepthMm] = useState(610);
+  const [doorCountOverride, setDoorCountOverride] = useState<0 | 1 | 2 | undefined>(undefined);
+  const [shelfCountOverride, setShelfCountOverride] = useState<number | undefined>(undefined);
+  const [customName, setCustomName] = useState('');
+  const [customNotes, setCustomNotes] = useState('');
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {
@@ -91,6 +113,17 @@ export function CabinetLibraryModal({
     setPattern(preset.defaultDrawerPattern);
     setLeftFiller(0);
     setRightFiller(0);
+    const cfg = preset.extraConfig?.customConfig;
+    setCustomShape(cfg?.shape ?? 'rectangular');
+    setLeftSideDepthMm(cfg?.leftSideDepthMm ?? preset.defaultDepthMm);
+    setRightSideDepthMm(cfg?.rightSideDepthMm ?? preset.defaultDepthMm);
+    setCornerReturnDepthMm(
+      cfg?.cornerReturnDepthMm ?? (preset.type === 'wall' ? 330 : 610),
+    );
+    setDoorCountOverride(undefined);
+    setShelfCountOverride(undefined);
+    setCustomName('');
+    setCustomNotes('');
     // Smart default wall for island feeding niche
     if (preset.type === 'island_feeding_niche') {
       const island = walls.find((w) => w.name.toLowerCase().includes('island'));
@@ -104,6 +137,34 @@ export function CabinetLibraryModal({
   );
 
   // Build live preview cabinet + run deterministic cut-list engine in real time!
+  const isCustomCategory = selectedPreset.category === 'custom';
+  const activeCustomConfig: CustomCabinetConfig | undefined = useMemo(() => {
+    if (!isCustomCategory && customShape === 'rectangular') return undefined;
+    return {
+      shape: customShape,
+      leftSideDepthMm:
+        customShape === 'angled_left' || customShape === 'angled_right'
+          ? leftSideDepthMm
+          : depthMm,
+      rightSideDepthMm:
+        customShape === 'angled_left' || customShape === 'angled_right'
+          ? rightSideDepthMm
+          : depthMm,
+      cornerReturnDepthMm: customShape === 'diagonal_corner' ? cornerReturnDepthMm : undefined,
+      explicitDoorCount: doorCountOverride,
+      customGeometryNotes: customNotes.trim() || undefined,
+    };
+  }, [
+    isCustomCategory,
+    customShape,
+    leftSideDepthMm,
+    rightSideDepthMm,
+    depthMm,
+    cornerReturnDepthMm,
+    doorCountOverride,
+    customNotes,
+  ]);
+
   const previewCabinet = useMemo(() => {
     const prefix = selectedPreset.code.replace(/\d+.*$/, '') || 'C';
     const nextNum =
@@ -113,16 +174,20 @@ export function CabinetLibraryModal({
       roomId,
       wallId: wallId || walls[0]?.id || 'wall-default',
       label: `${prefix}${nextNum}`,
+      customName: customName.trim() || undefined,
       widthMm,
       heightMm,
       depthMm,
       drawerPattern: pattern,
+      doorCountOverride,
+      shelfCountOverride,
       doorSwing,
       joineryMethod,
       leftFillerWidth: leftFiller,
       rightFillerWidth: rightFiller,
       carcassMaterialNote: carcassMat,
       frontMaterialNote: frontMat,
+      customConfig: activeCustomConfig,
       specs,
     });
   }, [
@@ -131,18 +196,24 @@ export function CabinetLibraryModal({
     roomId,
     wallId,
     walls,
+    customName,
     widthMm,
     heightMm,
     depthMm,
     pattern,
+    doorCountOverride,
+    shelfCountOverride,
     doorSwing,
     joineryMethod,
     leftFiller,
     rightFiller,
     carcassMat,
     frontMat,
+    activeCustomConfig,
     specs,
   ]);
+
+  const liveGeom = useMemo(() => getCustomGeometryMetrics(previewCabinet), [previewCabinet]);
 
   const liveBuild = useMemo(
     () => buildCabinet(previewCabinet, specs),
@@ -360,11 +431,11 @@ export function CabinetLibraryModal({
               <div className="grid grid-cols-3 gap-2 pt-1">
                 <DimensionInput
                   compact
-                  label="Exact Width"
+                  label={customShape === 'diagonal_corner' ? 'Corner Wall Span' : 'Exact Width'}
                   valueMm={widthMm}
                   unit={specs.unit}
-                  minMm={200}
-                  maxMm={1500}
+                  minMm={120}
+                  maxMm={2000}
                   onChangeMm={setWidthMm}
                 />
                 <DimensionInput
@@ -372,7 +443,7 @@ export function CabinetLibraryModal({
                   label="Exact Height"
                   valueMm={heightMm}
                   unit={specs.unit}
-                  minMm={300}
+                  minMm={250}
                   maxMm={2600}
                   onChangeMm={setHeightMm}
                 />
@@ -381,11 +452,177 @@ export function CabinetLibraryModal({
                   label="Exact Depth"
                   valueMm={depthMm}
                   unit={specs.unit}
-                  minMm={200}
-                  maxMm={900}
-                  onChangeMm={setDepthMm}
+                  minMm={150}
+                  maxMm={1000}
+                  onChangeMm={(v) => {
+                    setDepthMm(v);
+                    if (customShape === 'rectangular') {
+                      setLeftSideDepthMm(v);
+                      setRightSideDepthMm(v);
+                    }
+                  }}
                 />
               </div>
+
+              {/* Custom Shape, Angled Walls & 45° Corner Controls */}
+              {isCustomCategory && (
+                <div className="space-y-2.5 border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                  <div>
+                    <div className="mb-1 text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
+                      Cabinet Shape / Corner Angle
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+                      {SHAPE_OPTIONS.map((sh) => (
+                        <button
+                          key={sh.id}
+                          type="button"
+                          onClick={() => {
+                            setCustomShape(sh.id);
+                            if (sh.id === 'angled_left') {
+                              setLeftSideDepthMm(Math.min(381, depthMm));
+                              setRightSideDepthMm(depthMm);
+                            } else if (sh.id === 'angled_right') {
+                              setLeftSideDepthMm(depthMm);
+                              setRightSideDepthMm(Math.min(381, depthMm));
+                            } else if (sh.id === 'diagonal_corner') {
+                              setCornerReturnDepthMm(
+                                selectedPreset.type === 'wall' ? 330 : 610,
+                              );
+                            }
+                          }}
+                          className={`min-h-8 rounded border px-2 text-[10px] font-bold transition ${
+                            customShape === sh.id
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                          }`}
+                        >
+                          {sh.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {(customShape === 'angled_left' || customShape === 'angled_right') && (
+                    <div className="space-y-2 rounded border border-zinc-300 bg-white p-2.5 dark:border-zinc-700 dark:bg-zinc-950">
+                      <div className="grid grid-cols-2 gap-2">
+                        <DimensionInput
+                          compact
+                          label="Left Side Depth"
+                          valueMm={leftSideDepthMm}
+                          unit={specs.unit}
+                          minMm={150}
+                          maxMm={1000}
+                          onChangeMm={setLeftSideDepthMm}
+                        />
+                        <DimensionInput
+                          compact
+                          label="Right Side Depth"
+                          valueMm={rightSideDepthMm}
+                          unit={specs.unit}
+                          minMm={150}
+                          maxMm={1000}
+                          onChangeMm={setRightSideDepthMm}
+                        />
+                      </div>
+                      <div className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                        Auto Track-Saw Bevel: <strong>{liveGeom.frontAngleDeg}°</strong> · Angled
+                        Front Face:{' '}
+                        <strong>{formatDimension(liveGeom.frontFaceWidthMm, specs.unit)}</strong>
+                      </div>
+                    </div>
+                  )}
+
+                  {customShape === 'diagonal_corner' && (
+                    <div className="space-y-2 rounded border border-zinc-300 bg-white p-2.5 dark:border-zinc-700 dark:bg-zinc-950">
+                      <DimensionInput
+                        compact
+                        label="Return Leg Depth (Matches Adjacent Cabinets)"
+                        valueMm={cornerReturnDepthMm}
+                        unit={specs.unit}
+                        minMm={200}
+                        maxMm={Math.max(250, widthMm - 150)}
+                        onChangeMm={setCornerReturnDepthMm}
+                      />
+                      <div className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                        45° Diagonal Opening:{' '}
+                        <strong>{formatDimension(liveGeom.frontFaceWidthMm, specs.unit)}</strong> ·
+                        Use Blum 45° angled corner hinges
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Explicit Custom Doors, Shelves, Name & Notes */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                        Explicit Door Count
+                      </label>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            [undefined, 'Auto'],
+                            [0, '0 Open'],
+                            [1, '1 Door'],
+                            [2, '2 Doors'],
+                          ] as const
+                        ).map(([val, lbl]) => (
+                          <button
+                            key={lbl}
+                            type="button"
+                            onClick={() => setDoorCountOverride(val)}
+                            className={`h-8 rounded border text-[10px] font-bold ${
+                              doorCountOverride === val
+                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                        Adjustable Shelves ({previewCabinet.shelfCount})
+                      </label>
+                      <div className="grid grid-cols-6 gap-1">
+                        {[0, 1, 2, 3, 4, 5].map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() => setShelfCountOverride(cnt)}
+                            className={`h-8 rounded border font-mono text-[11px] font-bold ${
+                              previewCabinet.shelfCount === cnt
+                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                            }`}
+                          >
+                            {cnt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      placeholder="Custom name (e.g., Fireplace Angle Base)"
+                      className="h-9 rounded border border-zinc-300 bg-white px-2.5 text-xs font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={customNotes}
+                      onChange={(e) => setCustomNotes(e.target.value)}
+                      placeholder="Shop angle/scribe note (printed on cut list)"
+                      className="h-9 rounded border border-zinc-300 bg-white px-2.5 text-xs font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Configuration: Drawer Layout, Swing, Joinery, Wall & Materials */}

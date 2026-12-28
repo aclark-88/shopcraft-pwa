@@ -232,6 +232,66 @@ function appendBlumDrawerBoxParts(
   );
 }
 
+export interface CustomGeometryMetrics {
+  shape: 'rectangular' | 'angled_left' | 'angled_right' | 'diagonal_corner';
+  leftDepthMm: number;
+  rightDepthMm: number;
+  maxDepthMm: number;
+  returnLegDepthMm: number;
+  frontFaceWidthMm: number;
+  frontAngleDeg: number;
+}
+
+/**
+ * Single source of truth for rectangular, tapered/angled-wall, and 45° diagonal corner cabinet geometry.
+ */
+export function getCustomGeometryMetrics(cabinet: Cabinet): CustomGeometryMetrics {
+  const cfg = cabinet.customConfig;
+  const shape = cfg?.shape ?? 'rectangular';
+
+  if (shape === 'diagonal_corner') {
+    const defaultLeg = cabinet.type === 'wall' ? 330 : 610;
+    const returnLegDepthMm = roundMm(
+      Math.min(cabinet.width - 140, Math.max(180, cfg?.cornerReturnDepthMm ?? defaultLeg)),
+    );
+    const wing = Math.max(140, cabinet.width - returnLegDepthMm);
+    return {
+      shape,
+      leftDepthMm: returnLegDepthMm,
+      rightDepthMm: returnLegDepthMm,
+      maxDepthMm: cabinet.width, // Square L-footprint (width x width)
+      returnLegDepthMm,
+      frontFaceWidthMm: roundMm(Math.SQRT2 * wing),
+      frontAngleDeg: 45,
+    };
+  }
+
+  if (shape === 'angled_left' || shape === 'angled_right') {
+    const leftDepthMm = roundMm(Math.max(150, cfg?.leftSideDepthMm ?? cabinet.depth));
+    const rightDepthMm = roundMm(Math.max(150, cfg?.rightSideDepthMm ?? cabinet.depth));
+    const delta = Math.abs(leftDepthMm - rightDepthMm);
+    return {
+      shape,
+      leftDepthMm,
+      rightDepthMm,
+      maxDepthMm: Math.max(leftDepthMm, rightDepthMm),
+      returnLegDepthMm: Math.min(leftDepthMm, rightDepthMm),
+      frontFaceWidthMm: roundMm(Math.hypot(cabinet.width, delta)),
+      frontAngleDeg: roundMm((Math.atan2(delta, cabinet.width) * 180) / Math.PI, 1),
+    };
+  }
+
+  return {
+    shape: 'rectangular',
+    leftDepthMm: cabinet.depth,
+    rightDepthMm: cabinet.depth,
+    maxDepthMm: cabinet.depth,
+    returnLegDepthMm: cabinet.depth,
+    frontFaceWidthMm: cabinet.width,
+    frontAngleDeg: 0,
+  };
+}
+
 /**
  * Deterministic Cabinet-to-Parts Engine.
  * Computes every carcass panel, back, nailer, toe-kick, Blum drawer box, 5-piece Shaker front,
@@ -544,17 +604,21 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   const boxHeight = roundMm(cabinet.height - toeKickH);
   const openingWidth = roundMm(cabinet.width - 2 * T);
   const interiorHeight = roundMm(boxHeight - 2 * T);
+  const geom = getCustomGeometryMetrics(cabinet);
+  const isTapered = geom.shape === 'angled_left' || geom.shape === 'angled_right';
+  const isDiagCorner = geom.shape === 'diagonal_corner';
+  const effectiveDeckDepth = isDiagCorner ? cabinet.width : geom.maxDepthMm;
 
   // Available interior depth depends on back panel construction
   const backThicknessUsed =
     specs.backStyle === 'full_inset' ? specs.fullBackThickness : specs.thinBackThickness;
   const interiorDepth = roundMm(
     specs.backStyle === 'full_inset'
-      ? cabinet.depth - specs.fullBackThickness
-      : cabinet.depth - specs.thinBackThickness - T,
+      ? Math.min(geom.leftDepthMm, geom.rightDepthMm) - specs.fullBackThickness
+      : Math.min(geom.leftDepthMm, geom.rightDepthMm) - specs.thinBackThickness - T,
   );
 
-  // Side panels (2x)
+  // Side panels (2x — split into distinct Left/Right parts when angled/tapered depths differ!)
   const isIntegratedToeKick = hasToeKick && specs.toeKickStyle === 'integrated_notched';
   const sideHeight = isIntegratedToeKick ? cabinet.height : boxHeight;
   const sideMillingNotes: string[] = [
@@ -566,50 +630,120 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       `Integrated toe-kick notch: ${specs.toeKickHeight}mm H × ${specs.toeKickDepth}mm D at front bottom`,
     );
   }
+  if (isDiagCorner) {
+    sideMillingNotes.push(
+      `45° diagonal corner return gable (${geom.returnLegDepthMm}mm deep) — bevel front edge 45°; use Blum 45° angled corner hinges`,
+    );
+  } else if (isTapered) {
+    sideMillingNotes.push(
+      `Tapered angled cabinet (${geom.frontAngleDeg}° front bevel) — use Blum angled-front hinge wedge/clips`,
+    );
+  }
+  if (cabinet.customConfig?.customGeometryNotes) {
+    sideMillingNotes.push(cabinet.customConfig.customGeometryNotes);
+  }
+
   const isMoistureNiche =
     cabinet.type === 'island_feeding_niche' &&
     (cabinet.feedingNicheConfig?.moistureResistantFinish ?? true);
 
-  parts.push(
-    makePart({
-      id: `${cabinet.id}-sides`,
-      cabinetId: cabinet.id,
-      cabinetLabel: cabinet.label,
-      name: 'Carcass Sides (Left & Right)',
-      category: 'carcass',
-      materialGroup: 'carcass_ply',
-      materialLabel: `3/4" Carcass Ply (${T}mm)`,
-      length: sideHeight,
-      width: cabinet.depth,
-      thickness: T,
-      quantity: 2,
-      grainLocked: true,
-      edgeBanding: { length1: true, length2: false, width1: isWall, width2: isWall },
-      millingNotes: sideMillingNotes,
-      finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Lower Niche)'] : [],
-    }),
-  );
+  if (isTapered && Math.abs(geom.leftDepthMm - geom.rightDepthMm) >= 1) {
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-side-left`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: `Carcass Left Side (Tapered ${geom.leftDepthMm}mm D)`,
+        category: 'carcass',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: sideHeight,
+        width: geom.leftDepthMm,
+        thickness: T,
+        quantity: 1,
+        grainLocked: true,
+        edgeBanding: { length1: true, length2: false, width1: isWall, width2: isWall },
+        millingNotes: sideMillingNotes,
+        finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Lower Niche)'] : [],
+      }),
+    );
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-side-right`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: `Carcass Right Side (Tapered ${geom.rightDepthMm}mm D)`,
+        category: 'carcass',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: sideHeight,
+        width: geom.rightDepthMm,
+        thickness: T,
+        quantity: 1,
+        grainLocked: true,
+        edgeBanding: { length1: true, length2: false, width1: isWall, width2: isWall },
+        millingNotes: sideMillingNotes,
+        finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Lower Niche)'] : [],
+      }),
+    );
+  } else {
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-sides`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: isDiagCorner
+          ? '45° Corner Return Sides (Left & Right)'
+          : 'Carcass Sides (Left & Right)',
+        category: 'carcass',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: sideHeight,
+        width: isDiagCorner ? geom.returnLegDepthMm : cabinet.depth,
+        thickness: T,
+        quantity: 2,
+        grainLocked: true,
+        edgeBanding: { length1: true, length2: false, width1: isWall, width2: isWall },
+        millingNotes: sideMillingNotes,
+        finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Lower Niche)'] : [],
+      }),
+    );
+  }
 
-  // Bottom Deck (1x — butt-jointed between sides)
+  // Bottom Deck (1x — butt-jointed between sides; rough blank + track-saw angle rip callout for angled/corner)
+  const deckAngleNotes: string[] = [`Butt-joint between sides (${joineryLabel})`];
+  if (isDiagCorner) {
+    deckAngleNotes.push(
+      `Pentagonal 45° corner blank (${cabinet.width}×${cabinet.width}mm): track-saw 45° clip across front corner leaving ${geom.returnLegDepthMm}mm return legs (${geom.frontFaceWidthMm}mm diagonal front)`,
+    );
+  } else if (isTapered) {
+    deckAngleNotes.push(
+      `Track-saw taper rip from ${geom.leftDepthMm}mm (left) to ${geom.rightDepthMm}mm (right) at ${geom.frontAngleDeg}° (${geom.frontFaceWidthMm}mm angled front)`,
+    );
+  }
+
   parts.push(
     makePart({
       id: `${cabinet.id}-bottom`,
       cabinetId: cabinet.id,
       cabinetLabel: cabinet.label,
-      name:
-        cabinet.type === 'island_feeding_niche'
-          ? 'Feeding Niche Floor Deck'
-          : 'Carcass Bottom Deck',
+      name: isDiagCorner
+        ? '45° Corner Pentagonal Bottom Deck'
+        : isTapered
+          ? 'Tapered Carcass Bottom Deck'
+          : cabinet.type === 'island_feeding_niche'
+            ? 'Feeding Niche Floor Deck'
+            : 'Carcass Bottom Deck',
       category: 'carcass',
       materialGroup: 'carcass_ply',
       materialLabel: `3/4" Carcass Ply (${T}mm)`,
-      length: openingWidth,
-      width: cabinet.depth,
+      length: isDiagCorner ? cabinet.width : openingWidth,
+      width: effectiveDeckDepth,
       thickness: T,
       quantity: 1,
       grainLocked: false,
       edgeBanding: { length1: true, length2: false, width1: false, width2: false },
-      millingNotes: [`Butt-joint between sides (${joineryLabel})`],
+      millingNotes: deckAngleNotes,
       finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Dog Bowl Niche)'] : [],
     }),
   );
@@ -1131,10 +1265,10 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     }
   });
 
-  // --- Shaker Doors (1 or 2 doors) ---
+  // --- Shaker Doors (1 or 2 doors — uses true angled/45° diagonal face width when custom-shaped!) ---
   if (cabinet.doorConfig.count === 1 || cabinet.doorConfig.count === 2) {
     const doorCount: 1 | 2 = cabinet.doorConfig.count;
-    const doorWidth = calculateDoorWidth(cabinet.width, doorCount, specs);
+    const doorWidth = calculateDoorWidth(geom.frontFaceWidthMm, doorCount, specs);
 
     let doorHeight: number;
     if (cabinet.doorConfig.heightOverride !== undefined) {

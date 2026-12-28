@@ -1,6 +1,7 @@
 import type {
   Cabinet,
   CabinetType,
+  CustomCabinetConfig,
   DrawerSlotConfig,
   JoineryMethod,
 } from '../types/cabinet';
@@ -13,7 +14,8 @@ export type CatalogCategory =
   | 'drawers'
   | 'sink_appliance'
   | 'wall'
-  | 'tall';
+  | 'tall'
+  | 'custom';
 
 export type DrawerPresetPattern =
   | 'none'
@@ -51,6 +53,7 @@ export interface CabinetCatalogPreset {
       | 'applianceConfig'
       | 'feedingNicheConfig'
       | 'undercounterConfig'
+      | 'customConfig'
       | 'adjacentToBacksplash'
       | 'notes'
     >
@@ -547,6 +550,112 @@ export const CABINET_CATALOG: CabinetCatalogPreset[] = [
       },
     },
   },
+
+  // --- FULLY CUSTOM, ANGLED WALL & 45° CORNER CABINETS ---
+  {
+    id: 'custom-base-builder',
+    code: 'CB',
+    category: 'custom',
+    name: 'Fully Custom Base Cabinet (Any Size / Angle)',
+    subtitle: 'Full control over width, height, depth, tapered left/right wall depths, doors (0/1/2), drawers & shelves',
+    standardRef: 'Custom Builder · Rectangular / Tapered / 45°',
+    type: 'base_door',
+    defaultWidthMm: 762,
+    widthChoicesMm: [305, 457, 610, 762, 914, 1067, 1219],
+    defaultHeightMm: 868,
+    heightChoicesMm: BASE_HEIGHT_CHOICES,
+    defaultDepthMm: 610,
+    depthChoicesMm: BASE_DEPTH_CHOICES,
+    defaultDrawerPattern: 'one_top_drawer',
+    allowedPatterns: ['none', 'one_top_drawer', 'three_drawer', 'four_drawer', 'two_deep'],
+    defaultDoorCount: 2,
+    defaultShelfCount: 1,
+    extraConfig: {
+      customConfig: {
+        shape: 'rectangular',
+        leftSideDepthMm: 610,
+        rightSideDepthMm: 610,
+        cornerReturnDepthMm: 610,
+      },
+    },
+  },
+  {
+    id: 'custom-angled-base',
+    code: 'AB',
+    category: 'custom',
+    name: 'Angled / Tapered-Depth Base (Weird Wall / Clip)',
+    subtitle: 'Different Left & Right gable depths (e.g. 24" → 15") for angled walls, doorways, or clipped peninsula ends',
+    standardRef: 'Track-Saw Taper Rip · Auto Angle Math',
+    type: 'base_door',
+    defaultWidthMm: 610,
+    widthChoicesMm: [381, 457, 610, 762, 914],
+    defaultHeightMm: 868,
+    heightChoicesMm: BASE_HEIGHT_CHOICES,
+    defaultDepthMm: 610,
+    depthChoicesMm: BASE_DEPTH_CHOICES,
+    defaultDrawerPattern: 'none',
+    allowedPatterns: ['none', 'one_top_drawer'],
+    defaultDoorCount: 1,
+    defaultShelfCount: 1,
+    extraConfig: {
+      customConfig: {
+        shape: 'angled_right',
+        leftSideDepthMm: 610,
+        rightSideDepthMm: 381,
+      },
+    },
+  },
+  {
+    id: 'custom-diag-corner-base',
+    code: 'DCB36',
+    category: 'custom',
+    name: '45° Diagonal Corner Base (Lazy Susan)',
+    subtitle: '36"×36" pentagonal 45° corner base with auto-calculated diagonal Shaker door & 24" return legs',
+    standardRef: 'NKBA 45° Corner · Auto √2 Door Math',
+    type: 'base_door',
+    defaultWidthMm: 914,
+    widthChoicesMm: [838, 914, 991, 1067],
+    defaultHeightMm: 868,
+    heightChoicesMm: BASE_HEIGHT_CHOICES,
+    defaultDepthMm: 610,
+    depthChoicesMm: BASE_DEPTH_CHOICES,
+    defaultDrawerPattern: 'none',
+    allowedPatterns: ['none'],
+    defaultDoorCount: 1,
+    defaultShelfCount: 2,
+    extraConfig: {
+      customConfig: {
+        shape: 'diagonal_corner',
+        cornerReturnDepthMm: 610,
+      },
+    },
+  },
+  {
+    id: 'custom-diag-corner-wall',
+    code: 'DCW24',
+    category: 'custom',
+    name: '45° Diagonal Corner / Custom Wall Upper',
+    subtitle: '24"×24" diagonal corner upper (or switch to Tapered / Rectangular custom wall box of any depth)',
+    standardRef: 'NKBA 45° Wall Corner · 13" Return Legs',
+    type: 'wall',
+    defaultWidthMm: 610,
+    widthChoicesMm: [533, 610, 686, 762],
+    defaultHeightMm: 928,
+    heightChoicesMm: WALL_HEIGHT_CHOICES,
+    defaultDepthMm: 330,
+    depthChoicesMm: WALL_DEPTH_CHOICES,
+    defaultDrawerPattern: 'none',
+    allowedPatterns: ['none'],
+    defaultDoorCount: 1,
+    defaultShelfCount: 2,
+    extraConfig: {
+      adjacentToBacksplash: true,
+      customConfig: {
+        shape: 'diagonal_corner',
+        cornerReturnDepthMm: 330,
+      },
+    },
+  },
 ];
 
 /**
@@ -643,16 +752,20 @@ export function buildCabinetFromCatalog(params: {
   roomId: string;
   wallId: string;
   label: string;
+  customName?: string;
   widthMm: number;
   heightMm: number;
   depthMm: number;
   drawerPattern: DrawerPresetPattern;
+  doorCountOverride?: 0 | 1 | 2;
+  shelfCountOverride?: number;
   doorSwing?: 'left' | 'right' | 'pair';
   joineryMethod: JoineryMethod;
   leftFillerWidth?: number;
   rightFillerWidth?: number;
   carcassMaterialNote?: string;
   frontMaterialNote?: string;
+  customConfig?: CustomCabinetConfig;
   specs: ShopSpecs;
 }): Cabinet {
   const {
@@ -660,16 +773,20 @@ export function buildCabinetFromCatalog(params: {
     roomId,
     wallId,
     label,
+    customName,
     widthMm,
     heightMm,
     depthMm,
     drawerPattern,
+    doorCountOverride,
+    shelfCountOverride,
     doorSwing,
     joineryMethod,
     leftFillerWidth,
     rightFillerWidth,
     carcassMaterialNote,
     frontMaterialNote,
+    customConfig,
     specs,
   } = params;
 
@@ -677,15 +794,21 @@ export function buildCabinetFromCatalog(params: {
   const id = `cab-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const drawerStack = buildAutoDrawerStack(drawerPattern, heightMm, isWall, specs, `${id}-s`);
 
-  // Auto-calculate door count: 0 for drawer banks/openings/feeding niche; 1 door <= 24" (610mm), 2 doors > 24"
   let doorCount: 0 | 1 | 2 = preset.defaultDoorCount;
-  if (
+  if (doorCountOverride !== undefined) {
+    doorCount = doorCountOverride;
+  } else if (
     preset.type === 'base_drawer_bank' ||
     preset.type === 'induction_cooktop_base' ||
     preset.type === 'island_feeding_niche' ||
-    preset.type === 'undercounter_appliance_opening'
+    preset.type === 'undercounter_appliance_opening' ||
+    drawerPattern === 'three_drawer' ||
+    drawerPattern === 'four_drawer' ||
+    drawerPattern === 'two_deep'
   ) {
     doorCount = 0;
+  } else if (customConfig?.shape === 'diagonal_corner') {
+    doorCount = 1;
   } else if (preset.type === 'sink_base') {
     doorCount = widthMm <= 610 ? 1 : 2;
   } else if (preset.id === 'std-base-blind-corner') {
@@ -694,15 +817,15 @@ export function buildCabinetFromCatalog(params: {
     doorCount = widthMm > 610 ? 2 : 1;
   }
 
-  // Auto-scale adjustable shelf count based on height
-  let shelfCount = preset.defaultShelfCount;
-  if (isWall) {
-    shelfCount = heightMm >= 1000 ? 3 : heightMm >= 720 ? 2 : heightMm >= 550 ? 1 : 0;
-  } else if (preset.type === 'tall') {
-    shelfCount = drawerStack.length > 0 ? 3 : 5;
+  let shelfCount = shelfCountOverride !== undefined ? shelfCountOverride : preset.defaultShelfCount;
+  if (shelfCountOverride === undefined) {
+    if (isWall) {
+      shelfCount = heightMm >= 1000 ? 3 : heightMm >= 720 ? 2 : heightMm >= 550 ? 1 : 0;
+    } else if (preset.type === 'tall') {
+      shelfCount = drawerStack.length > 0 ? 3 : 5;
+    }
   }
 
-  // Keep appliance cutout within cabinet interior opening if width was resized
   const extra = { ...(preset.extraConfig ?? {}) };
   if (extra.applianceConfig) {
     const maxOpening = Math.max(300, roundMm(widthMm - 2 * specs.carcassThickness));
@@ -711,9 +834,21 @@ export function buildCabinetFromCatalog(params: {
       cutoutWidth: Math.min(extra.applianceConfig.cutoutWidth, maxOpening),
     };
   }
+  if (customConfig) {
+    extra.customConfig = customConfig;
+  }
 
   const widthIn = Math.round(widthMm / 25.4);
-  const autoName = `${widthIn}" ${preset.name.replace(/^\d+"\s*/, '')}`;
+  const autoName = customName?.trim()
+    ? customName.trim()
+    : `${widthIn}" ${preset.name.replace(/^\d+"\s*/, '')}`;
+
+  const effectiveDepth =
+    customConfig?.shape === 'angled_left' || customConfig?.shape === 'angled_right'
+      ? Math.max(customConfig.leftSideDepthMm ?? depthMm, customConfig.rightSideDepthMm ?? depthMm)
+      : customConfig?.shape === 'diagonal_corner'
+        ? widthMm
+        : depthMm;
 
   return {
     id,
@@ -721,10 +856,18 @@ export function buildCabinetFromCatalog(params: {
     wallId,
     label,
     name: autoName,
-    type: preset.type,
+    type:
+      preset.category === 'custom' &&
+      !isWall &&
+      (drawerPattern === 'three_drawer' ||
+        drawerPattern === 'four_drawer' ||
+        drawerPattern === 'two_deep') &&
+      doorCount === 0
+        ? 'base_drawer_bank'
+        : preset.type,
     width: roundMm(widthMm),
     height: roundMm(heightMm),
-    depth: roundMm(depthMm),
+    depth: roundMm(effectiveDepth),
     position: {
       x: 0,
       y: isWall ? DEFAULT_WALL_CABINET_ELEVATION_MM : 0,

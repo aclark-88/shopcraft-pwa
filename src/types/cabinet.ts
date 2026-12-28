@@ -77,6 +77,26 @@ export interface UndercounterApplianceConfig {
   endPanelDepth?: number;
 }
 
+export type CustomCabinetShape =
+  | 'rectangular'
+  | 'angled_left'
+  | 'angled_right'
+  | 'diagonal_corner';
+
+export interface CustomCabinetConfig {
+  shape: CustomCabinetShape;
+  /** Left gable depth in mm (used on angled_left / angled_right tapered cabinets) */
+  leftSideDepthMm?: number;
+  /** Right gable depth in mm (used on angled_left / angled_right tapered cabinets) */
+  rightSideDepthMm?: number;
+  /** Return leg depth for 45° diagonal corner cabinets (e.g. 610mm base / 330mm wall) */
+  cornerReturnDepthMm?: number;
+  /** Optional explicit door count override (0, 1, or 2) */
+  explicitDoorCount?: 0 | 1 | 2;
+  /** Custom shop geometry/scribing note */
+  customGeometryNotes?: string;
+}
+
 export interface CabinetPosition {
   x: number;
   y: number;
@@ -119,6 +139,7 @@ export interface Cabinet {
   applianceConfig?: ApplianceCabinetConfig;
   feedingNicheConfig?: FeedingNicheConfig;
   undercounterConfig?: UndercounterApplianceConfig;
+  customConfig?: CustomCabinetConfig;
   notes?: string;
 }
 

@@ -1,7 +1,10 @@
+import { useMemo } from 'react';
 import type { ThreeEvent } from '@react-three/fiber';
 import { Edges } from '@react-three/drei';
+import * as THREE from 'three';
 import type { CabinetBuildResult, CutPart } from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
+import { getCustomGeometryMetrics } from '../engine/cabinetEngine';
 
 export interface SelectedPartInfo {
   cabinetLabel: string;
@@ -94,6 +97,57 @@ function BoxPart({
       {!transparent && (
         <Edges threshold={15} color={selected ? '#ffffff' : (edgeColor ?? '#3f3f46')} />
       )}
+    </mesh>
+  );
+}
+
+function PolygonSlab({
+  pointsXZ,
+  yBottomMm,
+  thicknessMm,
+  color,
+  selected,
+  edgeColor,
+  onClick,
+}: {
+  pointsXZ: [number, number][];
+  yBottomMm: number;
+  thicknessMm: number;
+  color: string;
+  selected: boolean;
+  edgeColor?: string;
+  onClick: (e: ThreeEvent<MouseEvent>) => void;
+}) {
+  const geom = useMemo(() => {
+    const shape = new THREE.Shape();
+    pointsXZ.forEach(([x, z], idx) => {
+      const sx = x * S;
+      const sy = -z * S;
+      if (idx === 0) shape.moveTo(sx, sy);
+      else shape.lineTo(sx, sy);
+    });
+    shape.closePath();
+    return new THREE.ExtrudeGeometry(shape, {
+      depth: thicknessMm * S,
+      bevelEnabled: false,
+    });
+  }, [pointsXZ, thicknessMm]);
+
+  return (
+    <mesh
+      geometry={geom}
+      position={[0, yBottomMm * S, 0]}
+      rotation={[-Math.PI / 2, 0, 0]}
+      castShadow
+      receiveShadow
+      onClick={onClick}
+    >
+      <meshStandardMaterial
+        color={selected ? '#18181b' : color}
+        roughness={0.74}
+        metalness={0.02}
+      />
+      <Edges threshold={15} color={selected ? '#ffffff' : (edgeColor ?? '#3f3f46')} />
     </mesh>
   );
 }
@@ -422,6 +476,268 @@ export function Cabinet3DModel({
   });
 
   const doorShaker = build.shakerFronts.find((f) => f.id === 'doors');
+  const customGeom = getCustomGeometryMetrics(cabinet);
+
+  // --- Custom Angled-Wall (Tapered Depth) & 45° Diagonal Corner 3D Rendering ---
+  if (customGeom.shape !== 'rectangular') {
+    const bumper = specs.doorBumperGap ?? 2;
+    const isDiag = customGeom.shape === 'diagonal_corner';
+    const dL = customGeom.leftDepthMm;
+    const dR = customGeom.rightDepthMm;
+    const leg = customGeom.returnLegDepthMm;
+
+    const slabPts: [number, number][] = isDiag
+      ? [
+          [0, 0],
+          [W, 0],
+          [W, leg],
+          [leg, W],
+          [0, W],
+        ]
+      : [
+          [0, 0],
+          [W, 0],
+          [W, dR],
+          [0, dL],
+        ];
+
+    const tkPts: [number, number][] = isDiag
+      ? [
+          [10, 10],
+          [W - 10, 10],
+          [W - 10, Math.max(60, leg - specs.toeKickDepth)],
+          [Math.max(60, leg - specs.toeKickDepth), W - 10],
+          [10, W - 10],
+        ]
+      : [
+          [10, 10],
+          [W - 10, 10],
+          [W - 10, Math.max(60, dR - specs.toeKickDepth)],
+          [10, Math.max(60, dL - specs.toeKickDepth)],
+        ];
+
+    const frontMidX = isDiag ? (leg + W) / 2 : W / 2;
+    const frontMidZ = isDiag ? (leg + W) / 2 : (dL + dR) / 2;
+    const frontRotY = isDiag ? Math.PI / 4 : Math.atan2(dL - dR, W);
+    const doorCenterY =
+      doorShaker ? boxBottomY + doorShaker.frontHeight / 2 + specs.revealGap / 2 : boxCenterY;
+
+    return (
+      <group
+        position={[(worldXMm + leftFiller) * S, dragLiftY * S, worldZMm * S]}
+        rotation={[0, rotationY, 0]}
+        onPointerDown={handleGroupPointerDown}
+      >
+        {/* Recessed Toe-Kick */}
+        {!isWall && (
+          <PolygonSlab
+            pointsXZ={tkPts}
+            yBottomMm={0}
+            thicknessMm={tkH}
+            color={toeKickColor}
+            selected={selectedPartId === `${cabinet.id}-tk-rails`}
+            edgeColor={edgeTint}
+            onClick={makeClick(`${cabinet.id}-tk-rails`, 'Angled Toe-Kick Base', W, tkH, T)}
+          />
+        )}
+
+        {/* Bottom Deck & Top Deck (True Polygon) */}
+        <PolygonSlab
+          pointsXZ={slabPts}
+          yBottomMm={boxBottomY}
+          thicknessMm={T}
+          color={plyColor}
+          selected={selectedPartId === `${cabinet.id}-bottom`}
+          edgeColor={edgeTint}
+          onClick={makeClick(`${cabinet.id}-bottom`, 'Custom Angled Bottom Deck', W, customGeom.maxDepthMm, T)}
+        />
+        <PolygonSlab
+          pointsXZ={slabPts}
+          yBottomMm={boxBottomY + boxH - T + ex * 0.35}
+          thicknessMm={T}
+          color={plyColor}
+          selected={selectedPartId === `${cabinet.id}-top`}
+          edgeColor={edgeTint}
+          onClick={makeClick(`${cabinet.id}-top`, 'Custom Angled Top Deck', W, customGeom.maxDepthMm, T)}
+        />
+
+        {/* Adjustable Interior Shelves */}
+        {cabinet.shelfCount > 0 &&
+          Array.from({ length: cabinet.shelfCount }).map((_, idx) => {
+            const shelfY =
+              boxBottomY + T + (build.interiorHeight / (cabinet.shelfCount + 1)) * (idx + 1);
+            return (
+              <PolygonSlab
+                key={`cshelf-${idx}`}
+                pointsXZ={slabPts.map(([x, z]) => [
+                  Math.max(T + 2, Math.min(W - T - 2, x)),
+                  Math.max(backT + 2, z - 25),
+                ])}
+                yBottomMm={shelfY}
+                thicknessMm={T}
+                color={plyColor}
+                selected={selectedPartId === `${cabinet.id}-adjustable-shelves`}
+                edgeColor={edgeTint}
+                onClick={makeClick(
+                  `${cabinet.id}-adjustable-shelves`,
+                  'Custom Angled Shelf',
+                  W,
+                  customGeom.maxDepthMm,
+                  T,
+                )}
+              />
+            );
+          })}
+
+        {/* Rear Back Panel(s) */}
+        <BoxPart
+          id={`${cabinet.id}-back-full`}
+          pos={[W / 2, boxCenterY, backT / 2]}
+          size={[W, boxH, backT]}
+          color={backColor}
+          edgeColor={edgeTint}
+          selected={selectedPartId === `${cabinet.id}-back-full`}
+          onClick={makeClick(`${cabinet.id}-back-full`, 'Rear Back Panel', boxH, W, backT)}
+        />
+        {isDiag && (
+          <BoxPart
+            id={`${cabinet.id}-back-left`}
+            pos={[backT / 2, boxCenterY, W / 2]}
+            size={[backT, boxH, W]}
+            color={backColor}
+            edgeColor={edgeTint}
+            selected={selectedPartId === `${cabinet.id}-back-full`}
+            onClick={makeClick(`${cabinet.id}-back-full`, 'Corner Left Back Panel', boxH, W, backT)}
+          />
+        )}
+
+        {/* Side Gables */}
+        {isDiag ? (
+          <>
+            <BoxPart
+              id={`${cabinet.id}-sides`}
+              pos={[W - T / 2, boxCenterY, leg / 2]}
+              size={[T, boxH, leg]}
+              color={plyColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-sides`}
+              onClick={makeClick(`${cabinet.id}-sides`, '45° Corner Right Return Side', boxH, leg, T)}
+            />
+            <BoxPart
+              id={`${cabinet.id}-sides-frontleft`}
+              pos={[leg / 2, boxCenterY, W - T / 2]}
+              size={[leg, boxH, T]}
+              color={plyColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-sides`}
+              onClick={makeClick(`${cabinet.id}-sides`, '45° Corner Front-Left Return Side', boxH, leg, T)}
+            />
+          </>
+        ) : (
+          <>
+            <BoxPart
+              id={`${cabinet.id}-side-left`}
+              pos={[T / 2 - ex, boxCenterY, dL / 2]}
+              size={[T, boxH, dL]}
+              color={plyColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-side-left`}
+              onClick={makeClick(`${cabinet.id}-side-left`, 'Tapered Left Side', boxH, dL, T)}
+            />
+            <BoxPart
+              id={`${cabinet.id}-side-right`}
+              pos={[W - T / 2 + ex, boxCenterY, dR / 2]}
+              size={[T, boxH, dR]}
+              color={plyColor}
+              edgeColor={edgeTint}
+              selected={selectedPartId === `${cabinet.id}-side-right`}
+              onClick={makeClick(`${cabinet.id}-side-right`, 'Tapered Right Side', boxH, dR, T)}
+            />
+          </>
+        )}
+
+        {/* Angled 5-Piece Shaker Door(s) aligned flush to the diagonal/tapered front face */}
+        {!hideDoors && doorShaker && cabinet.doorConfig.count > 0 && (
+          <group
+            position={[frontMidX * S, 0, frontMidZ * S]}
+            rotation={[0, frontRotY, 0]}
+          >
+            {cabinet.doorConfig.count === 1 ? (
+              <ShakerPanel3D
+                idPrefix={`${cabinet.id}-${doorShaker.id}-stiles`}
+                centerX={0}
+                centerY={doorCenterY}
+                centerZ={specs.shakerThickness / 2 + bumper + ex * 1.4}
+                width={doorShaker.frontWidth}
+                height={doorShaker.frontHeight}
+                thickness={specs.shakerThickness}
+                stileWidth={doorShaker.stileWidth}
+                railWidth={doorShaker.railWidth}
+                panelThickness={specs.shakerPanelThickness}
+                colorFrame={shakerFrameColor}
+                colorPanel={shakerPanelColor}
+                selectedPartId={selectedPartId}
+                onSelect={makeClick(
+                  `${cabinet.id}-${doorShaker.id}-stiles`,
+                  isDiag ? '45° Diagonal Shaker Door' : 'Angled Shaker Door',
+                  doorShaker.frontHeight,
+                  doorShaker.frontWidth,
+                  specs.shakerThickness,
+                )}
+              />
+            ) : (
+              <>
+                <ShakerPanel3D
+                  idPrefix={`${cabinet.id}-${doorShaker.id}-stiles`}
+                  centerX={-(doorShaker.frontWidth / 2 + specs.revealGap / 2)}
+                  centerY={doorCenterY}
+                  centerZ={specs.shakerThickness / 2 + bumper + ex * 1.4}
+                  width={doorShaker.frontWidth}
+                  height={doorShaker.frontHeight}
+                  thickness={specs.shakerThickness}
+                  stileWidth={doorShaker.stileWidth}
+                  railWidth={doorShaker.railWidth}
+                  panelThickness={specs.shakerPanelThickness}
+                  colorFrame={shakerFrameColor}
+                  colorPanel={shakerPanelColor}
+                  selectedPartId={selectedPartId}
+                  onSelect={makeClick(
+                    `${cabinet.id}-${doorShaker.id}-stiles`,
+                    'Angled Shaker Door (Left)',
+                    doorShaker.frontHeight,
+                    doorShaker.frontWidth,
+                    specs.shakerThickness,
+                  )}
+                />
+                <ShakerPanel3D
+                  idPrefix={`${cabinet.id}-${doorShaker.id}-stiles`}
+                  centerX={doorShaker.frontWidth / 2 + specs.revealGap / 2}
+                  centerY={doorCenterY}
+                  centerZ={specs.shakerThickness / 2 + bumper + ex * 1.4}
+                  width={doorShaker.frontWidth}
+                  height={doorShaker.frontHeight}
+                  thickness={specs.shakerThickness}
+                  stileWidth={doorShaker.stileWidth}
+                  railWidth={doorShaker.railWidth}
+                  panelThickness={specs.shakerPanelThickness}
+                  colorFrame={shakerFrameColor}
+                  colorPanel={shakerPanelColor}
+                  selectedPartId={selectedPartId}
+                  onSelect={makeClick(
+                    `${cabinet.id}-${doorShaker.id}-stiles`,
+                    'Angled Shaker Door (Right)',
+                    doorShaker.frontHeight,
+                    doorShaker.frontWidth,
+                    specs.shakerThickness,
+                  )}
+                />
+              </>
+            )}
+          </group>
+        )}
+      </group>
+    );
+  }
 
   return (
     <group
