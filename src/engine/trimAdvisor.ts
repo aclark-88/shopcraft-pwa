@@ -14,6 +14,7 @@ import {
   isIslandWall,
 } from './layoutEngine';
 import { computeRoomCountertops } from './countertopEngine';
+import { analyzeDynamicClearancesAndWorkflow } from './clearanceEngine';
 
 export type TrimAdviceKind =
   | 'exposed_joinery_end'
@@ -1807,6 +1808,24 @@ export function analyzeRoomTrimAndEnds(
         });
       }
     }
+  }
+
+  // Dynamic 3D World-Space Extension, Swing & Workflow Clearance Checks
+  // (Fridge doors into adjacent oven/range handles, extended drawers/trash pull-outs hitting perpendicular units,
+  //  cross-aisle opposing oven/dishwasher/fridge/island drawer collisions, island stools overhang, landing zones!)
+  const dynamicWorkflowRecs = analyzeDynamicClearancesAndWorkflow(room, cabinets, specs);
+  const existingCornerPairs = new Set(
+    recs
+      .filter((r) => r.id.startsWith('corner-pull-clash-') || r.id.startsWith('corner-app-clash-'))
+      .map((r) => r.id.replace(/^corner-(?:pull|app)-clash-/, '')),
+  );
+  for (const dyn of dynamicWorkflowRecs) {
+    // Avoid duplicating a 90° corner clash that already has a 1-tap corner filler quick-fix
+    if (dyn.id.startsWith('workflow-sweep-hit-')) {
+      const suffix = dyn.id.replace(/^workflow-sweep-hit-/, '');
+      if (existingCornerPairs.has(suffix)) continue;
+    }
+    recs.push(dyn);
   }
 
   // Countertop Finished Height & Area Check (~36" NKBA standard)

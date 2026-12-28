@@ -2120,117 +2120,142 @@ export const StudioRightInspector = memo(function StudioRightInspector({
               </div>
             )}
 
-            {/* Interactive Design & Trim Advisor — Tap Any Card to Highlight & Preview Change in 3D! */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
-                  Design &amp; Trim Suggestions ({trimRecommendations.length})
-                </span>
-                <span className="text-[9.5px] font-semibold text-sky-600 dark:text-sky-400">
-                  Tap card to preview in 3D
-                </span>
-              </div>
-              {trimRecommendations.length === 0 ? (
-                <div className="rounded border border-emerald-200 bg-emerald-50/60 p-2.5 text-[11px] text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
-                  Zero exposed raw ends, corner conflicts, or missing wall scribes!
-                </div>
-              ) : (
-                trimRecommendations.map((rec) => {
-                  const isPreviewing = previewedRecId === rec.id;
-                  return (
-                    <div
-                      key={rec.id}
-                      onClick={() => {
-                        if (rec.cabinetId) onSelectCabinet(rec.cabinetId);
-                        onPreviewRecommendation?.(isPreviewing ? null : rec);
-                      }}
-                      className={`cursor-pointer space-y-1.5 rounded-lg border p-2.5 transition ${
-                        isPreviewing
-                          ? 'border-sky-500 bg-sky-50/90 ring-2 ring-sky-400/50 dark:border-sky-400 dark:bg-sky-950/40'
-                          : rec.severity === 'action'
-                            ? 'border-rose-300 bg-rose-50/60 hover:border-rose-500 dark:border-rose-800 dark:bg-rose-950/30'
-                            : rec.severity === 'recommended'
-                              ? 'border-amber-300 bg-amber-50/60 hover:border-amber-500 dark:border-amber-800 dark:bg-amber-950/30'
-                              : 'border-zinc-200 bg-zinc-50 hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-950'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          {rec.locationHint && (
-                            <div className="text-[9.5px] font-bold tracking-wider text-zinc-500 uppercase">
-                              {rec.locationHint}
-                            </div>
-                          )}
-                          <div className="font-bold text-zinc-900 dark:text-white">{rec.title}</div>
-                        </div>
-                        {rec.preview3D && (
-                          <span
-                            className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                              isPreviewing
-                                ? 'bg-sky-600 text-white'
-                                : 'border border-zinc-300 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
-                            }`}
-                          >
-                            <Eye className="h-2.5 w-2.5" />
-                            {isPreviewing ? 'In 3D' : 'Show'}
-                          </span>
+            {/* Interactive Clearances & Workflow Advisor — Real Functional Issues Front-and-Center! */}
+            {(() => {
+              const priorityOrder = { action: 0, recommended: 1, info: 2 } as const;
+              const clearanceAndWorkflow = trimRecommendations
+                .filter((r) => r.severity !== 'info')
+                .sort((a, b) => priorityOrder[a.severity] - priorityOrder[b.severity]);
+              const summaryNotes = trimRecommendations.filter((r) => r.severity === 'info');
+
+              const renderRecCard = (rec: TrimRecommendation) => {
+                const isPreviewing = previewedRecId === rec.id;
+                return (
+                  <div
+                    key={rec.id}
+                    onClick={() => {
+                      if (rec.cabinetId) onSelectCabinet(rec.cabinetId);
+                      onPreviewRecommendation?.(isPreviewing ? null : rec);
+                    }}
+                    className={`cursor-pointer space-y-1.5 rounded-lg border p-2.5 transition ${
+                      isPreviewing
+                        ? 'border-sky-500 bg-sky-50/90 ring-2 ring-sky-400/50 dark:border-sky-400 dark:bg-sky-950/40'
+                        : rec.severity === 'action'
+                          ? 'border-rose-300 bg-rose-50/60 hover:border-rose-500 dark:border-rose-800 dark:bg-rose-950/30'
+                          : rec.severity === 'recommended'
+                            ? 'border-amber-300 bg-amber-50/60 hover:border-amber-500 dark:border-amber-800 dark:bg-amber-950/30'
+                            : 'border-zinc-200 bg-zinc-50 hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-950'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        {rec.locationHint && (
+                          <div className="text-[9.5px] font-bold tracking-wider text-zinc-500 uppercase">
+                            {rec.locationHint}
+                          </div>
                         )}
+                        <div className="font-bold text-zinc-900 dark:text-white">{rec.title}</div>
                       </div>
-                      <p className="text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
-                        {rec.reason}
-                      </p>
-                      {rec.preview3D?.changeSummary && (
-                        <div className="rounded bg-white/80 px-2 py-1 text-[10px] font-semibold text-sky-900 dark:bg-zinc-900/80 dark:text-sky-300">
-                          Proposed: {rec.preview3D.changeSummary}
-                        </div>
-                      )}
-                      {rec.quickFixes && rec.cabinetId && (
-                        <div className="flex flex-wrap gap-1 pt-1">
-                          {rec.quickFixes.map((fix) => (
-                            <button
-                              key={fix.label}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onPreviewRecommendation?.(null);
-                                void onApplyTrimQuickFix(rec.cabinetId!, fix.patch, fix.label);
-                              }}
-                              className="rounded bg-zinc-900 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
-                            >
-                              {fix.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      {rec.kind === 'island_panel_wrap' && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenRoomDimensions('island');
-                          }}
-                          className="rounded bg-zinc-900 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                      {rec.preview3D && (
+                        <span
+                          className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                            isPreviewing
+                              ? 'bg-sky-600 text-white'
+                              : 'border border-zinc-300 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
                         >
-                          Open Island Paneling Designer
-                        </button>
-                      )}
-                      {rec.kind === 'countertop_height' && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenRoomDimensions('countertops');
-                          }}
-                          className="rounded border border-zinc-300 bg-white px-2.5 py-1 text-[10px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                        >
-                          Configure Countertops
-                        </button>
+                          <Eye className="h-2.5 w-2.5" />
+                          {isPreviewing ? 'In 3D' : 'Show'}
+                        </span>
                       )}
                     </div>
-                  );
-                })
-              )}
-            </div>
+                    <p className="text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
+                      {rec.reason}
+                    </p>
+                    {rec.preview3D?.changeSummary && (
+                      <div className="rounded bg-white/80 px-2 py-1 text-[10px] font-semibold text-sky-900 dark:bg-zinc-900/80 dark:text-sky-300">
+                        Proposed: {rec.preview3D.changeSummary}
+                      </div>
+                    )}
+                    {rec.quickFixes && rec.cabinetId && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {rec.quickFixes.map((fix) => (
+                          <button
+                            key={fix.label}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onPreviewRecommendation?.(null);
+                              void onApplyTrimQuickFix(rec.cabinetId!, fix.patch, fix.label);
+                            }}
+                            className="rounded bg-zinc-900 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                          >
+                            {fix.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {rec.kind === 'island_panel_wrap' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenRoomDimensions('island');
+                        }}
+                        className="rounded bg-zinc-900 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                      >
+                        Open Island Paneling Designer
+                      </button>
+                    )}
+                    {rec.kind === 'countertop_height' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenRoomDimensions('countertops');
+                        }}
+                        className="rounded border border-zinc-300 bg-white px-2.5 py-1 text-[10px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                      >
+                        Configure Countertops
+                      </button>
+                    )}
+                  </div>
+                );
+              };
+
+              return (
+                <div className="space-y-3">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+                        Clearances &amp; Workflow ({clearanceAndWorkflow.length})
+                      </span>
+                      <span className="text-[9.5px] font-semibold text-sky-600 dark:text-sky-400">
+                        Tap card to highlight
+                      </span>
+                    </div>
+                    {clearanceAndWorkflow.length === 0 ? (
+                      <div className="rounded border border-emerald-200 bg-emerald-50/60 p-2.5 text-[11px] text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+                        All door swings, extended drawers, appliances, aisles &amp; 90° corners clear cleanly!
+                      </div>
+                    ) : (
+                      clearanceAndWorkflow.map(renderRecCard)
+                    )}
+                  </div>
+
+                  {summaryNotes.length > 0 && (
+                    <details className="rounded-lg border border-zinc-200 bg-zinc-50/80 dark:border-zinc-800 dark:bg-zinc-950/60">
+                      <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-bold tracking-[0.12em] text-zinc-500 uppercase">
+                        Optional Trim &amp; Summary Notes ({summaryNotes.length})
+                      </summary>
+                      <div className="space-y-2 border-t border-zinc-200 p-2 dark:border-zinc-800">
+                        {summaryNotes.map(renderRecCard)}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>
