@@ -658,6 +658,7 @@ function stripHiddenEndPanelsOnWall(
   wallCabs: Cabinet[],
   isIsland: boolean,
   notes: string[],
+  cornerReserves?: { startBaseMm: number; startUpperMm: number; endBaseMm: number; endUpperMm: number },
 ): void {
   const tol = 18;
   const boxes = wallCabs.map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
@@ -665,6 +666,9 @@ function stripHiddenEndPanelsOnWall(
 
   for (const { cab, box } of boxes) {
     if (cab.type === 'floating_shelf' || cab.type === 'undercounter_appliance_opening') continue;
+    const isUpper = cab.type === 'wall';
+    const startCorner = isUpper ? (cornerReserves?.startUpperMm ?? 0) : (cornerReserves?.startBaseMm ?? 0);
+    const endCorner = isUpper ? (cornerReserves?.endUpperMm ?? 0) : (cornerReserves?.endBaseMm ?? 0);
 
     (['left', 'right'] as const).forEach((side) => {
       const treatment = side === 'left' ? cab.leftEndTreatment : cab.rightEndTreatment;
@@ -672,10 +676,15 @@ function stripHiddenEndPanelsOnWall(
 
       const edgeX = side === 'left' ? box.minX : box.maxX;
       const fillerW = side === 'left' ? (cab.leftFillerWidth ?? 0) : (cab.rightFillerWidth ?? 0);
+      const inInsideCorner =
+        !isIsland &&
+        ((side === 'left' && startCorner > 0 && edgeX <= startCorner + 250) ||
+          (side === 'right' && endCorner > 0 && wall.lengthMm - edgeX <= endCorner + 250));
       const againstWall =
         !isIsland &&
-        ((side === 'left' && edgeX <= tol) ||
-          (side === 'right' && Math.abs(wall.lengthMm - edgeX) <= tol));
+        !inInsideCorner &&
+        ((side === 'left' && edgeX <= 150) ||
+          (side === 'right' && wall.lengthMm - edgeX <= 150));
 
       const coveredByNeighbor = boxes.some(({ cab: o, box: ob }) => {
         if (o.id === cab.id) return false;
@@ -690,7 +699,7 @@ function stripHiddenEndPanelsOnWall(
         return coversVert && coversDepth;
       });
 
-      if (fillerW > 0 || againstWall || coveredByNeighbor) {
+      if (fillerW > 0 || inInsideCorner || againstWall || coveredByNeighbor) {
         if (side === 'left') cab.leftEndTreatment = 'raw';
         else cab.rightEndTreatment = 'raw';
         stripped += 1;
@@ -700,7 +709,7 @@ function stripHiddenEndPanelsOnWall(
 
   if (stripped > 0) {
     notes.push(
-      `Cleared ${stripped} hidden internal end panel${stripped === 1 ? '' : 's'} (wall/flush-cabinet joints stay raw ply pulled flush with joinery).`,
+      `Cleared ${stripped} hidden internal/corner end panel${stripped === 1 ? '' : 's'} (wall, corner & flush-cabinet joints stay raw ply).`,
     );
   }
 }
@@ -1382,8 +1391,13 @@ export function optimizeWallRun(
   }
 
   const allUpdated = [...updatedFloor, ...updatedUppers];
-  // Automatically clear any hidden end panels buried against walls or flush equal/taller cabinets!
-  stripHiddenEndPanelsOnWall(wall, allUpdated, isIsland, notes);
+  // Automatically clear any hidden end panels buried against walls, 90° corners, or flush equal/taller cabinets!
+  stripHiddenEndPanelsOnWall(wall, allUpdated, isIsland, notes, {
+    startBaseMm: startCornerBase,
+    startUpperMm: startCornerUpper,
+    endBaseMm: endCornerBase,
+    endUpperMm: endCornerUpper,
+  });
 
   const winMap = wall.windows?.length ? new Map([[wall.id, wall.windows]]) : undefined;
   const collisions = detectWallCollisions(allUpdated, winMap);

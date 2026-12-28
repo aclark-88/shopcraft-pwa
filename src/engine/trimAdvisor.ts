@@ -436,8 +436,91 @@ export function analyzeRoomTrimAndEnds(
                     label: `+ 3/4" ${side === 'left' ? 'Left' : 'Right'} Support Panel`,
                     patch: {
                       undercounterConfig: {
-                        ...cab.undercounterConfig,
-                        ...(side === 'left' ? { leftEndPanel: true } : { rightEndPanel: true }),
+                        ...(cab.undercounterConfig ?? {}),
+                        applianceName: cab.undercounterConfig?.applianceName ?? friendlyName,
+                        leftEndPanel:
+                          side === 'left'
+                            ? true
+                            : Boolean(cab.undercounterConfig?.leftEndPanel),
+                        rightEndPanel:
+                          side === 'right'
+                            ? true
+                            : Boolean(cab.undercounterConfig?.rightEndPanel),
+                      },
+                    },
+                  },
+                ],
+              });
+            }
+          });
+        }
+
+        // 4. Refrigerator Open-Room Side Panel Check (Real-world built-in look: fridges open to the room get 3/4" decorative end panels!)
+        if (appProfile.category === 'refrigerator') {
+          (['left', 'right'] as const).forEach((side) => {
+            const edgeX = side === 'left' ? box.minX : box.maxX;
+            const hasPanel =
+              side === 'left'
+                ? Boolean(cab.undercounterConfig?.leftEndPanel)
+                : Boolean(cab.undercounterConfig?.rightEndPanel);
+            if (hasPanel) return;
+
+            const inCorner =
+              !isIsland &&
+              ((side === 'left' && cornerReserves.startBaseMm > 0 && edgeX <= cornerReserves.startBaseMm + 250) ||
+                (side === 'right' && cornerReserves.endBaseMm > 0 && wall.lengthMm - edgeX <= cornerReserves.endBaseMm + 250));
+            const nearWall =
+              !isIsland &&
+              !inCorner &&
+              ((side === 'left' && edgeX <= 150) || (side === 'right' && wall.lengthMm - edgeX <= 150));
+            const coveredByTallNeighbor = boxes.some(({ cab: o, box: ob }) => {
+              if (o.id === cab.id) return false;
+              const touches =
+                side === 'left'
+                  ? Math.abs(ob.maxX - edgeX) <= 60
+                  : Math.abs(ob.minX - edgeX) <= 60;
+              return touches && ob.maxY >= box.maxY - 150;
+            });
+
+            if (!inCorner && !nearWall && !coveredByTallNeighbor) {
+              recs.push({
+                id: `fridge-end-panel-${cab.id}-${side}`,
+                severity: 'recommended',
+                kind: 'exposed_end_panel',
+                wallId: wall.id,
+                wallName: wall.name,
+                cabinetId: cab.id,
+                cabinetLabel: cab.label,
+                cabinetName: friendlyName,
+                locationHint: `${side === 'left' ? 'Left' : 'Right'} open fridge side · ${wall.name}`,
+                side,
+                title: `Add decorative ${side} end panel on ${friendlyName}`,
+                reason:
+                  'Exposed refrigerator sides show unfinished metal casing — in custom built-in kitchens, full-height decorative end panels frame the fridge cleanly.',
+                recommendation: `Add a full-height 3/4" decorative ${side} refrigerator end panel.`,
+                preview3D: {
+                  cabinetId: cab.id,
+                  wallId: wall.id,
+                  side,
+                  visualKind: 'add_shaker_end',
+                  previewWidthMm: 19,
+                  changeSummary: `Adds decorative ${side} refrigerator enclosure end panel`,
+                },
+                quickFixes: [
+                  {
+                    label: `+ Decorative ${side === 'left' ? 'Left' : 'Right'} Fridge Panel`,
+                    patch: {
+                      undercounterConfig: {
+                        ...(cab.undercounterConfig ?? {}),
+                        applianceName: cab.undercounterConfig?.applianceName ?? friendlyName,
+                        leftEndPanel:
+                          side === 'left'
+                            ? true
+                            : Boolean(cab.undercounterConfig?.leftEndPanel),
+                        rightEndPanel:
+                          side === 'right'
+                            ? true
+                            : Boolean(cab.undercounterConfig?.rightEndPanel),
                       },
                     },
                   },
@@ -558,7 +641,31 @@ export function analyzeRoomTrimAndEnds(
         const againstWall =
           !isIsland &&
           ((side === 'left' && edgeX <= tol && neededStartCorner === 0) ||
-            (side === 'right' && Math.abs(wall.lengthMm - edgeX) <= tol));
+            (side === 'right' && Math.abs(wall.lengthMm - edgeX) <= tol && neededEndCorner === 0));
+
+        // Inside 90° blind corner cavity (NEVER an exposed end — hidden by perpendicular run!)
+        const inInsideCorner =
+          !isIsland &&
+          ((side === 'left' && neededStartCorner > 0 && edgeX <= neededStartCorner + 250) ||
+            (side === 'right' && neededEndCorner > 0 && wall.lengthMm - edgeX <= neededEndCorner + 250));
+
+        // Close to a closed side wall (<= 150mm = wall scribe zone, NEVER a decorative end panel!)
+        const nearClosedWall =
+          !isIsland &&
+          !inInsideCorner &&
+          ((side === 'left' && edgeX <= 150) ||
+            (side === 'right' && wall.lengthMm - edgeX <= 150));
+
+        // Any other cabinet/appliance on the same wall sitting further out on this side
+        // (means this side is an interior alcove/seam next to a dishwasher, range, or adjacent box — NEVER an open room end!)
+        const hasUnitBeyondOnSide = boxes.some(({ cab: other, box: ob }) => {
+          if (other.id === cab.id) return false;
+          const vertOverlap = Math.min(box.maxY, ob.maxY) - Math.max(box.minY, ob.minY);
+          if (vertOverlap < 80) return false;
+          return side === 'left'
+            ? ob.maxX <= edgeX + tol
+            : ob.minX >= edgeX - tol;
+        });
 
         // Collect ALL flush touching neighbors on this side (base, upper, shorter hood upper, OR tall tower!)
         const touchingNeighbors = boxes.filter(({ cab: other, box: ob }) => {
@@ -648,9 +755,9 @@ export function analyzeRoomTrimAndEnds(
           return;
         }
 
-        // Hidden / Wasted End Panel buried against a wall or flush equal/taller neighbor cabinet
+        // Hidden / Wasted End Panel buried against a wall, inside a 90° corner, or flush against an equal/taller neighbor
         if (
-          (againstWall || neighbor) &&
+          (againstWall || inInsideCorner || neighbor) &&
           (currentTreatment === 'applied_shaker_panel' || currentTreatment === 'veneer_skin')
         ) {
           recs.push({
@@ -665,12 +772,16 @@ export function analyzeRoomTrimAndEnds(
             locationHint: `${sideLabel} side · ${wall.name}`,
             side,
             title: `Hidden ${side} end panel on ${friendlyName}`,
-            reason: againstWall
-              ? `This ${side} side touches drywall — a decorative end panel will never be visible.`
-              : `This ${side} side sits flush against ${neighbor?.cab.name} — internal joints stay raw carcass ply pulled flush with Domino/Lamello/screws.`,
-            recommendation: againstWall
-              ? 'Replace with a 1½" wall scribe strip.'
-              : 'Remove the hidden end panel (use flush joinery).',
+            reason: inInsideCorner
+              ? `This ${side} side sits inside a dead 90° inside corner — it is completely hidden behind the perpendicular cabinet run.`
+              : againstWall
+                ? `This ${side} side touches drywall — a decorative end panel will never be visible.`
+                : `This ${side} side sits flush against ${neighbor?.cab.name} — internal joints stay raw carcass ply pulled flush with Domino/Lamello/screws.`,
+            recommendation: inInsideCorner
+              ? 'Remove the hidden end panel and use a corner filler strip if needed.'
+              : againstWall
+                ? 'Replace with a 1½" wall scribe strip.'
+                : 'Remove the hidden end panel (use flush joinery).',
             preview3D: {
               cabinetId: cab.id,
               wallId: wall.id,
@@ -679,7 +790,7 @@ export function analyzeRoomTrimAndEnds(
               previewWidthMm: 19,
               changeSummary: againstWall
                 ? `Removes hidden ${side} end panel & adds 1½" wall scribe`
-                : `Removes hidden ${side} end panel between flush cabinets`,
+                : `Removes hidden ${side} end panel`,
             },
             quickFixes: [
               {
@@ -958,8 +1069,16 @@ export function analyzeRoomTrimAndEnds(
           }
         }
 
-        // 2. Floating Wall Scribe Check (Wide >22mm filler sticking out into open air!)
-        if (!againstWall && !neighbor && fillerW > 22 && !(side === 'left' && neededStartCorner > 0)) {
+        // 2. Floating Wall Scribe Check (Wide >22mm filler sticking out into open air — NEVER flag 90° corner fillers or wall scribes!)
+        if (
+          !againstWall &&
+          !nearClosedWall &&
+          !inInsideCorner &&
+          !neighbor &&
+          !hasUnitBeyondOnSide &&
+          fillerW > 22
+        ) {
+          const isDecorativeFocalUnit = isIsland || isFullHeightTallUnit(cab);
           recs.push({
             id: `floating-scribe-${cab.id}-${side}`,
             severity: 'recommended',
@@ -973,24 +1092,32 @@ export function analyzeRoomTrimAndEnds(
             side,
             title: `Open-air ${formatDimension(fillerW, u, 0)} filler on ${friendlyName} (${sideLabel})`,
             reason:
-              'Wide wall scribe strips belong against drywall or corners — on a freestanding open end, a decorative end panel is cleaner.',
-            recommendation: 'Swap the floating filler for a flush Shaker End Panel or clear it.',
+              'Wide wall scribe strips belong against drywall or 90° inside corners — not sticking out into an open doorway or aisle.',
+            recommendation: isDecorativeFocalUnit
+              ? 'Swap the floating filler for a decorative end panel or clear it.'
+              : 'Clear the open-air filler strip.',
             preview3D: {
               cabinetId: cab.id,
               wallId: wall.id,
               side,
-              visualKind: 'add_shaker_end',
+              visualKind: isDecorativeFocalUnit ? 'add_shaker_end' : 'remove_conflict',
               previewWidthMm: 19,
-              changeSummary: `Replaces ${side} floating filler with a flush 3/4" Shaker End Panel`,
+              changeSummary: isDecorativeFocalUnit
+                ? `Replaces ${side} floating filler with a flush 3/4" Shaker End Panel`
+                : `Removes unused open-air ${side} filler strip`,
             },
             quickFixes: [
-              {
-                label: 'Swap to Flush Shaker End',
-                patch: {
-                  [fillerProp]: 0,
-                  [endProp]: 'applied_shaker_panel' as ExposedEndTreatment,
-                },
-              },
+              ...(isDecorativeFocalUnit
+                ? [
+                    {
+                      label: 'Swap to Flush Shaker End',
+                      patch: {
+                        [fillerProp]: 0,
+                        [endProp]: 'applied_shaker_panel' as ExposedEndTreatment,
+                      },
+                    },
+                  ]
+                : []),
               {
                 label: 'Clear Open Filler',
                 patch: { [fillerProp]: 0 },
@@ -1000,15 +1127,14 @@ export function analyzeRoomTrimAndEnds(
           return;
         }
 
-        // 3A. Partially Exposed Step-Down Side (e.g. Upper beside shorter Range Hood Upper, OR Tall Cabinet beside Base + Upper!)
-        // NEVER recommend a bulky full-height 3/4" Shaker panel here — only a flat finished veneer gable or custom partial return!
-        if (!againstWall && !neighbor && hasPartialNeighbor && fillerW === 0) {
-          if (currentTreatment === 'raw' && exposedStepHeightMm >= 120) {
+        // 3A. Partially Exposed Step-Down Side (e.g. Upper beside shorter Range Hood Upper, OR Tall Cabinet beside Base!)
+        // NEVER recommend a bulky full-height 3/4" Shaker panel here — quiet info note ONLY!
+        if (!againstWall && !nearClosedWall && !inInsideCorner && !neighbor && hasPartialNeighbor && fillerW === 0) {
+          if (currentTreatment === 'raw' && exposedStepHeightMm >= 200) {
             const pNames = partialNeighbors.map((n) => n.cab.name).join(' & ');
-            const isScrewJoinery = cab.joineryMethod === 'screw_staple';
             recs.push({
               id: `partial-exposed-${cab.id}-${side}`,
-              severity: isScrewJoinery && exposedStepHeightMm >= 250 ? 'recommended' : 'info',
+              severity: 'info',
               kind: 'exposed_end_panel',
               wallId: wall.id,
               wallName: wall.name,
@@ -1020,7 +1146,7 @@ export function analyzeRoomTrimAndEnds(
               title: `Partial ${formatDimension(exposedStepHeightMm, u, 0)} visible on ${friendlyName} (${sideLabel})`,
               reason: `${pNames} hides ${formatDimension(partialCoveredHeightMm, u, 0)} of this side — only ${formatDimension(exposedStepHeightMm, u, 0)} is visible. Never use a full-height Shaker end panel here.`,
               recommendation:
-                'Build this gable from matching finished veneer ply joined with Domino/Lamello (zero screw heads, dead-flush flat face — no extra applied panel needed).',
+                'Build this gable from matching finished veneer/painted ply joined with Domino/Lamello (flat flush face — no decorative panel needed).',
               quickFixes: [
                 {
                   label: 'Use Flat Finished Gable (Domino/Lamello)',
@@ -1036,8 +1162,22 @@ export function analyzeRoomTrimAndEnds(
           return;
         }
 
-        // 3B. Truly Exposed Open End Check (ONLY if open to the room OR framing a window — zero neighbors, zero wall, zero filler!)
-        if (!againstWall && !neighbor && !hasPartialNeighbor && fillerW === 0) {
+        // 3B. REAL-WORLD EXPOSED DECORATIVE END PANEL CHECK:
+        // In real custom kitchens, decorative 3/4" Shaker end panels belong ONLY on prominent open-room focal ends:
+        //   1. Freestanding Island outer ends (360° visible centerpiece)
+        //   2. Full-height Tall / Double Oven / Appliance Towers open to the room (NOT against walls, corners, or other units)
+        // NEVER spam decorative end panels on sink-wall bases, blind 90° corners, wall-adjacent boxes,
+        // interior dishwasher/appliance alcoves, or upper cabinets framing windows/hoods!
+        const isTrulyOpenToRoom =
+          !againstWall &&
+          !nearClosedWall &&
+          !inInsideCorner &&
+          !neighbor &&
+          !hasPartialNeighbor &&
+          !hasUnitBeyondOnSide &&
+          fillerW === 0;
+
+        if (isTrulyOpenToRoom) {
           if (isWallUpper) {
             totalUpperLightRailMm += cab.depth;
             totalCrownMm += cab.depth;
@@ -1046,9 +1186,10 @@ export function analyzeRoomTrimAndEnds(
             totalToeKickSkinMm += Math.max(0, cab.depth - specs.toeKickDepth);
           }
 
-          if (currentTreatment === 'raw') {
-            const isScrewJoinery = cab.joineryMethod === 'screw_staple';
-            const isWindowCheek = Boolean(adjacentWindow);
+          const isProminentFocalEnd = isIsland || isFullHeightTallUnit(cab);
+          const isScrewJoinery = cab.joineryMethod === 'screw_staple';
+
+          if (currentTreatment === 'raw' && isProminentFocalEnd) {
             recs.push({
               id: `exposed-${cab.id}-${side}`,
               severity: isScrewJoinery ? 'action' : 'recommended',
@@ -1058,86 +1199,91 @@ export function analyzeRoomTrimAndEnds(
               cabinetId: cab.id,
               cabinetLabel: cab.label,
               cabinetName: friendlyName,
-              locationHint: isWindowCheek
-                ? `${sideLabel} window-facing cheek · ${wall.name}`
-                : `${sideLabel} exposed end · ${wall.name}`,
+              locationHint: isIsland
+                ? `${sideLabel} island end · ${wall.name}`
+                : `${sideLabel} open tower end · ${wall.name}`,
               side,
-              title: isWindowCheek
-                ? `Finish window-facing ${side} side of ${friendlyName}`
-                : isScrewJoinery
-                  ? `Cover exposed ${side} side of ${friendlyName}`
-                  : `Finish open ${side} end on ${friendlyName}`,
-              reason: isWindowCheek
-                ? `This ${side} side frames ${adjacentWindow!.name} and is seen directly in daylight — ${
-                    isScrewJoinery
-                      ? 'screws & staples will show unless concealed.'
-                      : 'a flat finished veneer gable (Domino/Lamello) or 1/4" skin keeps the window reveal sleek.'
-                  }`
-                : isScrewJoinery
-                  ? `${friendlyName} uses Screws & Staples — this open ${side} side will show screw heads and raw plywood plies.`
-                  : `This ${side} side is open to the room and currently shows a raw plywood carcass gable.`,
-              recommendation: isWindowCheek
-                ? 'Use a sleek flat finished veneer gable with Domino/Lamello joinery (cleanest next to window trim) or a 1/4" veneer skin / 3/4" Shaker panel.'
-                : 'Adds a matching 3/4" Shaker End Panel (pulled flush with closed doors, screwed from inside) or a flat finished veneer gable with Domino/Lamello.',
+              title: isScrewJoinery
+                ? `Cover exposed ${side} end of ${friendlyName}`
+                : `Add decorative ${side} end panel on ${friendlyName}`,
+              reason: isScrewJoinery
+                ? `${friendlyName} is a prominent open end using Screws & Staples — a decorative end panel hides screw heads and matches the doors.`
+                : `${friendlyName} has a prominent open ${side} end facing the room — a matching 3/4" decorative end panel gives it a true custom built-in look.`,
+              recommendation:
+                'Adds a matching 3/4" Decorative Shaker End Panel (pulled flush with closed doors, screwed from inside) or a 1/4" veneer skin.',
               preview3D: {
                 cabinetId: cab.id,
                 wallId: wall.id,
                 side,
                 visualKind: 'add_shaker_end',
-                previewWidthMm: isWindowCheek ? 6 : 19,
-                changeSummary: isWindowCheek
-                  ? `Finishes the exposed window-facing ${side} side of ${friendlyName}`
-                  : `Applies matching finished end to open ${side} side of ${friendlyName}`,
+                previewWidthMm: 19,
+                changeSummary: `Applies matching decorative end panel to open ${side} side of ${friendlyName}`,
               },
-              quickFixes: isWindowCheek
-                ? [
-                    {
-                      label: 'Flat Finished Gable (Domino/Lamello)',
-                      patch: {
-                        joineryMethod: cab.joineryMethod === 'screw_staple' ? 'domino' : cab.joineryMethod,
-                        [fillerProp]: 0,
-                        [endProp]: 'finished_veneer' as ExposedEndTreatment,
-                      },
-                    },
-                    {
-                      label: '+ 1/4" Veneer Skin',
-                      patch: {
-                        [fillerProp]: 0,
-                        [endProp]: 'veneer_skin' as ExposedEndTreatment,
-                      },
-                    },
-                    {
-                      label: '+ Flush Shaker End',
-                      patch: {
-                        [fillerProp]: 0,
-                        [endProp]: 'applied_shaker_panel' as ExposedEndTreatment,
-                      },
-                    },
-                  ]
-                : [
-                    {
-                      label: '+ Flush Shaker End',
-                      patch: {
-                        [fillerProp]: 0,
-                        [endProp]: 'applied_shaker_panel' as ExposedEndTreatment,
-                      },
-                    },
-                    {
-                      label: '+ 1/4" Veneer Skin',
-                      patch: {
-                        [fillerProp]: 0,
-                        [endProp]: 'veneer_skin' as ExposedEndTreatment,
-                      },
-                    },
-                    {
-                      label: 'Flat Finished Gable (Domino/Lamello)',
-                      patch: {
-                        joineryMethod: cab.joineryMethod === 'screw_staple' ? 'domino' : cab.joineryMethod,
-                        [fillerProp]: 0,
-                        [endProp]: 'finished_veneer' as ExposedEndTreatment,
-                      },
-                    },
-                  ],
+              quickFixes: [
+                {
+                  label: '+ Flush Shaker End',
+                  patch: {
+                    [fillerProp]: 0,
+                    [endProp]: 'applied_shaker_panel' as ExposedEndTreatment,
+                  },
+                },
+                {
+                  label: '+ 1/4" Veneer Skin',
+                  patch: {
+                    [fillerProp]: 0,
+                    [endProp]: 'veneer_skin' as ExposedEndTreatment,
+                  },
+                },
+                {
+                  label: 'Flat Finished Gable (Domino/Lamello)',
+                  patch: {
+                    joineryMethod: cab.joineryMethod === 'screw_staple' ? 'domino' : cab.joineryMethod,
+                    [fillerProp]: 0,
+                    [endProp]: 'finished_veneer' as ExposedEndTreatment,
+                  },
+                },
+              ],
+            });
+          } else if (
+            currentTreatment === 'raw' &&
+            !isWallUpper &&
+            !adjacentWindow &&
+            isScrewJoinery
+          ) {
+            // Non-focal open base end with exposed screw/staple heads: subtle info-only note (never pushes decorative panels!)
+            recs.push({
+              id: `exposed-${cab.id}-${side}`,
+              severity: 'info',
+              kind: 'exposed_joinery_end',
+              wallId: wall.id,
+              wallName: wall.name,
+              cabinetId: cab.id,
+              cabinetLabel: cab.label,
+              cabinetName: friendlyName,
+              locationHint: `${sideLabel} open base end · ${wall.name}`,
+              side,
+              title: `Screw/staple end visible on ${friendlyName} (${sideLabel})`,
+              reason:
+                'This open base end uses exposed screws & staples — if this side is visible in the room, switch to hidden Domino/Lamello joinery or a plain 1/4" skin (decorative Shaker panel is optional).',
+              recommendation:
+                'Leave as-is if tucked out of sight, or switch this box to hidden Domino/Lamello joinery with a clean painted/veneered gable.',
+              quickFixes: [
+                {
+                  label: 'Flat Finished Gable (Domino/Lamello)',
+                  patch: {
+                    joineryMethod: 'domino',
+                    [fillerProp]: 0,
+                    [endProp]: 'finished_veneer' as ExposedEndTreatment,
+                  },
+                },
+                {
+                  label: '+ 1/4" Veneer Skin',
+                  patch: {
+                    [fillerProp]: 0,
+                    [endProp]: 'veneer_skin' as ExposedEndTreatment,
+                  },
+                },
+              ],
             });
           }
         }

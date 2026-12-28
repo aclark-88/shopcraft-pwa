@@ -165,10 +165,12 @@ describe('Kitchen Trim, Exposed End & Joinery Advisor', () => {
 
     const recs = analyzeRoomTrimAndEnds(kitchen, kitchenCabs, DEFAULT_SHOP_SPECS);
 
-    // Should flag exposed screw/staple ends (e.g. right side of SB1, island ends of FN1, right side of APP1)
+    // Should flag prominent exposed screw/staple focal ends (island ends of FN1, tall appliance tower APP1) with Shaker End options
     const exposedJoinery = recs.filter((r) => r.kind === 'exposed_joinery_end');
     expect(exposedJoinery.length).toBeGreaterThan(0);
-    expect(exposedJoinery[0].quickFixes?.some((f) => f.label.includes('Shaker End'))).toBe(true);
+    expect(
+      exposedJoinery.some((r) => r.quickFixes?.some((f) => f.label.includes('Shaker End'))),
+    ).toBe(true);
 
     // Should include crown molding and continuous toe-kick skin; light rail only when explicitly enabled
     expect(recs.some((r) => r.kind === 'crown_molding')).toBe(true);
@@ -966,5 +968,183 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     const ctSpaced = computeRoomCountertops(uRoom, [trashPull, spacedLeftDrawer], partialSpecs);
     const spacedLeftTop = ctSpaced.segments.find((s) => s.wallId === 'w-left')!;
     expect(spacedLeftTop.endXMm).toBe(2400 - (610 + 38));
+  });
+
+  it('never recommends decorative end panels on hidden sink-wall runs/corners/uppers — ONLY on prominent open ends (double oven, fridge, island)', () => {
+    const basePreset = CABINET_CATALOG.find((p) => p.id === 'std-base-single')!;
+    const sinkPreset = CABINET_CATALOG.find((p) => p.type === 'sink_base')!;
+    const wallPreset = CABINET_CATALOG.find((p) => p.category === 'wall')!;
+    const ovenPreset = CABINET_CATALOG.find((p) => p.type === 'appliance_cabinet')!;
+
+    // U-shape kitchen + Freestanding Island:
+    // Sink Wall (Back Wall, 3600mm) has 90° inside corners at BOTH ends -> ZERO decorative end panels belong on Sink Wall!
+    const trash = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r-real',
+      wallId: 'w-sink',
+      label: 'B1',
+      widthMm: 457,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    trash.position.x = 686;
+
+    const sink = buildCabinetFromCatalog({
+      preset: sinkPreset,
+      roomId: 'r-real',
+      wallId: 'w-sink',
+      label: 'SB1',
+      widthMm: 914,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'false_apron',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    sink.position.x = 1143;
+
+    const dw = buildCabinetFromAppliance({
+      roomId: 'r-real',
+      wallId: 'w-sink',
+      label: 'DW1',
+      name: '24" Dishwasher',
+      brandModel: 'Bosch',
+      category: 'dishwasher',
+      installMode: 'opening',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      leftEndPanel: false,
+      rightEndPanel: false,
+      panelReady: true,
+      panelLayout: 'single',
+      applianceFinish: 'stainless',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    dw.position.x = 2057;
+
+    const sinkUpper = buildCabinetFromCatalog({
+      preset: wallPreset,
+      roomId: 'r-real',
+      wallId: 'w-sink',
+      label: 'W1',
+      widthMm: 762,
+      heightMm: 928,
+      depthMm: 330,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    sinkUpper.position.x = 380;
+    sinkUpper.position.y = 1372;
+
+    // Right Wall (2800mm): Double Wall Oven sitting at open room end (x=1500..2262 -> 538mm open doorway on right!)
+    const doubleOven = buildCabinetFromCatalog({
+      preset: ovenPreset,
+      roomId: 'r-real',
+      wallId: 'w-right',
+      label: 'OVN1',
+      widthMm: 762,
+      heightMm: 2134,
+      depthMm: 610,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    doubleOven.name = '30" Double Wall Oven Tower';
+    doubleOven.position.x = 1500;
+
+    // Left Wall (2800mm): 36" Refrigerator sitting at open room end (x=400..1314 -> 400mm open walkway on left!)
+    const fridge = buildCabinetFromAppliance({
+      roomId: 'r-real',
+      wallId: 'w-left',
+      label: 'REF1',
+      name: '36" Built-In Fridge',
+      brandModel: 'Sub-Zero',
+      category: 'refrigerator',
+      installMode: 'opening',
+      widthMm: 914,
+      heightMm: 2134,
+      depthMm: 686,
+      leftEndPanel: false,
+      rightEndPanel: false,
+      panelReady: false,
+      panelLayout: 'french_door',
+      applianceFinish: 'stainless',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    fridge.position.x = 400;
+
+    // Freestanding Island: base cabinet open on both ends
+    const islandCab = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r-real',
+      wallId: 'w-island',
+      label: 'IB1',
+      widthMm: 914,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'one_top_drawer',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    islandCab.position.x = 600;
+
+    const realRoom = {
+      id: 'r-real',
+      projectId: 'p1',
+      name: 'Lakehouse Kitchen',
+      ceilingHeightMm: 2743,
+      layoutPreset: 'u_shape' as const,
+      walls: [
+        {
+          id: 'w-sink',
+          name: 'Sink Wall',
+          zone: 'perimeter_wall' as const,
+          lengthMm: 3600,
+          windows: [
+            {
+              id: 'win-sink',
+              label: 'WIN1',
+              name: 'Sink Window',
+              xMm: 1143,
+              widthMm: 1219,
+              heightMm: 1219,
+              sillElevationMm: 1067,
+              casingWidthMm: 89,
+              style: 'casement_pair' as const,
+            },
+          ],
+        },
+        { id: 'w-right', name: 'Oven Wall', zone: 'perimeter_wall' as const, lengthMm: 2800 },
+        { id: 'w-left', name: 'Fridge Wall', zone: 'perimeter_wall' as const, lengthMm: 2800 },
+        { id: 'w-island', name: 'Center Island', zone: 'freestanding_island' as const, lengthMm: 2400 },
+      ],
+      updatedAt: Date.now(),
+    };
+
+    const recs = analyzeRoomTrimAndEnds(
+      realRoom,
+      [trash, sink, dw, sinkUpper, doubleOven, fridge, islandCab],
+      DEFAULT_SHOP_SPECS,
+    );
+
+    // ZERO decorative end-panel / exposed-end recommendations on ANY cabinet on the Sink Wall!
+    const sinkWallEndRecs = recs.filter(
+      (r) =>
+        r.wallId === 'w-sink' &&
+        (r.kind === 'exposed_end_panel' || r.kind === 'exposed_joinery_end'),
+    );
+    expect(sinkWallEndRecs).toHaveLength(0);
+
+    // YES decorative end panels recommended on the Double Oven open end, Fridge open end, and Island ends!
+    expect(recs.some((r) => r.cabinetId === doubleOven.id && r.side === 'right' && (r.kind === 'exposed_end_panel' || r.kind === 'exposed_joinery_end'))).toBe(true);
+    expect(recs.some((r) => r.cabinetId === fridge.id && r.side === 'left' && r.kind === 'exposed_end_panel')).toBe(true);
+    expect(recs.some((r) => r.cabinetId === islandCab.id && (r.kind === 'exposed_end_panel' || r.kind === 'exposed_joinery_end'))).toBe(true);
   });
 });
