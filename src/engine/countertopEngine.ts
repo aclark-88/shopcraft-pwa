@@ -72,7 +72,10 @@ const SQ_MM_TO_SQ_FT = 1 / 92903.04;
 
 function isCounterBearingUnit(cab: Cabinet): boolean {
   if (isElevatedWallUnit(cab)) return false;
-  if (cab.type === 'tall' || cab.type === 'appliance_cabinet') return false;
+  if (cab.type === 'tall') return false;
+  // Tall appliance towers (wall oven / coffee column) do NOT bear a countertop,
+  // whereas base-height microwave drawer cabinets (<= 1100mm) DO sit seamlessly under the 36" countertop!
+  if (cab.type === 'appliance_cabinet' && cab.height > 1100) return false;
   // Slide-in ranges & full-height refrigerators do NOT get a countertop slab over them
   if (cab.type === 'undercounter_appliance_opening') {
     const cat = cab.undercounterConfig?.applianceCategory;

@@ -1359,4 +1359,55 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
       ),
     ).toBe(true);
   });
+
+  it('provides selectable 24"/30" Microwave Drawer Base + Bottom Drawer in Base Cabinets with reinforced shelf, Blum drawer & island 36" countertop support', () => {
+    const mwPreset = CABINET_CATALOG.find((p) => p.id === 'std-microwave-drawer-base')!;
+    expect(mwPreset).toBeDefined();
+    expect(mwPreset.category).toBe('base');
+
+    const islandMw = buildCabinetFromCatalog({
+      preset: mwPreset,
+      roomId: 'r-mw',
+      wallId: 'w-island',
+      label: 'MWB1',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'microwave_bottom_drawer',
+      joineryMethod: 'domino',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    islandMw.position = { x: 600, y: 0, z: 0, rotationY: 180 };
+
+    const built = buildCabinet(islandMw, DEFAULT_SHOP_SPECS);
+    // 1 deep Blum bottom drawer + 5-piece Shaker front, reinforced 3/4" load shelf, top stretchers (no full top / no crown / no upper divider)
+    expect(built.drawers).toHaveLength(1);
+    expect(built.shakerFronts.some((f) => f.kind === 'drawer_front')).toBe(true);
+    expect(built.parts.some((p) => p.id.endsWith('-appliance-shelf'))).toBe(true);
+    expect(built.parts.some((p) => p.id.endsWith('-top-stretchers'))).toBe(true);
+    expect(built.parts.some((p) => p.id.endsWith('-crown-riser'))).toBe(false);
+    expect(built.parts.some((p) => p.id.endsWith('-appliance-header-shelf'))).toBe(false);
+
+    // Continuous 36" island countertop renders cleanly over the Microwave Drawer Base!
+    const room = {
+      id: 'r-mw',
+      projectId: 'p1',
+      name: 'Island Microwave Test',
+      ceilingHeightMm: 2743,
+      layoutPreset: 'single_wall' as const,
+      walls: [
+        { id: 'w-back', name: 'Back Wall', zone: 'perimeter_wall' as const, lengthMm: 3600 },
+        {
+          id: 'w-island',
+          name: 'Center Island',
+          zone: 'freestanding_island' as const,
+          lengthMm: 2400,
+          islandDesign: { panelStyle: 'vertical_v_groove' as const, seatingOverhangMm: 305 },
+        },
+      ],
+      updatedAt: Date.now(),
+    };
+    const ct = computeRoomCountertops(room, [islandMw], DEFAULT_SHOP_SPECS);
+    expect(ct.segments.some((s) => s.wallId === 'w-island')).toBe(true);
+  });
 });

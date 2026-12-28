@@ -479,7 +479,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     const isUpperOrTall =
       cabinet.type === 'wall' ||
       cabinet.type === 'tall' ||
-      cabinet.type === 'appliance_cabinet';
+      (cabinet.type === 'appliance_cabinet' && cabinet.height > 1100);
     if (
       isUpperOrTall &&
       specs.crownMoldingStyle &&
@@ -1342,8 +1342,11 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   );
   joineryJoints += 2;
 
-  // Top Deck or Top Stretchers
-  const usesFullTop = isWall || cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet';
+  // Top Deck or Top Stretchers (Base-height microwave drawer cabinets use top stretchers under countertop!)
+  const usesFullTop =
+    isWall ||
+    cabinet.type === 'tall' ||
+    (cabinet.type === 'appliance_cabinet' && cabinet.height > 1100);
   if (usesFullTop) {
     parts.push(
       makePart({
@@ -1636,29 +1639,32 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       joineryJoints += 2;
     }
 
-    // Fixed upper shelf forming top of appliance cutout
-    parts.push(
-      makePart({
-        id: `${cabinet.id}-appliance-header-shelf`,
-        cabinetId: cabinet.id,
-        cabinetLabel: cabinet.label,
-        name: `Appliance Cutout Top Divider Shelf`,
-        category: 'carcass',
-        materialGroup: 'carcass_ply',
-        materialLabel: `3/4" Carcass Ply (${T}mm)`,
-        length: openingWidth,
-        width: interiorDepth,
-        thickness: T,
-        quantity: 1,
-        grainLocked: false,
-        edgeBanding: { length1: true, length2: false, width1: false, width2: false },
-        millingNotes: [
-          `Mounts ${appCfg.cutoutHeight}mm above reinforced support shelf (${joineryLabel})`,
-        ],
-        finishTags: [],
-      }),
-    );
-    joineryJoints += 2;
+    // Fixed upper shelf forming top of appliance cutout (omitted on base-height microwave drawer cabinets where top stretchers/countertop cap the cutout!)
+    const isBaseHeightAppliance = cabinet.height <= 1100;
+    if (!isBaseHeightAppliance) {
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-appliance-header-shelf`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: `Appliance Cutout Top Divider Shelf`,
+          category: 'carcass',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${T}mm)`,
+          length: openingWidth,
+          width: interiorDepth,
+          thickness: T,
+          quantity: 1,
+          grainLocked: false,
+          edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+          millingNotes: [
+            `Mounts ${appCfg.cutoutHeight}mm above reinforced support shelf (${joineryLabel})`,
+          ],
+          finishTags: [],
+        }),
+      );
+      joineryJoints += 2;
+    }
 
     if (appCfg.panelReady) {
       const panelCalc = calculateShakerFront({

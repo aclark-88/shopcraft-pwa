@@ -137,7 +137,17 @@ export interface StudioCommandExecutionResult {
   deletedCabinetIds: string[];
 }
 
-function findMatchingPreset(presetType: CabinetType) {
+function findMatchingPreset(presetType: CabinetType, name?: string, heightMm?: number) {
+  if (presetType === 'appliance_cabinet') {
+    const lower = (name ?? '').toLowerCase();
+    if (lower.includes('microwave') || (heightMm !== undefined && heightMm <= 1100)) {
+      return CABINET_CATALOG.find((p) => p.id === 'std-microwave-drawer-base')!;
+    }
+    if (lower.includes('oven')) {
+      return CABINET_CATALOG.find((p) => p.id === 'std-oven-tall')!;
+    }
+    return CABINET_CATALOG.find((p) => p.id === 'std-coffee-tall')!;
+  }
   return (
     CABINET_CATALOG.find((p) => p.type === presetType) ??
     CABINET_CATALOG.find((p) => p.id === 'std-base-single')!
@@ -432,7 +442,7 @@ export function executeStudioCommands(params: {
           },
         };
       } else {
-        const preset = findMatchingPreset(cmd.presetType);
+        const preset = findMatchingPreset(cmd.presetType, cmd.name, cmd.heightMm);
         const prefix = preset.code.replace(/\d+$/, '') || 'C';
         created = buildCabinetFromCatalog({
           preset,

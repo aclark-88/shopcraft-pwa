@@ -234,7 +234,17 @@ function classifyUnitOpening(cab: Cabinet): {
   }
 
   if (cab.type === 'appliance_cabinet') {
-    const isOven = cab.applianceConfig?.applianceCategory === 'wall_oven' || lower.includes('oven');
+    const cat = cab.applianceConfig?.applianceCategory;
+    if (cat === 'microwave_drawer' || lower.includes('microwave')) {
+      return {
+        role: 'drawer_or_pullout',
+        openProjectionMm: 500, // ~20" extended microwave drawer + bottom Blum pot drawer!
+        lateralSwingClearanceMm: 24,
+        openActionLabel: '20" extended microwave / bottom drawer',
+        closedHandleProjectionMm: 45,
+      };
+    }
+    const isOven = cat === 'wall_oven' || lower.includes('oven');
     if (isOven) {
       return {
         role: 'wall_oven',

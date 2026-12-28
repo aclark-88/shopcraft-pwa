@@ -26,6 +26,7 @@ export type DrawerPresetPattern =
   | 'false_apron'
   | 'induction_three'
   | 'coffee_two_lower'
+  | 'microwave_bottom_drawer'
   | 'feeding_niche';
 
 export interface CabinetCatalogPreset {
@@ -195,6 +196,38 @@ export const CABINET_CATALOG: CabinetCatalogPreset[] = [
     defaultDoorCount: 1,
     defaultShelfCount: 0,
     extraConfig: { notes: 'Size for Rev-A-Shelf / Blum bottom-mount double 35qt waste bin.' },
+  },
+  {
+    id: 'std-microwave-drawer-base',
+    code: 'MWB24',
+    category: 'base',
+    name: 'Microwave Drawer Base + Bottom Drawer',
+    subtitle: '24"–30" island/base cabinet for built-in drawer microwave (Sharp/Bosch/Wolf) + deep lower Blum pot drawer',
+    standardRef: 'NKBA 24"/30" Microwave Drawer',
+    type: 'appliance_cabinet',
+    defaultWidthMm: 610,
+    widthChoicesMm: [610, 686, 762],
+    defaultHeightMm: 868,
+    heightChoicesMm: BASE_HEIGHT_CHOICES,
+    defaultDepthMm: 610,
+    depthChoicesMm: BASE_DEPTH_CHOICES,
+    defaultDrawerPattern: 'microwave_bottom_drawer',
+    allowedPatterns: ['microwave_bottom_drawer'],
+    defaultDoorCount: 0,
+    defaultShelfCount: 0,
+    extraConfig: {
+      applianceConfig: {
+        applianceName: '24" Built-In Microwave Drawer',
+        applianceCategory: 'microwave_drawer',
+        cutoutWidth: 562,
+        cutoutHeight: 378,
+        cutoutElevationFromBottom: 352,
+        ventilatedBack: true,
+        reinforcedShelf: true,
+        applianceFinish: 'stainless',
+        clearanceNotes: 'Dedicated recessed 120V outlet in rear cavity; reinforced 3/4" ply support shelf rated for 100 lb.',
+      },
+    },
   },
   {
     id: 'std-base-blind-corner',
@@ -726,6 +759,18 @@ export function buildAutoDrawerStack(
       { id: `${idPrefix}-1`, moduleUnits32mm: 6, slotType: 'drawer', label: 'Treat & Leash Drawer' },
     ];
   }
+  if (pattern === 'microwave_bottom_drawer') {
+    // 11U (352mm) deep lower Blum pot/tray drawer under the 378mm (14-7/8") built-in microwave drawer cutout!
+    const lowerU = Math.max(8, Math.min(12, totalU - 13));
+    return [
+      {
+        id: `${idPrefix}-1`,
+        moduleUnits32mm: lowerU,
+        slotType: 'drawer',
+        label: 'Bottom Storage Drawer',
+      },
+    ];
+  }
   if (pattern === 'coffee_two_lower') {
     return [
       { id: `${idPrefix}-1`, moduleUnits32mm: 10, slotType: 'drawer', label: 'Lower Drawer 1' },
@@ -866,9 +911,21 @@ export function buildCabinetFromCatalog(params: {
   const extra = { ...(preset.extraConfig ?? {}) };
   if (extra.applianceConfig) {
     const maxOpening = Math.max(300, roundMm(widthMm - 2 * specs.carcassThickness));
+    const isMwDrawer = extra.applianceConfig.applianceCategory === 'microwave_drawer';
+    const desiredCutW = isMwDrawer
+      ? widthMm >= 730
+        ? 724 // Standard 30" (28-1/2") microwave drawer cutout
+        : 562 // Standard 24" (22-1/8") microwave drawer cutout
+      : extra.applianceConfig.cutoutWidth;
+    const lowerSlotU = drawerStack[0]?.moduleUnits32mm ?? 11;
+    const dynamicMwElev = isMwDrawer ? roundMm(lowerSlotU * specs.systemGrid) : extra.applianceConfig.cutoutElevationFromBottom;
     extra.applianceConfig = {
       ...extra.applianceConfig,
-      cutoutWidth: Math.min(extra.applianceConfig.cutoutWidth, maxOpening),
+      applianceName: isMwDrawer
+        ? `${Math.round(widthMm / 25.4)}" Built-In Microwave Drawer`
+        : extra.applianceConfig.applianceName,
+      cutoutWidth: Math.min(desiredCutW, maxOpening),
+      cutoutElevationFromBottom: dynamicMwElev,
     };
   }
   if (preset.type === 'sink_base' && !extra.sinkConfig) {

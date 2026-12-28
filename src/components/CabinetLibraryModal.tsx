@@ -57,6 +57,7 @@ const PATTERN_LABELS: Record<DrawerPresetPattern, string> = {
   false_apron: 'False Sink Apron + Doors',
   induction_three: 'Airflow Front + 2 Deep',
   coffee_two_lower: '2 Lower Drawers + Cutout',
+  microwave_bottom_drawer: 'Microwave Drawer + Bottom Drawer',
   feeding_niche: 'Dog Niche + Top Drawer',
 };
 

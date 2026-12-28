@@ -1355,7 +1355,9 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
   const backT =
     specs.backStyle === 'full_inset' ? specs.fullBackThickness : specs.thinBackThickness;
   const usesFullTop =
-    isWall || cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet';
+    isWall ||
+    cabinet.type === 'tall' ||
+    (cabinet.type === 'appliance_cabinet' && cabinet.height > 1100);
 
   // Compute drawer vertical center positions top-to-bottom (Tall pantries NEVER render exterior sky-high drawers!)
   let cursorTopY = boxBottomY + boxH;
@@ -1708,7 +1710,9 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
             !hasCabinetAbove &&
             crownStyle !== 'none' &&
             crownH > 0 &&
-            (isWall || cabinet.type === 'tall' || cabinet.type === 'appliance_cabinet');
+            (isWall ||
+              cabinet.type === 'tall' ||
+              (cabinet.type === 'appliance_cabinet' && cabinet.height > 1100));
           const crownTopY = boxBottomY + boxH + ex * 0.55;
           const crownSideDepth = D + specs.shakerThickness + bumper;
 
@@ -2281,36 +2285,38 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
             selected={selectedPartId === `${cabinet.id}-back-lower`}
             onClick={makeClick(`${cabinet.id}-back-lower`, 'Lower Inset Back', cabinet.applianceConfig.cutoutElevationFromBottom, openingW, backT)}
           />
-          <BoxPart
-            id={`${cabinet.id}-back-upper`}
-            pos={[
-              0,
-              boxBottomY +
-                boxH -
-                T -
+          {cabinet.height > 1100 && (
+            <BoxPart
+              id={`${cabinet.id}-back-upper`}
+              pos={[
+                0,
+                boxBottomY +
+                  boxH -
+                  T -
+                  Math.max(
+                    40,
+                    build.interiorHeight -
+                      cabinet.applianceConfig.cutoutElevationFromBottom -
+                      cabinet.applianceConfig.cutoutHeight,
+                  ) /
+                    2,
+                -D / 2 + backT / 2 - ex,
+              ]}
+              size={[
+                openingW,
                 Math.max(
                   40,
                   build.interiorHeight -
                     cabinet.applianceConfig.cutoutElevationFromBottom -
                     cabinet.applianceConfig.cutoutHeight,
-                ) /
-                  2,
-              -D / 2 + backT / 2 - ex,
-            ]}
-            size={[
-              openingW,
-              Math.max(
-                40,
-                build.interiorHeight -
-                  cabinet.applianceConfig.cutoutElevationFromBottom -
-                  cabinet.applianceConfig.cutoutHeight,
-              ),
-              backT,
-            ]}
-            color={backColor}
-            selected={selectedPartId === `${cabinet.id}-back-upper`}
-            onClick={makeClick(`${cabinet.id}-back-upper`, 'Upper Inset Back', 400, openingW, backT)}
-          />
+                ),
+                backT,
+              ]}
+              color={backColor}
+              selected={selectedPartId === `${cabinet.id}-back-upper`}
+              onClick={makeClick(`${cabinet.id}-back-upper`, 'Upper Inset Back', 400, openingW, backT)}
+            />
+          )}
         </>
       ) : (
         <BoxPart
@@ -2332,95 +2338,199 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
         />
       )}
 
-      {/* Appliance Cabinet Reinforced Shelf & Cutout Header */}
-      {cabinet.type === 'appliance_cabinet' && cabinet.applianceConfig && (
-        <>
-          <BoxPart
-            id={`${cabinet.id}-appliance-shelf`}
-            pos={[0, boxBottomY + T + cabinet.applianceConfig.cutoutElevationFromBottom, backT / 2]}
-            size={[openingW, T, build.interiorDepth]}
-            color={plyColor}
-            selected={selectedPartId === `${cabinet.id}-appliance-shelf`}
-            onClick={makeClick(`${cabinet.id}-appliance-shelf`, 'Reinforced Support Shelf', openingW, build.interiorDepth, T)}
-          />
-          <BoxPart
-            id={`${cabinet.id}-appliance-header-shelf`}
-            pos={[
-              0,
-              boxBottomY +
-                T +
-                cabinet.applianceConfig.cutoutElevationFromBottom +
-                cabinet.applianceConfig.cutoutHeight +
-                T,
-              backT / 2,
-            ]}
-            size={[openingW, T, build.interiorDepth]}
-            color={plyColor}
-            selected={selectedPartId === `${cabinet.id}-appliance-header-shelf`}
-            onClick={makeClick(`${cabinet.id}-appliance-header-shelf`, 'Appliance Cutout Top Divider', openingW, build.interiorDepth, T)}
-          />
-          {/* Appliance Cutout Silhouette OR Concealed Panel-Ready Door */}
-          {!hideDoors && cabinet.applianceConfig.panelReady ? (
-            <ShakerPanel3D
-              idPrefix={`${cabinet.id}-appliance-cutout-panel-stiles`}
-              centerX={0}
-              centerY={
-                boxBottomY +
-                T +
-                cabinet.applianceConfig.cutoutElevationFromBottom +
-                T / 2 +
-                cabinet.applianceConfig.cutoutHeight / 2
-              }
-              centerZ={D / 2 + specs.shakerThickness / 2 + (specs.doorBumperGap ?? 2) + ex * 1.9}
-              width={W - specs.revealGap}
-              height={cabinet.applianceConfig.cutoutHeight + T - specs.revealGap}
-              thickness={specs.shakerThickness}
-              stileWidth={specs.shakerStileWidth}
-              railWidth={specs.shakerRailWidth}
-              panelThickness={specs.shakerPanelThickness}
-              colorFrame={shakerFrameColor}
-              colorPanel={shakerPanelColor}
-              doorStyle={activeDoorStyle}
-              woodMap={frontWoodMap}
-              roughness={frontRoughness}
-              selectedPartId={selectedPartId}
-              onSelect={makeClick(
-                `${cabinet.id}-appliance-cutout-panel-stiles`,
-                `${cabinet.applianceConfig.applianceName} — Concealed Panel`,
-                cabinet.applianceConfig.cutoutHeight + T - specs.revealGap,
-                W - specs.revealGap,
-                specs.shakerThickness,
-              )}
-            />
-          ) : (
+      {/* Appliance Cabinet Reinforced Shelf, Cutout Header & Built-In Microwave Drawer 3D */}
+      {cabinet.type === 'appliance_cabinet' && cabinet.applianceConfig && (() => {
+        const appCfg = cabinet.applianceConfig;
+        const isBaseMwDrawer =
+          appCfg.applianceCategory === 'microwave_drawer' || cabinet.height <= 1100;
+        const shelfCenterY = isBaseMwDrawer
+          ? boxBottomY + appCfg.cutoutElevationFromBottom + T / 2
+          : boxBottomY + T + appCfg.cutoutElevationFromBottom;
+        const mwBodyCenterY = isBaseMwDrawer
+          ? boxBottomY +
+            appCfg.cutoutElevationFromBottom +
+            T +
+            Math.max(180, boxH - appCfg.cutoutElevationFromBottom - T) / 2
+          : boxBottomY +
+            T +
+            appCfg.cutoutElevationFromBottom +
+            T / 2 +
+            appCfg.cutoutHeight / 2;
+        const mwRenderH = isBaseMwDrawer
+          ? Math.max(200, Math.min(appCfg.cutoutHeight, boxH - appCfg.cutoutElevationFromBottom - T - 6))
+          : appCfg.cutoutHeight - 8;
+        const mwFrontZ = D / 2 + specs.shakerThickness / 2 + (specs.doorBumperGap ?? 2) + ex * 1.65;
+        const finishCol =
+          appCfg.applianceFinish === 'matte_black'
+            ? '#27272a'
+            : appCfg.applianceFinish === 'black_stainless'
+              ? '#3f3f46'
+              : '#cbd5e1';
+        const mwMetal = clayMode ? 0.05 : 0.72;
+        const mwRough = clayMode ? 0.75 : 0.28;
+
+        return (
+          <>
+            {/* Reinforced 3/4" Load-Bearing Support Shelf */}
             <BoxPart
-              id={`${cabinet.id}-appliance-body`}
-              pos={[
-                0,
-                boxBottomY +
-                  T +
-                  cabinet.applianceConfig.cutoutElevationFromBottom +
-                  T / 2 +
-                  cabinet.applianceConfig.cutoutHeight / 2,
-                20,
-              ]}
-              size={[
-                Math.min(openingW - 6, cabinet.applianceConfig.cutoutWidth),
-                cabinet.applianceConfig.cutoutHeight - 8,
-                build.interiorDepth - 40,
-              ]}
-              color="#1e293b"
-              opacity={0.82}
-              transparent
-              selected={false}
-              onClick={(e) => {
+              id={`${cabinet.id}-appliance-shelf`}
+              pos={[0, shelfCenterY, backT / 2]}
+              size={[openingW, T, build.interiorDepth]}
+              color={plyColor}
+              selected={selectedPartId === `${cabinet.id}-appliance-shelf`}
+              onClick={makeClick(`${cabinet.id}-appliance-shelf`, 'Reinforced Support Shelf', openingW, build.interiorDepth, T)}
+            />
+            {/* Top Divider Shelf (for tall oven/coffee towers; base microwave drawers sit directly under top stretchers & countertop) */}
+            {!isBaseMwDrawer && (
+              <BoxPart
+                id={`${cabinet.id}-appliance-header-shelf`}
+                pos={[
+                  0,
+                  boxBottomY +
+                    T +
+                    appCfg.cutoutElevationFromBottom +
+                    appCfg.cutoutHeight +
+                    T,
+                  backT / 2,
+                ]}
+                size={[openingW, T, build.interiorDepth]}
+                color={plyColor}
+                selected={selectedPartId === `${cabinet.id}-appliance-header-shelf`}
+                onClick={makeClick(`${cabinet.id}-appliance-header-shelf`, 'Appliance Cutout Top Divider', openingW, build.interiorDepth, T)}
+              />
+            )}
+
+            {/* Appliance Face: Concealed Panel-Ready OR Realistic Built-In Microwave Drawer OR Oven/Coffee Body */}
+            {!hideDoors && appCfg.panelReady ? (
+              <ShakerPanel3D
+                idPrefix={`${cabinet.id}-appliance-cutout-panel-stiles`}
+                centerX={0}
+                centerY={mwBodyCenterY}
+                centerZ={D / 2 + specs.shakerThickness / 2 + (specs.doorBumperGap ?? 2) + ex * 1.9}
+                width={W - specs.revealGap}
+                height={appCfg.cutoutHeight + T - specs.revealGap}
+                thickness={specs.shakerThickness}
+                stileWidth={specs.shakerStileWidth}
+                railWidth={specs.shakerRailWidth}
+                panelThickness={specs.shakerPanelThickness}
+                colorFrame={shakerFrameColor}
+                colorPanel={shakerPanelColor}
+                doorStyle={activeDoorStyle}
+                woodMap={frontWoodMap}
+                roughness={frontRoughness}
+                selectedPartId={selectedPartId}
+                onSelect={makeClick(
+                  `${cabinet.id}-appliance-cutout-panel-stiles`,
+                  `${appCfg.applianceName} — Concealed Panel`,
+                  appCfg.cutoutHeight + T - specs.revealGap,
+                  W - specs.revealGap,
+                  specs.shakerThickness,
+                )}
+              />
+            ) : isBaseMwDrawer ? (() => {
+              const handleSelectMw = (e: ThreeEvent<MouseEvent>) => {
                 e.stopPropagation();
                 onSelectCabinet(cabinet.id);
-              }}
-            />
-          )}
-        </>
-      )}
+              };
+              return (
+              <group>
+                {/* Recessed Microwave Drawer Chassis Inside Carcass */}
+                <BoxPart
+                  id={`${cabinet.id}-mw-chassis`}
+                  pos={[0, mwBodyCenterY, 10]}
+                  size={[Math.min(openingW - 8, appCfg.cutoutWidth), mwRenderH - 6, build.interiorDepth - 36]}
+                  color={clayMode ? '#d4d4d8' : '#27272a'}
+                  roughness={0.55}
+                  selected={false}
+                  onClick={handleSelectMw}
+                />
+                {/* Flush Built-In Stainless / Black-Glass Microwave Drawer Front */}
+                {!hideDoors && (
+                  <>
+                    <BoxPart
+                      id={`${cabinet.id}-mw-face`}
+                      pos={[0, mwBodyCenterY, mwFrontZ]}
+                      size={[W - specs.revealGap, mwRenderH, specs.shakerThickness]}
+                      color={clayMode ? '#e4e4e7' : finishCol}
+                      roughness={mwRough}
+                      metalness={mwMetal}
+                      edgeColor="#52525b"
+                      selected={false}
+                      onClick={handleSelectMw}
+                    />
+                    {/* Top Touch-Control Glass Bezel Strip */}
+                    <BoxPart
+                      id={`${cabinet.id}-mw-controls`}
+                      pos={[0, mwBodyCenterY + mwRenderH / 2 - 34, mwFrontZ + specs.shakerThickness / 2 + 2]}
+                      size={[W - 28, 48, 4]}
+                      color={clayMode ? '#a1a1aa' : '#18181b'}
+                      roughness={0.22}
+                      metalness={0.25}
+                      edgeColor={null}
+                      selected={false}
+                      onClick={handleSelectMw}
+                    />
+                    {/* Subtle Digital Clock / Status Accent */}
+                    <BoxPart
+                      id={`${cabinet.id}-mw-clock`}
+                      pos={[0, mwBodyCenterY + mwRenderH / 2 - 34, mwFrontZ + specs.shakerThickness / 2 + 4.5]}
+                      size={[76, 14, 1.5]}
+                      color={clayMode ? '#d4d4d8' : '#38bdf8'}
+                      roughness={0.2}
+                      edgeColor={null}
+                      selected={false}
+                      onClick={handleSelectMw}
+                    />
+                    {/* Recessed Dark-Tinted Viewing Window / Lower Drawer Panel */}
+                    <BoxPart
+                      id={`${cabinet.id}-mw-glass`}
+                      pos={[0, mwBodyCenterY - 26, mwFrontZ + specs.shakerThickness / 2 + 1.5]}
+                      size={[W - 54, Math.max(120, mwRenderH - 125), 3]}
+                      color={clayMode ? '#d4d4d8' : '#111827'}
+                      roughness={0.18}
+                      metalness={0.3}
+                      edgeColor={null}
+                      selected={false}
+                      onClick={handleSelectMw}
+                    />
+                    {/* Horizontal Brushed Stainless Pull Handle Bar */}
+                    <BoxPart
+                      id={`${cabinet.id}-mw-handle`}
+                      pos={[0, mwBodyCenterY + mwRenderH / 2 - 74, mwFrontZ + specs.shakerThickness / 2 + 22]}
+                      size={[W - 96, 12, 12]}
+                      color={clayMode ? '#a1a1aa' : '#e5e7eb'}
+                      roughness={0.25}
+                      metalness={0.8}
+                      edgeColor={null}
+                      selected={false}
+                      onClick={handleSelectMw}
+                    />
+                  </>
+                )}
+              </group>
+              );
+            })() : (
+              <BoxPart
+                id={`${cabinet.id}-appliance-body`}
+                pos={[0, mwBodyCenterY, 20]}
+                size={[
+                  Math.min(openingW - 6, appCfg.cutoutWidth),
+                  appCfg.cutoutHeight - 8,
+                  build.interiorDepth - 40,
+                ]}
+                color="#1e293b"
+                opacity={0.82}
+                transparent
+                selected={false}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectCabinet(cabinet.id);
+                }}
+              />
+            )}
+          </>
+        );
+      })()}
 
       {/* Island Feeding Niche Horizontal Ceiling Divider */}
       {cabinet.type === 'island_feeding_niche' && cabinet.feedingNicheConfig && (
@@ -2748,7 +2858,9 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
         const zCenter = D / 2 - boxD / 2 - 12 + ex * 1.1;
         const drawerY =
           cabinet.type === 'appliance_cabinet'
-            ? boxBottomY + T + (slot.moduleUnits32mm * specs.systemGrid) / 2
+            ? cabinet.height <= 1100
+              ? boxBottomY + (slot.moduleUnits32mm * specs.systemGrid) / 2
+              : boxBottomY + T + (slot.moduleUnits32mm * specs.systemGrid) / 2
             : centerY;
 
         return (
@@ -2843,7 +2955,9 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
           const frontZ = D / 2 + specs.shakerThickness / 2 + 2 + ex * 1.9;
           const yPos =
             cabinet.type === 'appliance_cabinet'
-              ? boxBottomY + T + (slot.moduleUnits32mm * specs.systemGrid) / 2
+              ? cabinet.height <= 1100
+                ? boxBottomY + (slot.moduleUnits32mm * specs.systemGrid) / 2
+                : boxBottomY + T + (slot.moduleUnits32mm * specs.systemGrid) / 2
               : centerY;
           return (
             <ShakerPanel3D
