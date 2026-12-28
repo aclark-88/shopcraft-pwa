@@ -6,6 +6,39 @@ export type DoorStyle = 'shaker' | 'inset' | 'beaded_inset' | 'flat_panel';
 export type CabinetFinishType = 'wood_grain' | 'painted';
 export type WoodSpecies = 'rift_white_oak' | 'walnut' | 'natural_maple' | 'lakehouse_pine';
 
+export type LedChannelProfile = 'standard_17x8' | 'mini_12x7' | 'corner_45';
+export type LedColorTempK = 2700 | 3000 | 4000;
+
+export const LED_CHANNEL_PROFILES: {
+  id: LedChannelProfile;
+  label: string;
+  grooveWidthMm: number;
+  grooveDepthMm: number;
+  detail: string;
+}[] = [
+  {
+    id: 'standard_17x8',
+    label: 'Standard Flanged Recessed (17.5 × 8.5mm)',
+    grooveWidthMm: 17.5,
+    grooveDepthMm: 8.5,
+    detail: 'Muzata U103 / Häfele Loox5 2043 — flanges hide router tear-out cleanly; fits 10mm COB tape + milky diffuser',
+  },
+  {
+    id: 'mini_12x7',
+    label: 'Slim Flush Recessed (12.5 × 7.5mm)',
+    grooveWidthMm: 12.5,
+    grooveDepthMm: 7.5,
+    detail: 'Ultra-slim 8mm COB tape channel — great for shallow floating shelves & narrow interior stiles',
+  },
+  {
+    id: 'corner_45',
+    label: '45° Angled Corner Extrusion (No Dado)',
+    grooveWidthMm: 0,
+    grooveDepthMm: 0,
+    detail: 'Surface-mounted 45° V-channel in inside rear/front corners when you want zero carcass routing',
+  },
+];
+
 export const DOOR_STYLE_OPTIONS: {
   id: DoorStyle;
   label: string;
@@ -264,6 +297,18 @@ export interface ShopSpecs {
   /** Paint color hex when finishType === 'painted' */
   paintColorHex: string;
 
+  // --- Custom Recessed LED Lighting & Groove Specs ---
+  /** Standard recessed aluminum extrusion channel profile */
+  ledChannelProfile: LedChannelProfile;
+  /** Routed dado/groove width in mm (default 17.5mm for standard flanged channel) */
+  ledGrooveWidthMm: number;
+  /** Routed dado/groove depth in mm (default 8.5mm — keep <= 50% of carcass thickness!) */
+  ledGrooveDepthMm: number;
+  /** 24V COB LED color temperature (2700K warm, 3000K architectural warm white, 4000K crisp) */
+  ledColorTempK: LedColorTempK;
+  /** Toggle live 3D glowing cabinet lighting preview */
+  ledPreviewOn: boolean;
+
   // --- Blum Undermount Slide Engine ---
   /** Active Blum slide series */
   blumSlideSeries: BlumSlideSeries;
@@ -477,6 +522,13 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   finishType: 'wood_grain',
   woodSpecies: 'rift_white_oak',
   paintColorHex: '#f3f1ea',
+
+  // Custom recessed LED lighting & groove defaults
+  ledChannelProfile: 'standard_17x8',
+  ledGrooveWidthMm: 17.5,
+  ledGrooveDepthMm: 8.5,
+  ledColorTempK: 3000,
+  ledPreviewOn: true,
 
   // Blum slides
   blumSlideSeries: 'tandem_563h',

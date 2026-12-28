@@ -1,6 +1,25 @@
-import type { Cabinet, Room, RoomWall } from '../types/cabinet';
+import type { Cabinet, Room, RoomWall, RoomWindow } from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
 import { roundMm } from '../utils/units';
+
+export function isElevatedWallUnit(cab: Pick<Cabinet, 'type'>): boolean {
+  return cab.type === 'wall' || cab.type === 'floating_shelf';
+}
+
+export function getWindowOuterBox(win: RoomWindow, wallId: string): CabinetBox3D {
+  const trim = Math.max(0, win.casingWidthMm ?? 89);
+  return {
+    cabinetId: win.id,
+    label: win.label,
+    wallId,
+    minX: roundMm(Math.max(0, win.xMm - trim)),
+    maxX: roundMm(win.xMm + win.widthMm + trim),
+    minY: roundMm(Math.max(0, win.sillElevationMm - 38)), // includes projecting apron under sill
+    maxY: roundMm(win.sillElevationMm + win.heightMm + trim),
+    minZ: 0,
+    maxZ: 1200, // blocks any wall/tall/shelf spanning across the window opening
+  };
+}
 
 export interface CabinetBox3D {
   cabinetId: string;
@@ -58,11 +77,14 @@ export function getCabinetTotalWidthMm(cab: Cabinet): number {
 export function getCabinetLocalBox(cab: Cabinet): CabinetBox3D {
   const minX = roundMm(cab.position?.x ?? 0);
   const maxX = roundMm(minX + getCabinetTotalWidthMm(cab));
-  const minY =
-    cab.type === 'wall'
-      ? roundMm(cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM)
-      : roundMm(Math.max(0, cab.position?.y ?? 0));
-  const maxY = roundMm(minY + cab.height);
+  const minY = isElevatedWallUnit(cab)
+    ? roundMm(cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM)
+    : roundMm(Math.max(0, cab.position?.y ?? 0));
+  const effH =
+    cab.type === 'floating_shelf'
+      ? Math.max(32, cab.floatingShelfConfig?.shelfThicknessMm ?? cab.height ?? 50)
+      : cab.height;
+  const maxY = roundMm(minY + effH);
   return {
     cabinetId: cab.id,
     label: cab.label,
@@ -104,7 +126,10 @@ export function boxesCollide(a: CabinetBox3D, b: CabinetBox3D): {
  * Finds all 3D intersections between cabinets sharing the same wall
  * (e.g., wall upper colliding with a tall coffee-machine cabinet, or two base cabinets overlapping).
  */
-export function detectWallCollisions(cabinets: Cabinet[]): CabinetCollision[] {
+export function detectWallCollisions(
+  cabinets: Cabinet[],
+  windowsByWall?: Map<string, RoomWindow[]>,
+): CabinetCollision[] {
   const boxes = cabinets.map(getCabinetLocalBox);
   const collisions: CabinetCollision[] = [];
 
@@ -126,6 +151,28 @@ export function detectWallCollisions(cabinets: Cabinet[]): CabinetCollision[] {
         });
       }
     }
+
+    // Check against architectural windows (including window casing trim!) on the same wall
+    if (windowsByWall) {
+      const a = boxes[i];
+      const wallWins = windowsByWall.get(a.wallId) ?? [];
+      for (const win of wallWins) {
+        const wBox = getWindowOuterBox(win, a.wallId);
+        const check = boxesCollide(a, wBox);
+        if (check.collides) {
+          collisions.push({
+            cabinetAId: a.cabinetId,
+            cabinetALabel: a.label,
+            cabinetBId: win.id,
+            cabinetBLabel: `${win.label} (Window)`,
+            wallId: a.wallId,
+            overlapXMm: check.overlapXMm,
+            overlapYMm: check.overlapYMm,
+            message: `${a.label} overlaps window ${win.label} (incl. ${win.casingWidthMm}mm trim) by ${check.overlapXMm}mm × ${check.overlapYMm}mm.`,
+          });
+        }
+      }
+    }
   }
 
   return collisions;
@@ -140,15 +187,18 @@ export function findNearestValidX(
   desiredX: number,
   peersOnWall: Cabinet[],
   wallLengthMm?: number,
+  wallWindows: RoomWindow[] = [],
 ): { x: number; blocked: boolean; blockedBy?: string } {
   const totalW = getCabinetTotalWidthMm(cabinet);
   const maxAllowedX =
     wallLengthMm !== undefined ? Math.max(0, roundMm(wallLengthMm - totalW)) : Number.POSITIVE_INFINITY;
   const clampedX = roundMm(Math.max(0, Math.min(maxAllowedX, desiredX)));
 
-  const otherBoxes = peersOnWall
-    .filter((p) => p.id !== cabinet.id)
-    .map(getCabinetLocalBox);
+  const wallId = cabinet.wallId ?? 'unassigned';
+  const otherBoxes = [
+    ...peersOnWall.filter((p) => p.id !== cabinet.id).map(getCabinetLocalBox),
+    ...wallWindows.map((w) => getWindowOuterBox(w, wallId)),
+  ];
 
   const testX = (xVal: number): CabinetBox3D | null => {
     const testBox = getCabinetLocalBox({
@@ -222,11 +272,11 @@ export function optimizeWallRun(
   const notes: string[] = [];
 
   const floorCabs = wallCabinets
-    .filter((c) => c.type !== 'wall')
+    .filter((c) => !isElevatedWallUnit(c))
     .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
 
   const upperCabs = wallCabinets
-    .filter((c) => c.type === 'wall')
+    .filter((c) => isElevatedWallUnit(c))
     .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
 
   // 1. Pack Floor & Tall Cabinets flush left-to-right
@@ -275,11 +325,13 @@ export function optimizeWallRun(
     );
   }
 
-  // 2. Pack Wall (Upper) Cabinets into NON-COLLIDING corridors (skipping tall/appliance cabinets!)
-  const tallBlockers = updatedFloor
-    .filter((c) => c.height > DEFAULT_WALL_CABINET_ELEVATION_MM - 50)
-    .map(getCabinetLocalBox)
-    .sort((a, b) => a.minX - b.minX);
+  // 2. Pack Wall (Upper) Cabinets & Floating Shelves into NON-COLLIDING corridors (skipping tall cabinets AND windows!)
+  const tallBlockers = [
+    ...updatedFloor
+      .filter((c) => c.height > DEFAULT_WALL_CABINET_ELEVATION_MM - 50)
+      .map(getCabinetLocalBox),
+    ...(wall.windows ?? []).map((w) => getWindowOuterBox(w, wall.id)),
+  ].sort((a, b) => a.minX - b.minX);
 
   const updatedUppers: Cabinet[] = [];
   let upperCursor = 0;
@@ -327,7 +379,8 @@ export function optimizeWallRun(
   }
 
   const allUpdated = [...updatedFloor, ...updatedUppers];
-  const collisions = detectWallCollisions(allUpdated);
+  const winMap = wall.windows?.length ? new Map([[wall.id, wall.windows]]) : undefined;
+  const collisions = detectWallCollisions(allUpdated, winMap);
 
   return {
     updatedCabinets: allUpdated,
@@ -365,6 +418,7 @@ export function calculateDragDropX(
   peersOnWall: Cabinet[],
   wallLengthMm: number,
   snapThresholdMm = 45,
+  wallWindows: RoomWindow[] = [],
 ): DragDropResult {
   const totalW = getCabinetTotalWidthMm(cabinet);
   const cabBox = getCabinetLocalBox(cabinet);
@@ -376,12 +430,13 @@ export function calculateDragDropX(
     cab: p,
     box: getCabinetLocalBox(p),
   }));
+  const windowBoxes = wallWindows.map((w) => getWindowOuterBox(w, cabinet.wallId ?? 'unassigned'));
 
   // 1. Check if dragged squarely over the center zone of a same-tier peer -> clean Swap!
-  const isWallType = cabinet.type === 'wall';
+  const isWallType = isElevatedWallUnit(cabinet);
   const rawCenterX = rawTargetX + totalW / 2;
   for (const { cab: peer, box } of otherBoxes) {
-    const peerIsWall = peer.type === 'wall';
+    const peerIsWall = isElevatedWallUnit(peer);
     if (peerIsWall !== isWallType) continue;
     const margin = Math.min(80, (box.maxX - box.minX) * 0.22);
     if (rawCenterX >= box.minX + margin && rawCenterX <= box.maxX - margin) {
@@ -395,14 +450,18 @@ export function calculateDragDropX(
     }
   }
 
-  // 2. Collect peers whose vertical span overlaps this cabinet (blocks X movement)
-  const blockingBoxes = otherBoxes
-    .filter(
-      ({ box }) =>
-        box.minY < cabBox.maxY - 0.5 && box.maxY > cabBox.minY + 0.5,
-    )
-    .map(({ box }) => box)
-    .sort((a, b) => a.minX - b.minX);
+  // 2. Collect peers & windows whose vertical span overlaps this cabinet (blocks X movement)
+  const blockingBoxes = [
+    ...otherBoxes
+      .filter(
+        ({ box }) =>
+          box.minY < cabBox.maxY - 0.5 && box.maxY > cabBox.minY + 0.5,
+      )
+      .map(({ box }) => box),
+    ...windowBoxes.filter(
+      (wBox) => wBox.minY < cabBox.maxY - 0.5 && wBox.maxY > cabBox.minY + 0.5,
+    ),
+  ].sort((a, b) => a.minX - b.minX);
 
   // Merge overlapping blocker intervals along X
   const mergedBlockers: { minX: number; maxX: number; leftLabel: string; rightLabel: string }[] = [];
@@ -483,6 +542,12 @@ export function calculateDragDropX(
     }
   }
 
+  // Also snap cleanly to left/right trim casing edges of any window on this wall!
+  for (const wBox of windowBoxes) {
+    snapPoints.push({ x: roundMm(wBox.maxX), label: `Flush right of ${wBox.label} trim` });
+    snapPoints.push({ x: roundMm(wBox.minX - totalW), label: `Flush left of ${wBox.label} trim` });
+  }
+
   const gapValidMin = chosenGap.minX;
   const gapValidMax = roundMm(chosenGap.maxX - totalW);
 
@@ -522,8 +587,8 @@ export function analyzeRoomWalls(
 
   return room.walls.map((wall) => {
     const onWall = cabinets.filter((c) => c.wallId === wall.id);
-    const floorCabs = onWall.filter((c) => c.type !== 'wall');
-    const upperCabs = onWall.filter((c) => c.type === 'wall');
+    const floorCabs = onWall.filter((c) => !isElevatedWallUnit(c));
+    const upperCabs = onWall.filter((c) => isElevatedWallUnit(c));
 
     const floorUsedMm = roundMm(
       floorCabs.reduce((s, c) => s + getCabinetTotalWidthMm(c), 0),
@@ -532,6 +597,7 @@ export function analyzeRoomWalls(
       upperCabs.reduce((s, c) => s + getCabinetTotalWidthMm(c), 0),
     );
     const backsplashMarginMm = wall.hasLedgestoneBacksplash ? specs.backsplashAllowance : 0;
+    const winMap = wall.windows?.length ? new Map([[wall.id, wall.windows]]) : undefined;
 
     return {
       wall,
@@ -540,7 +606,7 @@ export function analyzeRoomWalls(
       floorRemainingMm: roundMm(wall.lengthMm - floorUsedMm),
       upperRemainingMm: roundMm(wall.lengthMm - backsplashMarginMm - upperUsedMm),
       backsplashMarginMm,
-      collisions: detectWallCollisions(onWall),
+      collisions: detectWallCollisions(onWall, winMap),
     };
   });
 }

@@ -68,7 +68,7 @@ export function analyzeRoomTrimAndEnds(
     const boxes = onWall.map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
 
     for (const { cab, box } of boxes) {
-      if (cab.type === 'undercounter_appliance_opening') continue;
+      if (cab.type === 'undercounter_appliance_opening' || cab.type === 'floating_shelf') continue;
 
       const isWallUpper = cab.type === 'wall';
       if (isWallUpper) {

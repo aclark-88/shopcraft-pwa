@@ -9,7 +9,62 @@ export type CabinetType =
   | 'induction_cooktop_base'
   | 'appliance_cabinet'
   | 'island_feeding_niche'
-  | 'undercounter_appliance_opening';
+  | 'undercounter_appliance_opening'
+  | 'floating_shelf';
+
+export type FloatingShelfConstruction = 'torsion_box' | 'solid_slab';
+export type FloatingShelfBracket = 'hidden_steel_rods' | 'hovr_cleat' | 'french_cleat';
+export type ShelfLedZone = 'none' | 'under_front_task' | 'under_back_wash' | 'top_and_under';
+
+export interface FloatingShelfConfig {
+  construction: FloatingShelfConstruction;
+  bracketType: FloatingShelfBracket;
+  /** Visible architectural slab thickness (default 50mm / ~2") */
+  shelfThicknessMm: number;
+  /** Integrated recessed LED groove option */
+  lightingZone: ShelfLedZone;
+  /** Groove setback in mm from front (for task) or back wall (for wall wash) */
+  grooveSetbackMm?: number;
+}
+
+export type UnderCabinetLedMode = 'none' | 'front_task' | 'back_wash';
+export type InteriorBacklitMode =
+  | 'none'
+  | 'rear_vertical_pair'
+  | 'front_vertical_pair'
+  | 'top_rear_wash';
+
+export interface CabinetLightingConfig {
+  /** Under-cabinet recessed LED channel routed into bottom panel of uppers */
+  underCabinet?: UnderCabinetLedMode;
+  /** Backlit interior channels for display / glass-door / bar cabinets */
+  interiorBacklit?: InteriorBacklitMode;
+  /** Swap solid 1/4" Shaker center panel for clear tempered glass insert (great for backlit uppers!) */
+  glassDoorInsert?: boolean;
+  /** Recessed/tucked accent LED strip under base/island toe-kick overhang */
+  toeKickAccent?: boolean;
+  /** Optional custom setback override in mm */
+  grooveSetbackOverrideMm?: number;
+}
+
+export type WindowStyle = 'picture' | 'double_hung' | 'casement_pair';
+
+export interface RoomWindow {
+  id: string;
+  label: string;
+  name: string;
+  /** Distance from left edge of wall to left rough opening / window frame (mm) */
+  xMm: number;
+  /** Window frame width (mm) */
+  widthMm: number;
+  /** Window frame height (mm) */
+  heightMm: number;
+  /** Distance from finished floor to bottom of window frame / sill (mm) */
+  sillElevationMm: number;
+  /** Exterior casing/trim width around left, right, and top edges (mm, default 89mm / 3.5") */
+  casingWidthMm: number;
+  style: WindowStyle;
+}
 
 export type JoineryMethod = 'screw_staple' | 'domino' | 'zeta_p2';
 
@@ -174,6 +229,8 @@ export interface Cabinet {
   feedingNicheConfig?: FeedingNicheConfig;
   undercounterConfig?: UndercounterApplianceConfig;
   customConfig?: CustomCabinetConfig;
+  floatingShelfConfig?: FloatingShelfConfig;
+  lightingConfig?: CabinetLightingConfig;
   notes?: string;
 }
 
@@ -184,6 +241,8 @@ export interface RoomWall {
   hasLedgestoneBacksplash?: boolean;
   /** Perpendicular alleyway/walkway clearance (mm) between perimeter base fronts and an island run */
   islandAisleMm?: number;
+  /** Architectural windows mounted on this wall (checked for collisions against uppers & shelves) */
+  windows?: RoomWindow[];
 }
 
 export interface Room {
@@ -375,6 +434,8 @@ export interface ValidationIssue {
     | 'MISSING_WALL_FILLER'
     | 'WALL_RUN_EXCEEDED'
     | 'CABINET_COLLISION'
+    | 'WINDOW_COLLISION'
+    | 'LED_GROOVE_TOO_DEEP'
     | 'NARROW_DRAWER_BOX';
   cabinetId?: string;
   cabinetLabel?: string;

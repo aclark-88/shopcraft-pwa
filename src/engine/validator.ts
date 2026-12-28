@@ -1,7 +1,7 @@
 import type { CabinetBuildResult, Room, ValidationIssue } from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
 import { roundMm } from '../utils/units';
-import { detectWallCollisions } from './layoutEngine';
+import { detectWallCollisions, isElevatedWallUnit } from './layoutEngine';
 
 /**
  * Runs room-level validation (wall run lengths, ledgestone walls, 3D collisions) and aggregates all cabinet issues.
@@ -20,22 +20,28 @@ export function validateRoomBuild(
   // Check wall run lengths and 3D physical collisions per wall
   for (const wall of room.walls) {
     const onWall = results.filter((r) => r.cabinet.wallId === wall.id);
-    const collisions = detectWallCollisions(onWall.map((r) => r.cabinet));
+    const winMap = wall.windows?.length ? new Map([[wall.id, wall.windows]]) : undefined;
+    const collisions = detectWallCollisions(
+      onWall.map((r) => r.cabinet),
+      winMap,
+    );
     for (const col of collisions) {
+      const isWinCol = col.cabinetBLabel.includes('(Window)');
       issues.push({
         id: `collision-${col.cabinetAId}-${col.cabinetBId}`,
         severity: 'error',
-        code: 'CABINET_COLLISION',
+        code: isWinCol ? 'WINDOW_COLLISION' : 'CABINET_COLLISION',
         cabinetId: col.cabinetAId,
         cabinetLabel: col.cabinetALabel,
         message: `${wall.name}: ${col.message}`,
-        suggestion:
-          'Move one of the cabinets along the wall or run "Optimize Wall & Fillers" in the 3D Model tab.',
+        suggestion: isWinCol
+          ? 'Slide the cabinet/shelf clear of the window trim casing or run "Optimize Wall & Fillers".'
+          : 'Move one of the cabinets along the wall or run "Optimize Wall & Fillers" in the 3D Model tab.',
       });
     }
 
-    const floorRun = onWall.filter((r) => r.cabinet.type !== 'wall');
-    const upperRun = onWall.filter((r) => r.cabinet.type === 'wall');
+    const floorRun = onWall.filter((r) => !isElevatedWallUnit(r.cabinet));
+    const upperRun = onWall.filter((r) => isElevatedWallUnit(r.cabinet));
 
     const computeRunWidth = (items: CabinetBuildResult[]) =>
       roundMm(

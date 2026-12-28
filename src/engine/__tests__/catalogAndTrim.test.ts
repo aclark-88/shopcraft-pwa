@@ -11,7 +11,10 @@ import {
   buildCabinetFromAppliance,
   parseApplianceOfflineFallback,
 } from '../applianceService';
+import { calculateProjectLightingBom, getCabinetLedGrooves } from '../lightingEngine';
+import { calculateDragDropX, detectWallCollisions } from '../layoutEngine';
 import { analyzeRoomTrimAndEnds } from '../trimAdvisor';
+import type { Cabinet } from '../../types/cabinet';
 
 describe('Standard Kitchen Cabinet Library & Auto-Math Customizer', () => {
   it('auto-switches between 1 door (<=24") and 2 doors (>24") and computes Blum boxes', () => {
@@ -197,5 +200,125 @@ describe('Panel-Ready Appliances, Home Depot/Lowes URL Parser & Door Style Modes
     expect(parsed.category).toBe('dishwasher');
     expect(parsed.overallWidthMm).toBe(610); // 24"
     expect(parsed.panelReadyCapable).toBe(true);
+  });
+
+  it('builds torsion-box floating shelves with stopped recessed LED groove notes & BOM', () => {
+    const shelf: Cabinet = {
+      id: 'fs-1',
+      roomId: 'room-1',
+      wallId: 'w1',
+      label: 'FS1',
+      name: 'Stone Wash Shelf',
+      type: 'floating_shelf',
+      width: 1219,
+      height: 50,
+      depth: 305,
+      position: { x: 200, y: 1473, z: 0, rotationY: 0 },
+      doorConfig: { count: 0 },
+      drawerStack: [],
+      shelfCount: 0,
+      joineryMethod: 'screw_staple',
+      floatingShelfConfig: {
+        construction: 'torsion_box',
+        bracketType: 'hidden_steel_rods',
+        shelfThicknessMm: 50,
+        lightingZone: 'under_back_wash',
+      },
+    };
+
+    const res = buildCabinet(shelf, DEFAULT_SHOP_SPECS);
+    expect(res.parts.some((p) => p.name.includes('Top & Bottom Skins'))).toBe(true);
+    expect(res.parts.some((p) => p.name.includes('Solid Hardwood Front Face Band'))).toBe(true);
+    const skins = res.parts.find((p) => p.id.endsWith('-fs-skins'));
+    expect(skins?.millingNotes.some((n) => n.includes('LED Groove'))).toBe(true);
+
+    const grooves = getCabinetLedGrooves(shelf, DEFAULT_SHOP_SPECS);
+    expect(grooves).toHaveLength(1);
+    expect(grooves[0].grooveType).toBe('stopped_dado');
+    expect(grooves[0].lengthMm).toBe(1169); // 1219 - 50mm stops
+  });
+
+  it('trims backlit cabinet shelves by 20mm and omits wood center panel on glass doors', () => {
+    const wallPreset = CABINET_CATALOG.find((p) => p.category === 'wall')!;
+    const standardUpper = buildCabinetFromCatalog({
+      preset: wallPreset,
+      roomId: 'room-1',
+      wallId: 'w1',
+      label: 'W1',
+      widthMm: 762,
+      heightMm: 928,
+      depthMm: 330,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    const litGlassUpper: Cabinet = {
+      ...standardUpper,
+      id: 'w-lit',
+      lightingConfig: {
+        underCabinet: 'front_task',
+        interiorBacklit: 'rear_vertical_pair',
+        glassDoorInsert: true,
+      },
+    };
+
+    const stdRes = buildCabinet(standardUpper, DEFAULT_SHOP_SPECS);
+    const litRes = buildCabinet(litGlassUpper, DEFAULT_SHOP_SPECS);
+
+    const stdShelf = stdRes.parts.find((p) => p.id.endsWith('-adjustable-shelves'));
+    const litShelf = litRes.parts.find((p) => p.id.endsWith('-adjustable-shelves'));
+    expect(stdShelf && litShelf).toBeTruthy();
+    expect(litShelf!.width).toBe(stdShelf!.width - 20); // -20mm backlit light-wash gap
+
+    // Glass display door omits 1/4" wood center panel cut part
+    expect(litRes.parts.some((p) => p.name.includes('Center Panel'))).toBe(false);
+    expect(
+      litRes.parts.some((p) => p.millingNotes.some((n) => n.includes('glass rabbet'))),
+    ).toBe(true);
+
+    // Project lighting BOM aggregates both under-cabinet + dual vertical backlit runs
+    const bom = calculateProjectLightingBom([litGlassUpper], DEFAULT_SHOP_SPECS);
+    expect(bom.grooves).toHaveLength(2);
+    expect(bom.totalWatts).toBeGreaterThan(15);
+    expect(bom.recommendedDriverCount).toBe(1);
+  });
+
+  it('detects window casing collisions and snaps dragged upper cabinets clear of windows', () => {
+    const win = {
+      id: 'win-1',
+      label: 'WIN1',
+      name: 'Sink Window',
+      xMm: 1000,
+      widthMm: 1219,
+      heightMm: 1219,
+      sillElevationMm: 1067,
+      casingWidthMm: 89,
+      style: 'casement_pair' as const,
+    };
+    const wallPreset = CABINET_CATALOG.find((p) => p.category === 'wall')!;
+    const upper = buildCabinetFromCatalog({
+      preset: wallPreset,
+      roomId: 'room-1',
+      wallId: 'w1',
+      label: 'W1',
+      widthMm: 762,
+      heightMm: 928,
+      depthMm: 330,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    // Place upper overlapping window opening (X=1100, Y=1372)
+    upper.position.x = 1100;
+    const cols = detectWallCollisions([upper], new Map([['w1', [win]]]));
+    expect(cols).toHaveLength(1);
+    expect(cols[0].cabinetBLabel).toContain('WIN1');
+
+    // Drag-drop auto-snaps cleanly outside window casing
+    const drop = calculateDragDropX(upper, 1100, [], 3600, 45, [win]);
+    expect(
+      drop.x + upper.width <= win.xMm - win.casingWidthMm + 0.5 ||
+        drop.x >= win.xMm + win.widthMm + win.casingWidthMm - 0.5,
+    ).toBe(true);
   });
 });

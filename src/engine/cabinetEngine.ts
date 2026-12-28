@@ -18,6 +18,7 @@ import {
   calculateShakerFront,
   calculateSystemHoleLayout,
 } from './math';
+import { getCabinetLedGrooves } from './lightingEngine';
 
 const NO_EDGE: EdgeBandingSides = {
   length1: false,
@@ -65,9 +66,12 @@ function appendShakerParts(
   calc: ShakerFrontCalculation,
   specs: ShopSpecs,
   quantity: number,
+  options?: { isGlassInsert?: boolean },
 ): void {
-  // Flat Panel Slab door style -> emit 1-piece edge-banded slab front instead of 5-piece stiles/rails
-  if (specs.doorStyle === 'flat_panel') {
+  const isGlass = Boolean(options?.isGlassInsert);
+
+  // Flat Panel Slab door style -> emit 1-piece edge-banded slab front (unless glass frame door requested!)
+  if (specs.doorStyle === 'flat_panel' && !isGlass) {
     parts.push(
       makePart({
         id: `${cabinet.id}-${calc.id}-stiles`,
@@ -102,8 +106,12 @@ function appendShakerParts(
       : specs.doorStyle === 'inset'
         ? 'Flush Inset style: fit flush inside surrounding frame with uniform reveal'
         : null;
-  const stileGrooveNote = `Router table groove bit: ${specs.shakerPanelThickness}mm W × ${specs.shakerGrooveDepth}mm D full-length inside edge`;
-  const railTenonNote = `Router table tenon & groove bits: ${specs.shakerPanelThickness}mm groove + ${specs.shakerGrooveDepth}mm stub tenon on both ends (cut length includes +${roundMm(2 * specs.shakerGrooveDepth)}mm for tenons)`;
+  const stileGrooveNote = isGlass
+    ? `Router table rabbet bit (back side): 9.5mm W × 9.5mm D glass rabbet + clear silicone retainer strip (tempered glass insert: ${Math.max(0, calc.centerPanelWidth)} × ${Math.max(0, calc.centerPanelHeight)}mm)`
+    : `Router table groove bit: ${specs.shakerPanelThickness}mm W × ${specs.shakerGrooveDepth}mm D full-length inside edge`;
+  const railTenonNote = isGlass
+    ? `Router table glass-frame tenon & rabbet: ${specs.shakerGrooveDepth}mm stub tenon on both ends + 9.5mm back glass rabbet (open frame for backlit display)`
+    : `Router table tenon & groove bits: ${specs.shakerPanelThickness}mm groove + ${specs.shakerGrooveDepth}mm stub tenon on both ends (cut length includes +${roundMm(2 * specs.shakerGrooveDepth)}mm for tenons)`;
   const narrowNote = calc.usedNarrowRail
     ? `Shallow drawer narrow rail (${calc.railWidth}mm)`
     : `Standard Shaker rail (${calc.railWidth}mm)`;
@@ -146,26 +154,28 @@ function appendShakerParts(
     }),
   );
 
-  parts.push(
-    makePart({
-      id: `${cabinet.id}-${calc.id}-panel`,
-      cabinetId: cabinet.id,
-      cabinetLabel: cabinet.label,
-      name: `${calc.label} — Center Panel`,
-      category: 'shaker_front',
-      materialGroup: 'shaker_panel',
-      materialLabel: `Shaker Center Panel (${specs.shakerPanelThickness}mm)`,
-      length: Math.max(0, calc.centerPanelHeight),
-      width: Math.max(0, calc.centerPanelWidth),
-      thickness: calc.panelThickness,
-      quantity,
-      grainLocked: true,
-      millingNotes: [
-        `Floats in ${specs.shakerGrooveDepth}mm router-table groove (${specs.shakerPanelClearance}mm total / ${roundMm(specs.shakerPanelClearance / 2)}mm per side clearance)`,
-      ],
-      finishTags: [],
-    }),
-  );
+  if (!isGlass) {
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-${calc.id}-panel`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: `${calc.label} — Center Panel`,
+        category: 'shaker_front',
+        materialGroup: 'shaker_panel',
+        materialLabel: `Shaker Center Panel (${specs.shakerPanelThickness}mm)`,
+        length: Math.max(0, calc.centerPanelHeight),
+        width: Math.max(0, calc.centerPanelWidth),
+        thickness: calc.panelThickness,
+        quantity,
+        grainLocked: true,
+        millingNotes: [
+          `Floats in ${specs.shakerGrooveDepth}mm router-table groove (${specs.shakerPanelClearance}mm total / ${roundMm(specs.shakerPanelClearance / 2)}mm per side clearance)`,
+        ],
+        finishTags: [],
+      }),
+    );
+  }
 }
 
 function appendBlumDrawerBoxParts(
@@ -710,6 +720,193 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     };
   }
 
+  // --- Floating Shelf (Torsion Box or Solid Slab + Hidden Brackets + Integrated LED Groove) ---
+  if (cabinet.type === 'floating_shelf') {
+    const fCfg = cabinet.floatingShelfConfig ?? {
+      construction: 'torsion_box',
+      bracketType: 'hidden_steel_rods',
+      shelfThicknessMm: cabinet.height || 50,
+      lightingZone: 'none',
+    };
+    const slabH = roundMm(Math.max(32, fCfg.shelfThicknessMm || cabinet.height || 50));
+    const shelfGrooves = getCabinetLedGrooves(cabinet, specs);
+    const ledNotes = shelfGrooves.map(
+      (g) => `LED Groove (${g.zoneLabel}): ${g.shopMethod} · Setback ${g.setbackMm}mm ${g.setbackReference} · ${g.wireExitCallout}`,
+    );
+    const rodCount = Math.max(2, Math.ceil(cabinet.width / 406) + 1);
+    const bracketNote =
+      fCfg.bracketType === 'hovr_cleat'
+        ? `Hovr interlocking aluminum bracket (${roundMm(Math.max(200, cabinet.width - 100))}mm bar lagged into studs)`
+        : fCfg.bracketType === 'french_cleat'
+          ? `3/4" ply 45° French cleat recessed inside rear shelf cavity`
+          : `${rodCount} × 1/2" heavy-duty hidden steel floating shelf rods lagged into wall studs`;
+
+    if (fCfg.construction === 'torsion_box') {
+      const skinT = roundMm(Math.min(12.7, Math.max(6, specs.drawerBoxThickness)));
+      const coreH = roundMm(Math.max(18, slabH - 2 * skinT));
+      const ribCount = Math.max(3, Math.ceil(cabinet.width / 305) + 1);
+      const wrapT = specs.shakerThickness;
+      const skinDepth = roundMm(Math.max(80, cabinet.depth - wrapT));
+      const ribDepth = roundMm(Math.max(40, skinDepth - T));
+
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-fs-skins`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Floating Shelf Top & Bottom Skins',
+          category: 'carcass',
+          materialGroup: 'drawer_box_maple',
+          materialLabel: `1/2" Veneer Ply / Skin (${skinT}mm)`,
+          length: cabinet.width,
+          width: skinDepth,
+          thickness: skinT,
+          quantity: 2,
+          grainLocked: true,
+          millingNotes: [
+            `Torsion-box floating shelf (${slabH}mm total thickness) — glue & 18ga pin to internal ribs`,
+            ...ledNotes,
+          ],
+          finishTags: ['Finished Exposed Shelf'],
+        }),
+      );
+
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-fs-cleat`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Internal Wall Mounting Ledger / Cleat',
+          category: 'carcass',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${T}mm)`,
+          length: roundMm(Math.max(100, cabinet.width - 2 * wrapT)),
+          width: coreH,
+          thickness: T,
+          quantity: 1,
+          grainLocked: false,
+          millingNotes: [bracketNote],
+          finishTags: [],
+        }),
+      );
+
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-fs-ribs`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Internal Torsion-Box Support Ribs',
+          category: 'carcass',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${T}mm)`,
+          length: ribDepth,
+          width: coreH,
+          thickness: T,
+          quantity: ribCount,
+          grainLocked: false,
+          millingNotes: [
+            `Space evenly (~300mm OC); keep hollow bay open for 18/2 LED wire routing`,
+          ],
+          finishTags: [],
+        }),
+      );
+
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-fs-front-wrap`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Solid Hardwood Front Face Band',
+          category: 'filler_panel',
+          materialGroup: 'shaker_frame_hardwood',
+          materialLabel: `Solid Hardwood Wrap (${wrapT}mm)`,
+          length: cabinet.width,
+          width: slabH,
+          thickness: wrapT,
+          quantity: 1,
+          grainLocked: true,
+          millingNotes: [
+            `45° miter or flush-trim onto front of torsion box (covers skin seams completely)`,
+          ],
+          finishTags: ['Finished Exposed Shelf'],
+        }),
+      );
+
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-fs-end-caps`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: 'Solid Hardwood End Caps (Left & Right)',
+          category: 'filler_panel',
+          materialGroup: 'shaker_frame_hardwood',
+          materialLabel: `Solid Hardwood Wrap (${wrapT}mm)`,
+          length: cabinet.depth,
+          width: slabH,
+          thickness: wrapT,
+          quantity: 2,
+          grainLocked: true,
+          millingNotes: ['Miter to front face band for seamless solid-beam look'],
+          finishTags: ['Finished Exposed Shelf'],
+        }),
+      );
+    } else {
+      // Thick solid hardwood slab floating shelf
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-fs-solid-slab`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: `Solid Hardwood Floating Shelf Slab (${slabH}mm Thick)`,
+          category: 'filler_panel',
+          materialGroup: 'shaker_frame_hardwood',
+          materialLabel: `Thick Solid Hardwood (${slabH}mm)`,
+          length: cabinet.width,
+          width: cabinet.depth,
+          thickness: slabH,
+          quantity: 1,
+          grainLocked: true,
+          millingNotes: [
+            `Edge-glued 8/4 hardwood plank planed to ${slabH}mm finished thickness`,
+            bracketNote,
+            ...ledNotes,
+          ],
+          finishTags: ['Finished Exposed Shelf'],
+        }),
+      );
+    }
+
+    const totalEdgeBandingLinearMm = roundMm(
+      parts.reduce((sum, p) => sum + p.edgeBandingLinearMm * p.quantity, 0),
+    );
+
+    return {
+      cabinet,
+      hasCarcassBox: false,
+      boxHeight: slabH,
+      openingWidth: cabinet.width,
+      interiorHeight: slabH,
+      interiorDepth: cabinet.depth,
+      calculatedDoorOverlay: 0,
+      hingeOverlayExceeded: false,
+      parts,
+      drawers: [],
+      shakerFronts: [],
+      systemHoles: null,
+      hardware: {
+        hingesCount: 0,
+        hingePlatesCount: 0,
+        blumSlidesByLength: slidesByLength,
+        blumSlideSeries: specs.blumSlideSeries,
+        shelfPinsCount: 0,
+        estimatedJoineryConnectors: fCfg.construction === 'torsion_box' ? 12 : 4,
+        joineryMethod: cabinet.joineryMethod,
+        totalEdgeBandingLinearMm,
+      },
+      issues,
+    };
+  }
+
   // --- Standard & Specialized Carcass Cabinets ---
   const isWall = cabinet.type === 'wall';
   const hasToeKick = !isWall;
@@ -754,6 +951,32 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   }
   if (cabinet.customConfig?.customGeometryNotes) {
     sideMillingNotes.push(cabinet.customConfig.customGeometryNotes);
+  }
+
+  // Custom Recessed LED Lighting Groove Notes & Structural Depth Safety Check
+  const cabLedGrooves = getCabinetLedGrooves(cabinet, specs);
+  if (
+    cabLedGrooves.length > 0 &&
+    specs.ledChannelProfile !== 'corner_45' &&
+    (specs.ledGrooveDepthMm ?? 8.5) > T * 0.52
+  ) {
+    issues.push({
+      id: `${cabinet.id}-led-groove-depth`,
+      severity: 'warning',
+      code: 'LED_GROOVE_TOO_DEEP',
+      cabinetId: cabinet.id,
+      cabinetLabel: cabinet.label,
+      message: `Recessed LED groove depth (${specs.ledGrooveDepthMm}mm) exceeds 50% of ${T}mm carcass ply thickness.`,
+      suggestion: 'Keep recessed LED dado depth <= 9mm on 3/4" ply (or switch to slim 12.5×7.5mm channel).',
+    });
+  }
+  const sideLedGrooves = cabLedGrooves.filter((g) => g.targetPart.includes('Sides'));
+  const bottomLedGrooves = cabLedGrooves.filter((g) => g.targetPart.includes('Bottom Deck'));
+  const topLedGrooves = cabLedGrooves.filter((g) => g.targetPart.includes('Top Deck'));
+  for (const g of sideLedGrooves) {
+    sideMillingNotes.push(
+      `LED Groove (${g.zoneLabel}): ${g.shopMethod} · ${g.wireExitCallout}`,
+    );
   }
 
   const isMoistureNiche =
@@ -834,6 +1057,11 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       `Track-saw taper rip from ${geom.leftDepthMm}mm (left) to ${geom.rightDepthMm}mm (right) at ${geom.frontAngleDeg}° (${geom.frontFaceWidthMm}mm angled front)`,
     );
   }
+  for (const g of bottomLedGrooves) {
+    deckAngleNotes.push(
+      `LED Groove (${g.zoneLabel}): ${g.shopMethod} · ${g.wireExitCallout}`,
+    );
+  }
 
   parts.push(
     makePart({
@@ -880,7 +1108,12 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         quantity: 1,
         grainLocked: false,
         edgeBanding: { length1: true, length2: false, width1: false, width2: false },
-        millingNotes: [`Butt-joint between sides (${joineryLabel})`],
+        millingNotes: [
+          `Butt-joint between sides (${joineryLabel})`,
+          ...topLedGrooves.map(
+            (g) => `LED Groove (${g.zoneLabel}): ${g.shopMethod} · ${g.wireExitCallout}`,
+          ),
+        ],
         finishTags: [],
       }),
     );
@@ -1224,16 +1457,22 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     joineryJoints += 2;
   }
 
-  // Adjustable Shelves (32mm shelf pin holes)
+  // Adjustable Shelves (32mm shelf pin holes — auto-trimmed −20mm deep when rear backlit LED channels are active!)
   if (cabinet.shelfCount > 0) {
+    const hasRearBacklit =
+      cabinet.lightingConfig?.interiorBacklit === 'rear_vertical_pair' ||
+      cabinet.lightingConfig?.interiorBacklit === 'top_rear_wash';
+    const backlitGapMm = hasRearBacklit ? 20 : 0;
     const shelfWidth = roundMm(Math.max(0, openingWidth - 2));
-    const shelfDepth = roundMm(Math.max(100, interiorDepth - 20));
+    const shelfDepth = roundMm(Math.max(100, interiorDepth - 20 - backlitGapMm));
     parts.push(
       makePart({
         id: `${cabinet.id}-adjustable-shelves`,
         cabinetId: cabinet.id,
         cabinetLabel: cabinet.label,
-        name: 'Adjustable Shelves',
+        name: hasRearBacklit
+          ? 'Adjustable Shelves (Backlit Rear Light-Gap Setback)'
+          : 'Adjustable Shelves',
         category: 'carcass',
         materialGroup: 'carcass_ply',
         materialLabel: `3/4" Carcass Ply (${T}mm)`,
@@ -1243,7 +1482,12 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         quantity: cabinet.shelfCount,
         grainLocked: false,
         edgeBanding: { length1: true, length2: false, width1: false, width2: false },
-        millingNotes: ['2mm width clearance for 5mm shelf pins; 20mm front setback'],
+        millingNotes: hasRearBacklit
+          ? [
+              '2mm width clearance for 5mm shelf pins; 20mm front setback',
+              `Backlit light-wash gap: trimmed −${backlitGapMm}mm at rear edge so vertical/top LED light washes past every shelf`,
+            ]
+          : ['2mm width clearance for 5mm shelf pins; 20mm front setback'],
         finishTags: [],
       }),
     );
@@ -1414,16 +1658,25 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       doorHeight = roundMm(remainingHeight - specs.revealGap);
     }
 
+    const isGlassDoor = Boolean(cabinet.lightingConfig?.glassDoorInsert);
     const doorFront = calculateShakerFront({
       id: 'doors',
-      label: doorCount === 2 ? 'Shaker Door Pair' : 'Shaker Door',
+      label: isGlassDoor
+        ? doorCount === 2
+          ? 'Glass-Frame Shaker Door Pair'
+          : 'Glass-Frame Shaker Door'
+        : doorCount === 2
+          ? 'Shaker Door Pair'
+          : 'Shaker Door',
       kind: 'door',
       frontWidth: doorWidth,
       frontHeight: doorHeight,
       specs,
     });
     shakerFronts.push(doorFront);
-    appendShakerParts(parts, cabinet, doorFront, specs, doorCount);
+    appendShakerParts(parts, cabinet, doorFront, specs, doorCount, {
+      isGlassInsert: isGlassDoor,
+    });
 
     hingesCount += doorCount * hingesPerDoor(doorHeight);
 

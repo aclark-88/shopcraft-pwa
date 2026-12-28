@@ -10,6 +10,7 @@ import {
   type WoodSpecies,
 } from '../types/specs';
 import { getCustomGeometryMetrics } from '../engine/cabinetEngine';
+import { getLedColorHex } from '../engine/lightingEngine';
 
 const woodTextureCache = new Map<string, THREE.CanvasTexture>();
 
@@ -237,6 +238,7 @@ interface ShakerPanel3DProps {
   doorStyle?: DoorStyle;
   woodMap?: THREE.Texture | null;
   roughness?: number;
+  glassInsert?: boolean;
   selectedPartId: string | null;
   onSelect: (e: ThreeEvent<MouseEvent>) => void;
 }
@@ -264,13 +266,14 @@ function ShakerPanel3D({
   doorStyle = 'shaker',
   woodMap = null,
   roughness = 0.65,
+  glassInsert = false,
   selectedPartId,
   onSelect,
 }: ShakerPanel3DProps) {
   const isSel = selectedPartId === idPrefix;
 
-  // Modern Flat Slab Door / Drawer Front
-  if (doorStyle === 'flat_panel') {
+  // Modern Flat Slab Door / Drawer Front (unless Glass Display Insert is toggled on!)
+  if (doorStyle === 'flat_panel' && !glassInsert) {
     return (
       <BoxPart
         id={`${idPrefix}-slab`}
@@ -428,17 +431,33 @@ function ShakerPanel3D({
         selected={isSel}
         onClick={onSelect}
       />
-      {/* Recessed Center Panel */}
-      <BoxPart
-        id={`${idPrefix}-cp`}
-        pos={[centerX, centerY, doorZ - (thickness - panelThickness) / 4]}
-        size={[innerW + 2, innerH + 2, panelThickness]}
-        color={colorPanel}
-        map={woodMap}
-        roughness={roughness + 0.04}
-        selected={isSel}
-        onClick={onSelect}
-      />
+      {/* Recessed Center Panel (Wood/Painted OR Clear Tempered Glass Insert for Backlit Display!) */}
+      {glassInsert ? (
+        <mesh
+          position={[centerX * S, centerY * S, (doorZ - (thickness - panelThickness) / 4) * S]}
+          onClick={onSelect}
+        >
+          <boxGeometry args={[(innerW + 2) * S, (innerH + 2) * S, 4 * S]} />
+          <meshStandardMaterial
+            color="#dbeafe"
+            roughness={0.08}
+            metalness={0.18}
+            transparent
+            opacity={0.24}
+          />
+        </mesh>
+      ) : (
+        <BoxPart
+          id={`${idPrefix}-cp`}
+          pos={[centerX, centerY, doorZ - (thickness - panelThickness) / 4]}
+          size={[innerW + 2, innerH + 2, panelThickness]}
+          color={colorPanel}
+          map={woodMap}
+          roughness={roughness + 0.04}
+          selected={isSel}
+          onClick={onSelect}
+        />
+      )}
     </group>
   );
 }
@@ -574,17 +593,114 @@ export function Cabinet3DModel({
       });
     };
 
-  const isWall = cabinet.type === 'wall';
+  const isWall = cabinet.type === 'wall' || cabinet.type === 'floating_shelf';
   const baseElevationY = isWall
     ? cabinet.position?.y > 0
       ? cabinet.position.y
       : 1372
     : Math.max(0, cabinet.position?.y ?? 0);
 
+  const ledOn = specs.ledPreviewOn !== false && !clayMode;
+  const ledGlowHex = getLedColorHex(specs.ledColorTempK);
+  const grooveW = specs.ledChannelProfile === 'corner_45' ? 14 : (specs.ledGrooveWidthMm ?? 17.5);
+
   // Outer wall-aligned group: local origin (0, 0, 0) = left outer edge (incl. left filler) flush at back wall.
   // Inner carcass group shifts right by (leftFiller + W/2) and forward by (D/2) so all depths align flush to wall Z=0!
   const carcassCenterX = leftFiller + W / 2;
   const carcassCenterZ = D / 2;
+
+  // Architectural Floating Shelf (Torsion Box or Solid Wood Slab + Integrated Recessed LED Channel)
+  if (cabinet.type === 'floating_shelf') {
+    const fCfg = cabinet.floatingShelfConfig ?? {
+      construction: 'torsion_box',
+      bracketType: 'hidden_steel_rods',
+      shelfThicknessMm: H || 50,
+      lightingZone: 'none',
+    };
+    const slabH = Math.max(32, fCfg.shelfThicknessMm || H || 50);
+    const hasUnderLed = fCfg.lightingZone !== 'none';
+    const hasTopLed = fCfg.lightingZone === 'top_and_under';
+    const isBackWash = fCfg.lightingZone === 'under_back_wash';
+    const setback = fCfg.grooveSetbackMm ?? (isBackWash ? 22 : 55);
+    const ledLocalZ = isBackWash ? -D / 2 + setback : D / 2 - setback;
+    const stripLen = Math.max(80, W - 50);
+
+    return (
+      <group
+        position={[worldXMm * S, dragLiftY * S, worldZMm * S]}
+        rotation={[0, rotationY, 0]}
+        onPointerDown={handleGroupPointerDown}
+      >
+        <group position={[carcassCenterX * S, 0, carcassCenterZ * S]}>
+          {/* Main Thick Floating Shelf Slab */}
+          <BoxPart
+            id={fCfg.construction === 'torsion_box' ? `${cabinet.id}-fs-skins` : `${cabinet.id}-fs-solid-slab`}
+            pos={[0, baseElevationY + slabH / 2, 0]}
+            size={[W, slabH, D]}
+            color={shakerFrameColor}
+            map={frontWoodMap}
+            roughness={frontRoughness}
+            edgeColor={edgeTint}
+            selected={
+              selectedPartId === `${cabinet.id}-fs-skins` ||
+              selectedPartId === `${cabinet.id}-fs-solid-slab`
+            }
+            onClick={makeClick(
+              fCfg.construction === 'torsion_box'
+                ? `${cabinet.id}-fs-skins`
+                : `${cabinet.id}-fs-solid-slab`,
+              'Floating Shelf Slab',
+              W,
+              D,
+              slabH,
+            )}
+          />
+
+          {/* Recessed Aluminum LED Channel + Diffuser on Underside */}
+          {hasUnderLed && (
+            <group position={[0, (baseElevationY - 0.8) * S, ledLocalZ * S]}>
+              <mesh>
+                <boxGeometry args={[stripLen * S, 2.5 * S, grooveW * S]} />
+                <meshStandardMaterial
+                  color={ledOn ? ledGlowHex : '#cbd5e1'}
+                  emissive={ledOn ? ledGlowHex : '#000000'}
+                  emissiveIntensity={ledOn ? 2.4 : 0}
+                  roughness={0.25}
+                />
+              </mesh>
+              {ledOn && (
+                <mesh position={[0, -0.028, 0]}>
+                  <boxGeometry args={[(stripLen - 20) * S, 45 * S, (grooveW + 26) * S]} />
+                  <meshBasicMaterial color={ledGlowHex} transparent opacity={0.14} depthWrite={false} />
+                </mesh>
+              )}
+            </group>
+          )}
+
+          {/* Optional Top-Glow Recessed Channel */}
+          {hasTopLed && (
+            <group position={[0, (baseElevationY + slabH + 0.8) * S, (-D / 2 + 24) * S]}>
+              <mesh>
+                <boxGeometry args={[stripLen * S, 2.5 * S, grooveW * S]} />
+                <meshStandardMaterial
+                  color={ledOn ? ledGlowHex : '#cbd5e1'}
+                  emissive={ledOn ? ledGlowHex : '#000000'}
+                  emissiveIntensity={ledOn ? 2.2 : 0}
+                  roughness={0.25}
+                />
+              </mesh>
+              {ledOn && (
+                <mesh position={[0, 0.032, 0]}>
+                  <boxGeometry args={[(stripLen - 20) * S, 55 * S, (grooveW + 26) * S]} />
+                  <meshBasicMaterial color={ledGlowHex} transparent opacity={0.13} depthWrite={false} />
+                </mesh>
+              )}
+            </group>
+          )}
+        </group>
+      </group>
+    );
+  }
 
   // Zero-Carcass Appliance Opening (Dishwasher, Integrated Fridge, Wine Cooler, Slide-In Range — Stainless OR Panel-Ready!)
   if (!build.hasCarcassBox) {
@@ -1852,29 +1968,162 @@ export function Cabinet3DModel({
         />
       )}
 
-      {/* Adjustable Shelves */}
+      {/* Adjustable Shelves (trimmed −20mm at back when backlit rear channels are active!) */}
       {cabinet.shelfCount > 0 &&
         Array.from({ length: cabinet.shelfCount }).map((_, idx) => {
           const shelfSpacing = build.interiorHeight / (cabinet.shelfCount + 1);
           const shelfY = boxBottomY + T + shelfSpacing * (idx + 1);
+          const hasRearBacklit =
+            cabinet.lightingConfig?.interiorBacklit === 'rear_vertical_pair' ||
+            cabinet.lightingConfig?.interiorBacklit === 'top_rear_wash';
+          const shelfD = Math.max(100, build.interiorDepth - 20 - (hasRearBacklit ? 20 : 0));
           return (
             <BoxPart
               key={`shelf-${idx}`}
               id={`${cabinet.id}-adjustable-shelves`}
-              pos={[0, shelfY, -10 + ex * 0.45]}
-              size={[openingW - 2, T, Math.max(120, build.interiorDepth - 20)]}
+              pos={[0, shelfY, (hasRearBacklit ? 0 : -10) + ex * 0.45]}
+              size={[openingW - 2, T, shelfD]}
               color={plyColor}
               selected={selectedPartId === `${cabinet.id}-adjustable-shelves`}
               onClick={makeClick(
                 `${cabinet.id}-adjustable-shelves`,
                 'Adjustable Shelf',
                 openingW - 2,
-                build.interiorDepth - 20,
+                shelfD,
                 T,
               )}
             />
           );
         })}
+
+      {/* Custom Recessed LED Aluminum Channels & Backlit Interior / Under-Cabinet / Toe-Kick Glow */}
+      {cabinet.lightingConfig && (() => {
+        const lCfg = cabinet.lightingConfig;
+        const underMode = lCfg.underCabinet ?? 'none';
+        const backMode = lCfg.interiorBacklit ?? 'none';
+        const underSetback =
+          lCfg.grooveSetbackOverrideMm ?? (underMode === 'back_wash' ? 30 : 60);
+        const underZ =
+          underMode === 'back_wash' ? -D / 2 + backT + underSetback : D / 2 - underSetback;
+        const rearBackZ = -D / 2 + backT + (lCfg.grooveSetbackOverrideMm ?? 20);
+        const frontVertZ = D / 2 - (lCfg.grooveSetbackOverrideMm ?? 58);
+
+        return (
+          <group>
+            {/* Under-Cabinet Recessed LED Strip (Bottom Deck Underside) */}
+            {isWall && underMode !== 'none' && (
+              <group position={[0, (boxBottomY - 0.8) * S, underZ * S]}>
+                <mesh>
+                  <boxGeometry args={[(openingW - 8) * S, 2.5 * S, grooveW * S]} />
+                  <meshStandardMaterial
+                    color={ledOn ? ledGlowHex : '#cbd5e1'}
+                    emissive={ledOn ? ledGlowHex : '#000000'}
+                    emissiveIntensity={ledOn ? 2.5 : 0}
+                    roughness={0.25}
+                  />
+                </mesh>
+                {ledOn && (
+                  <mesh position={[0, -0.045, 0]}>
+                    <boxGeometry args={[(openingW - 20) * S, 85 * S, (grooveW + 32) * S]} />
+                    <meshBasicMaterial color={ledGlowHex} transparent opacity={0.14} depthWrite={false} />
+                  </mesh>
+                )}
+              </group>
+            )}
+
+            {/* Backlit Interior Dual Vertical Channels (Rear or Front inside left/right gables) */}
+            {(backMode === 'rear_vertical_pair' || backMode === 'front_vertical_pair') && (
+              <group>
+                {[-1, 1].map((sideDir) => (
+                  <mesh
+                    key={`led-v-${sideDir}`}
+                    position={[
+                      (sideDir * (W / 2 - T - 1.5)) * S,
+                      boxCenterY * S,
+                      (backMode === 'rear_vertical_pair' ? rearBackZ : frontVertZ) * S,
+                    ]}
+                  >
+                    <boxGeometry args={[3 * S, (build.interiorHeight - 10) * S, grooveW * S]} />
+                    <meshStandardMaterial
+                      color={ledOn ? ledGlowHex : '#cbd5e1'}
+                      emissive={ledOn ? ledGlowHex : '#000000'}
+                      emissiveIntensity={ledOn ? 2.8 : 0}
+                      roughness={0.2}
+                    />
+                  </mesh>
+                ))}
+                {/* Warm Backlit Interior Wash Curtain against Back Panel */}
+                {ledOn && (
+                  <mesh position={[0, boxCenterY * S, (-D / 2 + backT + 8) * S]}>
+                    <planeGeometry args={[(openingW - 8) * S, (build.interiorHeight - 8) * S]} />
+                    <meshBasicMaterial
+                      color={ledGlowHex}
+                      transparent
+                      opacity={0.34}
+                      depthWrite={false}
+                      side={THREE.DoubleSide}
+                    />
+                  </mesh>
+                )}
+              </group>
+            )}
+
+            {/* Backlit Interior Top-Rear Wash Channel (Top Deck Underside) */}
+            {backMode === 'top_rear_wash' && (
+              <group>
+                <mesh
+                  position={[
+                    0,
+                    (boxBottomY + boxH - T - 1.5) * S,
+                    (-D / 2 + backT + (lCfg.grooveSetbackOverrideMm ?? 25)) * S,
+                  ]}
+                >
+                  <boxGeometry args={[(openingW - 10) * S, 3 * S, grooveW * S]} />
+                  <meshStandardMaterial
+                    color={ledOn ? ledGlowHex : '#cbd5e1'}
+                    emissive={ledOn ? ledGlowHex : '#000000'}
+                    emissiveIntensity={ledOn ? 2.8 : 0}
+                    roughness={0.2}
+                  />
+                </mesh>
+                {ledOn && (
+                  <mesh position={[0, boxCenterY * S, (-D / 2 + backT + 8) * S]}>
+                    <planeGeometry args={[(openingW - 8) * S, (build.interiorHeight - 8) * S]} />
+                    <meshBasicMaterial
+                      color={ledGlowHex}
+                      transparent
+                      opacity={0.28}
+                      depthWrite={false}
+                      side={THREE.DoubleSide}
+                    />
+                  </mesh>
+                )}
+              </group>
+            )}
+
+            {/* Toe-Kick Floor Accent Glow (Hidden Under Base Carcass Front Overhang) */}
+            {!isWall && lCfg.toeKickAccent && (
+              <group position={[0, (boxBottomY - 1.5) * S, (D / 2 - 18) * S]}>
+                <mesh>
+                  <boxGeometry args={[(W - 16) * S, 3 * S, grooveW * S]} />
+                  <meshStandardMaterial
+                    color={ledOn ? ledGlowHex : '#cbd5e1'}
+                    emissive={ledOn ? ledGlowHex : '#000000'}
+                    emissiveIntensity={ledOn ? 2.5 : 0}
+                    roughness={0.25}
+                  />
+                </mesh>
+                {ledOn && (
+                  <mesh position={[0, (-tkH / 2) * S, 0]}>
+                    <boxGeometry args={[(W - 16) * S, tkH * S, 42 * S]} />
+                    <meshBasicMaterial color={ledGlowHex} transparent opacity={0.16} depthWrite={false} />
+                  </mesh>
+                )}
+              </group>
+            )}
+          </group>
+        );
+      })()}
 
       {/* 32mm System Hole Rows (Visible when Hide Doors is ON!) */}
       {hideDoors && build.systemHoles && (
@@ -2076,10 +2325,11 @@ export function Cabinet3DModel({
                   doorStyle={activeDoorStyle}
                   woodMap={frontWoodMap}
                   roughness={frontRoughness}
+                  glassInsert={Boolean(cabinet.lightingConfig?.glassDoorInsert)}
                   selectedPartId={selectedPartId}
                   onSelect={makeClick(
                     `${cabinet.id}-${doorShaker.id}-stiles`,
-                    'Shaker Door',
+                    cabinet.lightingConfig?.glassDoorInsert ? 'Glass-Frame Shaker Door' : 'Shaker Door',
                     doorShaker.frontHeight,
                     doorShaker.frontWidth,
                     specs.shakerThickness,
@@ -2107,10 +2357,11 @@ export function Cabinet3DModel({
                   doorStyle={activeDoorStyle}
                   woodMap={frontWoodMap}
                   roughness={frontRoughness}
+                  glassInsert={Boolean(cabinet.lightingConfig?.glassDoorInsert)}
                   selectedPartId={selectedPartId}
                   onSelect={makeClick(
                     `${cabinet.id}-${doorShaker.id}-stiles`,
-                    'Shaker Door (Left)',
+                    cabinet.lightingConfig?.glassDoorInsert ? 'Glass-Frame Door (Left)' : 'Shaker Door (Left)',
                     doorShaker.frontHeight,
                     doorShaker.frontWidth,
                     specs.shakerThickness,
@@ -2132,10 +2383,11 @@ export function Cabinet3DModel({
                   doorStyle={activeDoorStyle}
                   woodMap={frontWoodMap}
                   roughness={frontRoughness}
+                  glassInsert={Boolean(cabinet.lightingConfig?.glassDoorInsert)}
                   selectedPartId={selectedPartId}
                   onSelect={makeClick(
                     `${cabinet.id}-${doorShaker.id}-stiles`,
-                    'Shaker Door (Right)',
+                    cabinet.lightingConfig?.glassDoorInsert ? 'Glass-Frame Door (Right)' : 'Shaker Door (Right)',
                     doorShaker.frontHeight,
                     doorShaker.frontWidth,
                     specs.shakerThickness,

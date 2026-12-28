@@ -20,7 +20,9 @@ import {
   Camera,
   CheckCircle2,
   Focus,
+  Grid2x2,
   Layers,
+  Lightbulb,
   MoveHorizontal,
   Palette,
   Refrigerator,
@@ -33,8 +35,12 @@ import type {
   AppliancePanelLayout,
   Cabinet,
   ExposedEndTreatment,
+  InteriorBacklitMode,
   Room,
   RoomWall,
+  RoomWindow,
+  ShelfLedZone,
+  UnderCabinetLedMode,
 } from '../types/cabinet';
 import {
   DOOR_STYLE_OPTIONS,
@@ -52,15 +58,19 @@ import {
   detectWallCollisions,
   findNearestValidX,
   getCabinetTotalWidthMm,
+  isElevatedWallUnit,
   optimizeWallRun,
 } from '../engine/layoutEngine';
+import { getCabinetLedGrooves } from '../engine/lightingEngine';
 import { analyzeRoomTrimAndEnds } from '../engine/trimAdvisor';
 import { formatDimension, roundMm } from '../utils/units';
 import { ApplianceModal } from './ApplianceModal';
+import { ArchAndLightingModal, type ArchModalTab } from './ArchAndLightingModal';
 import { Cabinet3DModel, type SelectedPartInfo } from './Cabinet3DModel';
 import { CabinetLibraryModal } from './CabinetLibraryModal';
 import { Elevations2DView } from './Elevations2DView';
 import { DimensionInput } from './DimensionInput';
+import { Window3DModel } from './Window3DModel';
 
 type CameraPreset = '3d' | 'front' | 'side' | 'top';
 
@@ -339,6 +349,8 @@ export function Viewer3DTab({
   const [activeDrag, setActiveDrag] = useState<ActiveDragState | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [applianceModalOpen, setApplianceModalOpen] = useState(false);
+  const [archModalOpen, setArchModalOpen] = useState(false);
+  const [archModalTab, setArchModalTab] = useState<ArchModalTab>('windows');
   const [stylePopoverOpen, setStylePopoverOpen] = useState(false);
   const [canvasKey, setCanvasKey] = useState(0);
   const [contextLost, setContextLost] = useState(false);
@@ -379,9 +391,17 @@ export function Viewer3DTab({
     [room, cabinets, specs],
   );
 
+  const windowsByWallMap = useMemo(() => {
+    const map = new Map<string, RoomWindow[]>();
+    for (const w of walls) {
+      if (w.windows && w.windows.length > 0) map.set(w.id, w.windows);
+    }
+    return map;
+  }, [walls]);
+
   const allCollisions = useMemo(
-    () => detectWallCollisions(cabinets),
-    [cabinets],
+    () => detectWallCollisions(cabinets, windowsByWallMap),
+    [cabinets, windowsByWallMap],
   );
 
   const trimRecommendations = useMemo(
@@ -647,12 +667,11 @@ export function Viewer3DTab({
       let latestY = startY;
       let started = false;
 
-      const cabMinY =
-        cab.type === 'wall'
-          ? cab.position?.y > 0
-            ? cab.position.y
-            : DEFAULT_WALL_CABINET_ELEVATION_MM
-          : 0;
+      const cabMinY = isElevatedWallUnit(cab)
+        ? cab.position?.y > 0
+          ? cab.position.y
+          : DEFAULT_WALL_CABINET_ELEVATION_MM
+        : 0;
       const cabCenterYMm = cabMinY + cab.height / 2;
       const peersOnWall = cabinets.filter(
         (c) => c.id !== cab.id && (c.wallId ?? walls[0].id) === wallId,
@@ -790,6 +809,7 @@ export function Viewer3DTab({
           peersOnWall,
           wp.trackLengthMm,
           45,
+          wp.wall.windows ?? [],
         );
 
         const nextDrag: ActiveDragState = {
@@ -890,6 +910,7 @@ export function Viewer3DTab({
         candidate.position.x,
         peersOnTargetWall,
         getWallTrackLengthMm(targetWall),
+        targetWall.windows ?? [],
       );
       if (check.blocked) {
         candidate.position = { ...candidate.position, x: check.x };
@@ -913,7 +934,7 @@ export function Viewer3DTab({
     );
 
     const sameTierPeers = peers.filter(
-      (p) => (p.type === 'wall') === (current.type === 'wall'),
+      (p) => isElevatedWallUnit(p) === isElevatedWallUnit(current),
     );
     const preferredStart = sameTierPeers.reduce(
       (maxX, p) => Math.max(maxX, roundMm((p.position?.x ?? 0) + getCabinetTotalWidthMm(p))),
@@ -926,12 +947,13 @@ export function Viewer3DTab({
       preferredStart,
       peers,
       getWallTrackLengthMm(targetWall),
+      targetWall.windows ?? [],
     ).x;
 
-    const testCollision = detectWallCollisions([
-      ...peers,
-      { ...candidate, position: { ...candidate.position, x: placedX } },
-    ]);
+    const testCollision = detectWallCollisions(
+      [...peers, { ...candidate, position: { ...candidate.position, x: placedX } }],
+      windowsByWallMap,
+    );
     if (testCollision.length > 0) {
       const opt = optimizeWallRun(
         targetWall,
@@ -1000,7 +1022,9 @@ export function Viewer3DTab({
     if (!room?.id) return;
     const targetWall = walls.find((w) => w.id === draftCab.wallId) ?? walls[0];
     const peers = cabinets.filter((c) => (c.wallId ?? walls[0].id) === targetWall.id);
-    const sameTier = peers.filter((p) => (p.type === 'wall') === (draftCab.type === 'wall'));
+    const sameTier = peers.filter(
+      (p) => isElevatedWallUnit(p) === isElevatedWallUnit(draftCab),
+    );
     const startX = sameTier.reduce(
       (maxX, p) => Math.max(maxX, roundMm((p.position?.x ?? 0) + getCabinetTotalWidthMm(p))),
       0,
@@ -1011,6 +1035,7 @@ export function Viewer3DTab({
       startX,
       peers,
       getWallTrackLengthMm(targetWall),
+      targetWall.windows ?? [],
     );
     const cabToSave: Cabinet = {
       ...draftCab,
@@ -1019,7 +1044,7 @@ export function Viewer3DTab({
       position: { ...draftCab.position, x: placedCheck.x },
     };
 
-    const checkCol = detectWallCollisions([...peers, cabToSave]);
+    const checkCol = detectWallCollisions([...peers, cabToSave], windowsByWallMap);
     if (checkCol.length > 0) {
       const opt = optimizeWallRun(targetWall, [...peers, cabToSave], specs, {
         balanceEndFillers: false,
@@ -1045,6 +1070,33 @@ export function Viewer3DTab({
     await db.cabinets.put({ ...target, ...patch });
     setSelectedCabinetId(cabinetId);
     showToast(`Applied "${actionLabel}" to ${target.label}.`);
+  };
+
+  const handleSaveWallWindows = async (wallId: string, nextWindows: RoomWindow[]) => {
+    if (!room) return;
+    const nextWalls = room.walls.map((w) =>
+      w.id === wallId ? { ...w, windows: nextWindows } : w,
+    );
+    await db.rooms.put({ ...room, walls: nextWalls, updatedAt: Date.now() });
+    showToast(`Updated windows (${nextWindows.length} on wall).`);
+  };
+
+  const handleBatchAddUnderCabLed = async () => {
+    const wallUppers = cabinets.filter((c) => c.type === 'wall');
+    if (wallUppers.length === 0) {
+      showToast('Add at least one wall upper cabinet first.');
+      return;
+    }
+    const updated = wallUppers.map((c) => ({
+      ...c,
+      lightingConfig: {
+        ...(c.lightingConfig ?? {}),
+        underCabinet: 'front_task' as UnderCabinetLedMode,
+      },
+    }));
+    await db.cabinets.bulkPut(updated);
+    onUpdateSpecs?.({ ledPreviewOn: true });
+    showToast(`Added recessed under-cabinet LED groove to ${updated.length} upper cabinet(s).`);
   };
 
   const handleDeleteSelected = async () => {
@@ -1359,6 +1411,22 @@ export function Viewer3DTab({
 
               <button
                 type="button"
+                onClick={() =>
+                  onUpdateSpecs?.({ ledPreviewOn: specs.ledPreviewOn === false ? true : false })
+                }
+                title="Toggle Live 3D Cabinet LED Lighting Preview"
+                className={`flex min-h-9 items-center gap-1 rounded border px-2.5 text-xs font-semibold shadow-2xs transition ${
+                  specs.ledPreviewOn !== false
+                    ? 'border-amber-500 bg-amber-400 text-zinc-950'
+                    : 'border-zinc-300 bg-white/95 text-zinc-700 hover:border-zinc-500'
+                }`}
+              >
+                <Lightbulb className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Lights</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setClayMode((v) => !v)}
                 className={`min-h-9 rounded border px-3 text-xs font-semibold shadow-2xs transition ${
                   clayMode
@@ -1500,7 +1568,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}`).join('|')}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -1591,6 +1659,18 @@ export function Viewer3DTab({
                           <boxGeometry args={[0.008, 2.7, 0.012]} />
                           <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
                         </mesh>
+                        {/* Architectural Windows on this Perimeter Wall */}
+                        {(wp.wall.windows ?? []).map((win) => (
+                          <Window3DModel
+                            key={win.id}
+                            win={win}
+                            clayMode={clayMode}
+                            onSelect={() => {
+                              setArchModalTab('windows');
+                              setArchModalOpen(true);
+                            }}
+                          />
+                        ))}
                       </group>
                     ) : (
                       <group>
@@ -1760,21 +1840,33 @@ export function Viewer3DTab({
             <div className="text-xs text-zinc-500">Long-press in 3D to drag &amp; snap</div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setArchModalTab('windows');
+                setArchModalOpen(true);
+              }}
+              title="Add Windows, Floating Shelves, or Recessed LED Lighting Plan"
+              className="flex h-8 items-center gap-1 rounded border border-amber-600 bg-amber-50 px-2 text-[10px] font-bold tracking-wider text-amber-950 uppercase hover:bg-amber-100 dark:border-amber-500 dark:bg-amber-950/50 dark:text-amber-200"
+            >
+              <Grid2x2 className="h-3 w-3" />
+              Win / Shelf / LED
+            </button>
             <button
               type="button"
               onClick={() => setApplianceModalOpen(true)}
-              className="flex h-9 items-center gap-1 rounded border border-zinc-900 bg-white px-2 text-[10px] font-bold tracking-wider text-zinc-900 uppercase hover:bg-zinc-100 dark:border-zinc-500 dark:bg-zinc-900 dark:text-white"
+              className="flex h-8 items-center gap-1 rounded border border-zinc-900 bg-white px-2 text-[10px] font-bold tracking-wider text-zinc-900 uppercase hover:bg-zinc-100 dark:border-zinc-500 dark:bg-zinc-900 dark:text-white"
             >
-              <Refrigerator className="h-3.5 w-3.5" />
+              <Refrigerator className="h-3 w-3" />
               + Appl.
             </button>
             <button
               type="button"
               onClick={() => setLibraryOpen(true)}
-              className="flex h-9 items-center gap-1 rounded bg-zinc-900 px-2.5 text-[10px] font-bold tracking-wider text-white uppercase hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+              className="flex h-8 items-center gap-1 rounded bg-zinc-900 px-2 text-[10px] font-bold tracking-wider text-white uppercase hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
             >
-              <BookOpen className="h-3.5 w-3.5" />
+              <BookOpen className="h-3 w-3" />
               + Library
             </button>
           </div>
@@ -2109,18 +2201,23 @@ export function Viewer3DTab({
                   />
                 </div>
 
-                {activeBuild.cabinet.type === 'wall' && (
+                {(activeBuild.cabinet.type === 'wall' ||
+                  activeBuild.cabinet.type === 'floating_shelf') && (
                   <DimensionInput
                     compact
-                    label="Wall Mount Elevation (Floor to Bottom)"
+                    label={
+                      activeBuild.cabinet.type === 'floating_shelf'
+                        ? 'Shelf Elevation (Floor to Bottom)'
+                        : 'Wall Mount Elevation (Floor to Bottom)'
+                    }
                     valueMm={
                       activeBuild.cabinet.position?.y > 0
                         ? activeBuild.cabinet.position.y
                         : DEFAULT_WALL_CABINET_ELEVATION_MM
                     }
                     unit={specs.unit}
-                    minMm={1100}
-                    maxMm={2000}
+                    minMm={1000}
+                    maxMm={2300}
                     onChangeMm={(v) =>
                       void updateSelectedCabinet({
                         position: { ...activeBuild.cabinet.position, y: v },
@@ -2128,6 +2225,208 @@ export function Viewer3DTab({
                     }
                   />
                 )}
+
+                {/* Custom Recessed LED Lighting & Backlit Glass Display Controls */}
+                {activeBuild.cabinet.type !== 'undercounter_appliance_opening' && (() => {
+                  const cab = activeBuild.cabinet;
+                  const lCfg = cab.lightingConfig ?? {};
+                  const grooves = getCabinetLedGrooves(cab, specs);
+
+                  if (cab.type === 'floating_shelf' && cab.floatingShelfConfig) {
+                    const fCfg = cab.floatingShelfConfig;
+                    return (
+                      <div className="space-y-2 border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold tracking-wider text-amber-700 uppercase dark:text-amber-400">
+                            Floating Shelf LED Groove
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setArchModalTab('lighting');
+                              setArchModalOpen(true);
+                            }}
+                            className="text-[10px] font-bold text-zinc-600 underline hover:text-zinc-950 dark:text-zinc-400"
+                          >
+                            Groove Plan
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              ['none', 'No LED'],
+                              ['under_back_wash', 'Back Wash (22mm)'],
+                              ['under_front_task', 'Front Task (55mm)'],
+                              ['top_and_under', 'Top + Under'],
+                            ] as [ShelfLedZone, string][]
+                          ).map(([zid, lbl]) => (
+                            <button
+                              key={zid}
+                              type="button"
+                              onClick={() =>
+                                void updateSelectedCabinet(
+                                  {
+                                    floatingShelfConfig: { ...fCfg, lightingZone: zid },
+                                  },
+                                  { allowDirectX: true },
+                                )
+                              }
+                              className={`h-7 rounded border text-[10px] font-bold ${
+                                fCfg.lightingZone === zid
+                                  ? 'border-amber-600 bg-amber-500 text-zinc-950'
+                                  : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2 border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold tracking-wider text-amber-700 uppercase dark:text-amber-400">
+                          Custom LED Lighting &amp; Grooves
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setArchModalTab('lighting');
+                            setArchModalOpen(true);
+                          }}
+                          className="text-[10px] font-bold text-zinc-600 underline hover:text-zinc-950 dark:text-zinc-400"
+                        >
+                          Blueprint &amp; BOM
+                        </button>
+                      </div>
+
+                      {cab.type === 'wall' && (
+                        <div>
+                          <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                            Under-Cabinet Recessed Channel
+                          </label>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                ['none', 'Off'],
+                                ['front_task', 'Front Task'],
+                                ['back_wash', 'Wall Wash'],
+                              ] as [UnderCabinetLedMode, string][]
+                            ).map(([mid, lbl]) => (
+                              <button
+                                key={mid}
+                                type="button"
+                                onClick={() =>
+                                  void updateSelectedCabinet(
+                                    { lightingConfig: { ...lCfg, underCabinet: mid } },
+                                    { allowDirectX: true },
+                                  )
+                                }
+                                className={`h-7 rounded border text-[10px] font-bold ${
+                                  (lCfg.underCabinet ?? 'none') === mid
+                                    ? 'border-amber-600 bg-amber-500 text-zinc-950'
+                                    : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {(cab.type === 'wall' || cab.type === 'tall') && (
+                        <>
+                          <div>
+                            <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                              Backlit Interior Channels
+                            </label>
+                            <select
+                              value={lCfg.interiorBacklit ?? 'none'}
+                              onChange={(e) =>
+                                void updateSelectedCabinet(
+                                  {
+                                    lightingConfig: {
+                                      ...lCfg,
+                                      interiorBacklit: e.target.value as InteriorBacklitMode,
+                                    },
+                                  },
+                                  { allowDirectX: true },
+                                )
+                              }
+                              className="h-8 w-full rounded border border-zinc-300 bg-white px-2 text-[11px] font-semibold dark:border-zinc-700 dark:bg-zinc-900"
+                            >
+                              <option value="none">No Interior Lighting</option>
+                              <option value="rear_vertical_pair">
+                                Backlit Rear Vertical Pair (−20mm shelf gap)
+                              </option>
+                              <option value="front_vertical_pair">
+                                Front Vertical Pair (58mm behind hinges)
+                              </option>
+                              <option value="top_rear_wash">
+                                Top-Rear Downward Wall Wash
+                              </option>
+                            </select>
+                          </div>
+
+                          {cab.doorConfig.count > 0 && (
+                            <label className="flex cursor-pointer items-center justify-between text-[11px] font-semibold">
+                              <span>Glass Display Door Insert (Clear Pane)</span>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(lCfg.glassDoorInsert)}
+                                onChange={(e) =>
+                                  void updateSelectedCabinet(
+                                    {
+                                      lightingConfig: {
+                                        ...lCfg,
+                                        glassDoorInsert: e.target.checked,
+                                      },
+                                    },
+                                    { allowDirectX: true },
+                                  )
+                                }
+                                className="h-4 w-4 accent-amber-500"
+                              />
+                            </label>
+                          )}
+                        </>
+                      )}
+
+                      {cab.type !== 'wall' && (
+                        <label className="flex cursor-pointer items-center justify-between text-[11px] font-semibold">
+                          <span>Toe-Kick Floor Accent LED Groove</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(lCfg.toeKickAccent)}
+                            onChange={(e) =>
+                              void updateSelectedCabinet(
+                                {
+                                  lightingConfig: {
+                                    ...lCfg,
+                                    toeKickAccent: e.target.checked,
+                                  },
+                                },
+                                { allowDirectX: true },
+                              )
+                            }
+                            className="h-4 w-4 accent-amber-500"
+                          />
+                        </label>
+                      )}
+
+                      {grooves.length > 0 && (
+                        <div className="rounded bg-amber-50 p-2 text-[10px] text-amber-950 dark:bg-amber-950/40 dark:text-amber-200">
+                          <strong>Active Groove:</strong>{' '}
+                          {grooves.map((g) => `${g.zoneLabel} (${g.grooveWidthMm}×${g.grooveDepthMm}mm @ ${g.setbackMm}mm)`).join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Perpendicular Island Alleyway Clearance Control (shown whenever an island cabinet is selected) */}
                 {activeCabinetWall.name.toLowerCase().includes('island') && (() => {
@@ -2529,6 +2828,24 @@ export function Viewer3DTab({
           specs={specs}
           geminiApiKey={geminiApiKey}
           onAddAppliance={handleAddFromLibrary}
+        />
+      )}
+
+      {/* Architectural Windows, Floating Shelves & Recessed LED Lighting Blueprint Studio */}
+      {room && (
+        <ArchAndLightingModal
+          open={archModalOpen}
+          initialTab={archModalTab}
+          onClose={() => setArchModalOpen(false)}
+          room={room}
+          walls={walls}
+          defaultWallId={activeWallScope !== 'all' ? activeWallScope : walls[0].id}
+          cabinets={cabinets}
+          specs={specs}
+          onUpdateSpecs={onUpdateSpecs}
+          onSaveWallWindows={handleSaveWallWindows}
+          onAddFloatingShelf={handleAddFromLibrary}
+          onBatchAddUnderCabLed={handleBatchAddUnderCabLed}
         />
       )}
     </div>
