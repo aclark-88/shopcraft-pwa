@@ -27,6 +27,7 @@ import {
   Palette,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
   Redo2,
   Refrigerator,
   RotateCw,
@@ -342,6 +343,10 @@ export function Viewer3DTab({
   const [selectedCabinetId, setSelectedCabinetId] = useState<string | null>(
     () => cabinets[0]?.id ?? null,
   );
+  const [selectedWindowRef, setSelectedWindowRef] = useState<{
+    wallId: string;
+    windowId: string;
+  } | null>(null);
   const [selectedPart, setSelectedPart] = useState<SelectedPartInfo | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'edit' | 'trim_light' | 'check'>('edit');
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -387,11 +392,20 @@ export function Viewer3DTab({
     pushUndoSnapshot,
     undo,
     redo,
-  } = useRoomUndoRedo(room, cabinets, showToast);
+  } = useRoomUndoRedo(room, cabinets, specs, showToast);
+
+  const updateSpecsWithUndo = useCallback(
+    (patch: Partial<ShopSpecs>, label = 'Update style / trim') => {
+      pushUndoSnapshot(label);
+      onUpdateSpecs?.(patch);
+    },
+    [pushUndoSnapshot, onUpdateSpecs],
+  );
 
   useEffect(() => {
     setActiveWallScope('all');
     setSelectedPart(null);
+    setSelectedWindowRef(null);
     setIsolated(false);
   }, [room?.id]);
 
@@ -444,6 +458,15 @@ export function Viewer3DTab({
     () => walls.flatMap((w) => (w.windows ?? []).map((win) => ({ wall: w, win }))),
     [walls],
   );
+  const selectedWindow = useMemo(() => {
+    if (!selectedWindowRef) return null;
+    const found = allRoomWindows.find(
+      (item) =>
+        item.wall.id === selectedWindowRef.wallId &&
+        item.win.id === selectedWindowRef.windowId,
+    );
+    return found ?? null;
+  }, [allRoomWindows, selectedWindowRef]);
 
   const collidingCabinetIds = useMemo(() => {
     const ids = new Set<string>();
@@ -1146,6 +1169,74 @@ export function Viewer3DTab({
     showToast(`Updated windows (${nextWindows.length} on wall).`);
   };
 
+  const handleUpdateWindow = async (
+    wallId: string,
+    windowId: string,
+    patch: Partial<RoomWindow>,
+    nextWallId?: string,
+  ) => {
+    if (!room) return;
+    const srcWall = room.walls.find((w) => w.id === wallId);
+    const existing = srcWall?.windows?.find((w) => w.id === windowId);
+    if (!srcWall || !existing) return;
+    pushUndoSnapshot(`Edit ${existing.label}`);
+    const updatedWin: RoomWindow = { ...existing, ...patch };
+    const targetWallId = nextWallId && nextWallId !== wallId ? nextWallId : wallId;
+    const nextWalls = room.walls.map((w) => {
+      if (targetWallId === wallId && w.id === wallId) {
+        return {
+          ...w,
+          windows: (w.windows ?? []).map((item) => (item.id === windowId ? updatedWin : item)),
+        };
+      }
+      if (w.id === wallId) {
+        return { ...w, windows: (w.windows ?? []).filter((item) => item.id !== windowId) };
+      }
+      if (w.id === targetWallId) {
+        return { ...w, windows: [...(w.windows ?? []), updatedWin] };
+      }
+      return w;
+    });
+    await db.rooms.put({ ...room, walls: nextWalls, updatedAt: Date.now() });
+    if (targetWallId !== wallId) {
+      setSelectedWindowRef({ wallId: targetWallId, windowId });
+    }
+  };
+
+  const handleDuplicateWindow = async (wallId: string, win: RoomWindow) => {
+    if (!room) return;
+    const wall = room.walls.find((w) => w.id === wallId);
+    if (!wall) return;
+    pushUndoSnapshot(`Duplicate ${win.label}`);
+    const nextNum = allRoomWindows.length + 1;
+    const cloned: RoomWindow = {
+      ...win,
+      id: `win-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: `WIN${nextNum}`,
+      name: `${win.name} (Copy)`,
+      xMm: Math.min(Math.max(0, wall.lengthMm - win.widthMm), win.xMm + win.widthMm + 200),
+    };
+    const nextWalls = room.walls.map((w) =>
+      w.id === wallId ? { ...w, windows: [...(w.windows ?? []), cloned] } : w,
+    );
+    await db.rooms.put({ ...room, walls: nextWalls, updatedAt: Date.now() });
+    setSelectedWindowRef({ wallId, windowId: cloned.id });
+    showToast(`Duplicated ${win.label} → ${cloned.label}`);
+  };
+
+  const handleDeleteWindow = async (wallId: string, win: RoomWindow) => {
+    if (!room) return;
+    pushUndoSnapshot(`Delete ${win.label}`);
+    const nextWalls = room.walls.map((w) =>
+      w.id === wallId
+        ? { ...w, windows: (w.windows ?? []).filter((item) => item.id !== win.id) }
+        : w,
+    );
+    await db.rooms.put({ ...room, walls: nextWalls, updatedAt: Date.now() });
+    setSelectedWindowRef(null);
+    showToast(`Deleted ${win.label} (${win.name}).`);
+  };
+
   const handleBatchAddUnderCabLed = async () => {
     const wallUppers = cabinets.filter((c) => c.type === 'wall');
     if (wallUppers.length === 0) {
@@ -1258,6 +1349,26 @@ export function Viewer3DTab({
     }
     showToast(`Deleted ${target.label} (${target.name}).`);
   };
+
+  // Keyboard Delete / Backspace removes the currently selected window or cabinet (instant Undo available!)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedWindow) {
+          e.preventDefault();
+          void handleDeleteWindow(selectedWindow.wall.id, selectedWindow.win);
+        } else if (activeBuild && !libraryOpen && !applianceModalOpen && !archModalOpen && !roomDimsOpen) {
+          e.preventDefault();
+          void handleDeleteCabinet(activeBuild.cabinet);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   // PLANS & ELEVATIONS VIEW
   if (forcedMode === 'elevations') {
@@ -1502,8 +1613,10 @@ export function Viewer3DTab({
                     <button
                       type="button"
                       onClick={() => {
+                        setSelectedWindowRef(null);
                         setSelectedCabinetId(b.cabinet.id);
                         setSelectedPart(null);
+                        setInspectorTab('edit');
                         setInspectorOpen(true);
                       }}
                       className="min-w-0 flex-1 text-left"
@@ -1561,8 +1674,10 @@ export function Viewer3DTab({
                   <button
                     type="button"
                     onClick={() => {
-                      setArchModalTab('windows');
-                      setArchModalOpen(true);
+                      setSelectedWindowRef({ wallId: wall.id, windowId: win.id });
+                      setSelectedPart(null);
+                      setInspectorTab('edit');
+                      setInspectorOpen(true);
                     }}
                     className="min-w-0 flex-1 text-left"
                   >
@@ -1693,7 +1808,9 @@ export function Viewer3DTab({
                             <button
                               key={st.id}
                               type="button"
-                              onClick={() => onUpdateSpecs?.({ doorStyle: st.id })}
+                              onClick={() =>
+                                updateSpecsWithUndo({ doorStyle: st.id }, `Style: ${st.shortLabel}`)
+                              }
                               className={`min-h-8 rounded border px-2 text-left text-[11px] font-bold transition ${
                                 active
                                   ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
@@ -1836,15 +1953,18 @@ export function Viewer3DTab({
                               key={cm.id}
                               type="button"
                               onClick={() =>
-                                onUpdateSpecs?.({
-                                  crownMoldingStyle: cm.id,
-                                  crownMoldingHeightMm:
-                                    cm.id === 'none'
-                                      ? 0
-                                      : specs.crownMoldingHeightMm > 0
-                                        ? specs.crownMoldingHeightMm
-                                        : cm.defaultHeightMm,
-                                })
+                                updateSpecsWithUndo(
+                                  {
+                                    crownMoldingStyle: cm.id,
+                                    crownMoldingHeightMm:
+                                      cm.id === 'none'
+                                        ? 0
+                                        : specs.crownMoldingHeightMm > 0
+                                          ? specs.crownMoldingHeightMm
+                                          : cm.defaultHeightMm,
+                                  },
+                                  `Crown: ${cm.shortLabel}`,
+                                )
                               }
                               className={`min-h-7 rounded border px-2 text-left text-[10px] font-bold transition ${
                                 active
@@ -1987,7 +2107,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.position.rotationY ?? 0}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.backPanelTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.position.rotationY ?? 0}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.backPanelTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${selectedWindowRef?.windowId ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -2095,15 +2215,18 @@ export function Viewer3DTab({
                             <boxGeometry args={[wp.wall.lengthMm * S, 0.01, 0.016]} />
                             <meshBasicMaterial color="#52525b" />
                           </mesh>
-                          {/* Architectural Windows on this Perimeter Wall */}
+                          {/* Architectural Windows on this Perimeter Wall (Tap to Select, Edit, Move, or Remove!) */}
                           {(wp.wall.windows ?? []).map((win) => (
                             <Window3DModel
                               key={win.id}
                               win={win}
+                              selected={selectedWindowRef?.windowId === win.id}
                               clayMode={clayMode}
                               onSelect={() => {
-                                setArchModalTab('windows');
-                                setArchModalOpen(true);
+                                setSelectedWindowRef({ wallId: wp.wall.id, windowId: win.id });
+                                setSelectedPart(null);
+                                setInspectorTab('edit');
+                                setInspectorOpen(true);
                               }}
                             />
                           ))}
@@ -2253,10 +2376,12 @@ export function Viewer3DTab({
                           onPointerDownCabinet={handlePointerDownCabinet}
                           onSelectCabinet={(id) => {
                             if (justDraggedRef.current) return;
+                            setSelectedWindowRef(null);
                             setSelectedCabinetId(id);
                           }}
                           onSelectPart={(info) => {
                             if (justDraggedRef.current) return;
+                            setSelectedWindowRef(null);
                             setSelectedPart(info);
                           }}
                         />
@@ -2320,53 +2445,105 @@ export function Viewer3DTab({
 
         {/* BOTTOM FLOATING COMMAND DOCK ("Mode Island") + CONTEXTUAL SELECTION BAR */}
         <div className="pointer-events-none absolute right-3 bottom-3 left-3 z-10 flex flex-col items-center gap-1.5">
-          {/* Quick-Action Pill for Selected Cabinet/Shelf (Makes Duplicate & Delete 100% Obvious!) */}
-          {activeBuild && !activeDrag && (
-            <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-zinc-300/90 bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-zinc-900 shadow-md backdrop-blur-md dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-100">
-              <span className="rounded-full bg-zinc-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white dark:bg-white dark:text-zinc-950">
-                {activeBuild.cabinet.label}
+          {/* Quick-Action Pill for Selected Window OR Selected Cabinet (Every Selected Item Has Clear Edit & Remove!) */}
+          {selectedWindow && !activeDrag ? (
+            <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-sky-400 bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-zinc-900 shadow-md backdrop-blur-md dark:border-sky-700 dark:bg-zinc-900/95 dark:text-zinc-100">
+              <span className="flex items-center gap-1 rounded-full bg-sky-600 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                <Grid2x2 className="h-2.5 w-2.5" />
+                {selectedWindow.win.label}
               </span>
-              <span className="hidden max-w-36 truncate sm:inline">{activeBuild.cabinet.name}</span>
+              <span className="hidden max-w-36 truncate sm:inline">{selectedWindow.win.name}</span>
               <span className="h-3.5 w-px bg-zinc-300 dark:bg-zinc-700" />
               <button
                 type="button"
                 onClick={() => {
-                  const cur = getNormalizedRotationDeg(activeBuild.cabinet);
-                  const next = ((cur + 180) % 360) as 0 | 90 | 180 | 270;
-                  void updateSelectedCabinet(
-                    { position: { ...activeBuild.cabinet.position, rotationY: next } },
-                    { undoLabel: `Flip ${activeBuild.cabinet.label} 180°` },
-                  );
+                  setInspectorTab('edit');
+                  setInspectorOpen(true);
                 }}
-                title="Flip cabinet 180° (face kitchen work aisle vs. room side)"
-                className="flex min-h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                className="flex min-h-7 items-center gap-1 rounded-full bg-zinc-900 px-2.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
               >
-                <FlipHorizontal2 className="h-3 w-3" />
-                <span>Flip</span>
+                <Pencil className="h-3 w-3" />
+                <span>Edit</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const cur = getNormalizedRotationDeg(activeBuild.cabinet);
-                  const next = ((cur + 90) % 360) as 0 | 90 | 180 | 270;
-                  void updateSelectedCabinet(
-                    { position: { ...activeBuild.cabinet.position, rotationY: next } },
-                    { undoLabel: `Rotate ${activeBuild.cabinet.label} 90°` },
-                  );
-                }}
-                title="Rotate cabinet 90° (great for island end-cap niches & side panels)"
+                onClick={() => void handleDuplicateWindow(selectedWindow.wall.id, selectedWindow.win)}
                 className="flex min-h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
-                <RotateCw className="h-3 w-3" />
-                <span>90°</span>
+                <Copy className="h-3 w-3" />
+                <span>Copy</span>
               </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteWindow(selectedWindow.wall.id, selectedWindow.win)}
+                className="flex min-h-7 items-center gap-1 rounded-full bg-rose-50 px-2.5 text-[10px] font-bold text-rose-700 hover:bg-rose-600 hover:text-white dark:bg-rose-950/50 dark:text-rose-300"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>Remove</span>
+              </button>
+            </div>
+          ) : activeBuild && !activeDrag ? (
+            <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-zinc-300/90 bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-zinc-900 shadow-md backdrop-blur-md dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-100">
+              <span className="rounded-full bg-zinc-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white dark:bg-white dark:text-zinc-950">
+                {activeBuild.cabinet.label}
+              </span>
+              <span className="hidden max-w-32 truncate sm:inline">{activeBuild.cabinet.name}</span>
+              <span className="h-3.5 w-px bg-zinc-300 dark:bg-zinc-700" />
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectorTab('edit');
+                  setInspectorOpen(true);
+                  setSelectedPart(null);
+                }}
+                className="flex min-h-7 items-center gap-1 rounded-full bg-zinc-900 px-2.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+              >
+                <Pencil className="h-3 w-3" />
+                <span>Edit</span>
+              </button>
+              {activeBuild.cabinet.type !== 'floating_shelf' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = getNormalizedRotationDeg(activeBuild.cabinet);
+                      const next = ((cur + 180) % 360) as 0 | 90 | 180 | 270;
+                      void updateSelectedCabinet(
+                        { position: { ...activeBuild.cabinet.position, rotationY: next } },
+                        { undoLabel: `Flip ${activeBuild.cabinet.label} 180°` },
+                      );
+                    }}
+                    title="Flip cabinet 180° (face kitchen work aisle vs. room side)"
+                    className="flex min-h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  >
+                    <FlipHorizontal2 className="h-3 w-3" />
+                    <span>Flip</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = getNormalizedRotationDeg(activeBuild.cabinet);
+                      const next = ((cur + 90) % 360) as 0 | 90 | 180 | 270;
+                      void updateSelectedCabinet(
+                        { position: { ...activeBuild.cabinet.position, rotationY: next } },
+                        { undoLabel: `Rotate ${activeBuild.cabinet.label} 90°` },
+                      );
+                    }}
+                    title="Rotate cabinet 90° (island end-cap orientation)"
+                    className="flex min-h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  >
+                    <RotateCw className="h-3 w-3" />
+                    <span>90°</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => void handleDuplicateCabinet(activeBuild.cabinet)}
                 className="flex min-h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
                 <Copy className="h-3 w-3" />
-                <span>Duplicate</span>
+                <span className="hidden sm:inline">Copy</span>
               </button>
               <button
                 type="button"
@@ -2378,7 +2555,7 @@ export function Viewer3DTab({
                 }`}
               >
                 <Focus className="h-3 w-3" />
-                <span>{isolated ? 'Show All' : 'Isolate'}</span>
+                <span className="hidden sm:inline">{isolated ? 'All' : 'Isolate'}</span>
               </button>
               <button
                 type="button"
@@ -2386,10 +2563,10 @@ export function Viewer3DTab({
                 className="flex min-h-7 items-center gap-1 rounded-full bg-rose-50 px-2.5 text-[10px] font-bold text-rose-700 hover:bg-rose-600 hover:text-white dark:bg-rose-950/50 dark:text-rose-300"
               >
                 <Trash2 className="h-3 w-3" />
-                <span>Delete</span>
+                <span>Remove</span>
               </button>
             </div>
-          )}
+          ) : null}
 
           {/* Main Centered Bottom Mode Island (Camera Views + Interaction & Display Toggles) */}
           <div className="no-scrollbar pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-zinc-300/90 bg-white/95 p-1 shadow-xl backdrop-blur-md dark:border-zinc-700 dark:bg-zinc-900/95">
@@ -2492,6 +2669,7 @@ export function Viewer3DTab({
       {inspectorOpen && (
         <StudioRightInspector
           activeBuild={activeBuild}
+          selectedWindow={selectedWindow}
           selectedPart={selectedPart}
           inspectorTab={inspectorTab}
           specs={specs}
@@ -2505,10 +2683,14 @@ export function Viewer3DTab({
           onChangeTab={setInspectorTab}
           onClearSelectedPart={() => setSelectedPart(null)}
           onSelectCabinet={(id) => {
+            setSelectedWindowRef(null);
             setSelectedCabinetId(id);
             setSelectedPart(null);
           }}
           onUpdateCabinet={updateSelectedCabinet}
+          onUpdateWindow={handleUpdateWindow}
+          onDuplicateWindow={handleDuplicateWindow}
+          onDeleteWindow={handleDeleteWindow}
           onMoveToWall={handleMoveToWall}
           onUpdateIslandAisleMm={updateIslandAisleMm}
           onDuplicateCabinet={handleDuplicateCabinet}

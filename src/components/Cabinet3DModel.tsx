@@ -1355,27 +1355,40 @@ export function Cabinet3DModel({
     >
       <group position={[(footprintX / 2) * S, 0, (footprintZ / 2) * S]} rotation={[0, cabRotRad, 0]}>
       <group position={[-spanOffsetX * S, 0, 0]}>
-        {/* Subtle Architectural Selection Outline on Floor (or Drag / Swap / Collision Alert) */}
+        {/* Subtle Architectural Selection Outline + Front-Facing Direction Indicator on Floor */}
         {(selected || isColliding || isDragging || isSwapTarget) && (
-          <mesh
-            position={[(rightFiller - leftFiller) / 2 * S, (baseElevationY - dragLiftY + 2) * S, 0]}
-            rotation={[-Math.PI / 2, 0, 0]}
-          >
-            <planeGeometry args={[(totalSpanW + 28) * S, (D + 28) * S]} />
-            <meshBasicMaterial
-              color={
-                isColliding
-                  ? '#dc2626'
-                  : isSwapTarget
-                    ? '#d97706'
-                    : isDragging
-                      ? '#059669'
-                      : '#18181b'
-              }
-              transparent
-              opacity={isColliding || isDragging || isSwapTarget ? 0.3 : 0.1}
-            />
-          </mesh>
+          <group>
+            <mesh
+              position={[(rightFiller - leftFiller) / 2 * S, (baseElevationY - dragLiftY + 2) * S, 0]}
+              rotation={[-Math.PI / 2, 0, 0]}
+            >
+              <planeGeometry args={[(totalSpanW + 28) * S, (D + 28) * S]} />
+              <meshBasicMaterial
+                color={
+                  isColliding
+                    ? '#dc2626'
+                    : isSwapTarget
+                      ? '#d97706'
+                      : isDragging
+                        ? '#059669'
+                        : '#18181b'
+                }
+                transparent
+                opacity={isColliding || isDragging || isSwapTarget ? 0.3 : 0.1}
+              />
+            </mesh>
+            {/* Front-Door Facing Indicator Bar (Shows door opening side clearly on islands & top view!) */}
+            {!isWall && (
+              <mesh position={[0, (baseElevationY - dragLiftY + 4) * S, (D / 2 + 42) * S]}>
+                <boxGeometry args={[Math.min(260, W * 0.45) * S, 0.004, 0.028]} />
+                <meshBasicMaterial
+                  color={isDragging ? '#059669' : '#18181b'}
+                  transparent
+                  opacity={0.55}
+                />
+              </mesh>
+            )}
+          </group>
         )}
 
         {/* 3D Left Wall / Scribe Filler / Faux-Inset Vertical Stile */}

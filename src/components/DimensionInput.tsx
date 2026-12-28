@@ -57,6 +57,7 @@ export function DimensionInput({
   const altUnit: UnitSystem = unit === 'mm' ? 'in' : 'mm';
 
   if (compact) {
+    const compactStep = stepMm !== 0.5 ? stepMm : unit === 'in' ? 12.7 : 10;
     return (
       <div className="min-w-0">
         <div className="mb-1 flex items-baseline justify-between gap-1">
@@ -67,27 +68,50 @@ export function DimensionInput({
             {formatDimension(valueMm, altUnit, 1)}
           </span>
         </div>
-        <div className="relative">
-          <input
-            type="text"
-            inputMode="decimal"
-            value={draft}
-            onFocus={() => setFocused(true)}
-            onBlur={() => {
-              setFocused(false);
-              commit();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.currentTarget.blur();
-              }
-            }}
-            onChange={(e) => setDraft(e.target.value)}
-            className="h-9 w-full rounded border border-zinc-300 bg-white px-2.5 pr-8 font-mono text-xs font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-          />
-          <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[10px] font-semibold text-zinc-400">
-            {unit === 'mm' ? 'mm' : 'in'}
-          </span>
+        <div className="flex items-center overflow-hidden rounded-md border border-zinc-300 bg-white focus-within:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-within:border-zinc-400">
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={() => bump(-compactStep)}
+            aria-label={`Decrease ${label}`}
+            className="flex h-9 w-7 shrink-0 items-center justify-center border-r border-zinc-200 bg-zinc-50 text-sm font-bold text-zinc-600 active:bg-zinc-200 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
+          >
+            −
+          </button>
+          <div className="relative min-w-0 flex-1">
+            <input
+              type="text"
+              inputMode="decimal"
+              value={draft}
+              onFocus={(e) => {
+                setFocused(true);
+                e.currentTarget.select();
+              }}
+              onBlur={() => {
+                setFocused(false);
+                commit();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
+              }}
+              onChange={(e) => setDraft(e.target.value)}
+              className="h-9 w-full bg-transparent px-1.5 pr-6 text-center font-mono text-xs font-semibold text-zinc-900 focus:outline-none dark:text-white"
+            />
+            <span className="pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2 text-[9px] font-semibold text-zinc-400">
+              {unit === 'mm' ? 'mm' : 'in'}
+            </span>
+          </div>
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={() => bump(compactStep)}
+            aria-label={`Increase ${label}`}
+            className="flex h-9 w-7 shrink-0 items-center justify-center border-l border-zinc-200 bg-zinc-50 text-sm font-bold text-zinc-600 active:bg-zinc-200 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
+          >
+            +
+          </button>
         </div>
       </div>
     );
@@ -117,7 +141,10 @@ export function DimensionInput({
             type="text"
             inputMode="decimal"
             value={draft}
-            onFocus={() => setFocused(true)}
+            onFocus={(e) => {
+              setFocused(true);
+              e.currentTarget.select();
+            }}
             onBlur={() => {
               setFocused(false);
               commit();

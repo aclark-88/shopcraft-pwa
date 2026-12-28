@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   FlipHorizontal2,
+  Grid2x2,
   RotateCw,
   ShieldCheck,
   Trash2,
@@ -18,9 +19,11 @@ import type {
   ExposedEndTreatment,
   InteriorBacklitMode,
   RoomWall,
+  RoomWindow,
   ShelfLedZone,
   UnderCabinetLedMode,
   ValidationIssue,
+  WindowStyle,
 } from '../types/cabinet';
 import { JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
 import {
@@ -57,6 +60,7 @@ const NKBA_AISLE_PRESETS = [
 
 interface StudioRightInspectorProps {
   activeBuild: CabinetBuildResult | undefined;
+  selectedWindow?: { wall: RoomWall; win: RoomWindow } | null;
   selectedPart: SelectedPartInfo | null;
   inspectorTab: InspectorTabId;
   specs: ShopSpecs;
@@ -74,6 +78,14 @@ interface StudioRightInspectorProps {
     patch: Partial<Cabinet>,
     options?: { allowDirectX?: boolean; undoLabel?: string },
   ) => Promise<void>;
+  onUpdateWindow?: (
+    wallId: string,
+    windowId: string,
+    patch: Partial<RoomWindow>,
+    nextWallId?: string,
+  ) => Promise<void>;
+  onDuplicateWindow?: (wallId: string, win: RoomWindow) => Promise<void>;
+  onDeleteWindow?: (wallId: string, win: RoomWindow) => Promise<void>;
   onMoveToWall: (wallId: string) => Promise<void>;
   onUpdateIslandAisleMm: (wallId: string, nextAisleMm: number) => Promise<void>;
   onDuplicateCabinet: (cab: Cabinet) => Promise<void>;
@@ -91,6 +103,7 @@ interface StudioRightInspectorProps {
 
 export function StudioRightInspector({
   activeBuild,
+  selectedWindow = null,
   selectedPart,
   inspectorTab,
   specs,
@@ -105,6 +118,9 @@ export function StudioRightInspector({
   onClearSelectedPart,
   onSelectCabinet,
   onUpdateCabinet,
+  onUpdateWindow,
+  onDuplicateWindow,
+  onDeleteWindow,
   onMoveToWall,
   onUpdateIslandAisleMm,
   onDuplicateCabinet,
@@ -116,15 +132,53 @@ export function StudioRightInspector({
   onOpenLightingBlueprint,
 }: StudioRightInspectorProps) {
   const cab = activeBuild?.cabinet;
+  const perimeterWalls = walls.filter((w) => !w.name.toLowerCase().includes('island'));
 
   const errorIssues = roomValidationIssues.filter((i) => i.severity === 'error');
   const warningIssues = roomValidationIssues.filter((i) => i.severity === 'warning');
 
   return (
     <aside className="flex w-full shrink-0 flex-col border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-80 lg:border-t-0 lg:border-l">
-      {/* Compact Selected Item Header (with instant Duplicate & Delete!) */}
+      {/* Compact Selected Item Header (Shows Selected Window OR Selected Cabinet with instant Duplicate & Delete!) */}
       <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-3.5 py-2.5 dark:border-zinc-800">
-        {cab ? (
+        {selectedWindow ? (
+          <>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="flex items-center gap-1 rounded bg-sky-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                  <Grid2x2 className="h-2.5 w-2.5" />
+                  {selectedWindow.win.label}
+                </span>
+                <span className="truncate text-xs font-bold text-zinc-950 dark:text-white">
+                  {selectedWindow.win.name}
+                </span>
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                {formatDimension(selectedWindow.win.widthMm, specs.unit, 0)} W ×{' '}
+                {formatDimension(selectedWindow.win.heightMm, specs.unit, 0)} H · Sill{' '}
+                {formatDimension(selectedWindow.win.sillElevationMm, specs.unit, 0)}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void onDuplicateWindow?.(selectedWindow.wall.id, selectedWindow.win)}
+                title="Duplicate window"
+                className="flex h-8 w-8 items-center justify-center rounded border border-zinc-200 text-zinc-600 hover:border-zinc-900 hover:text-zinc-950 dark:border-zinc-700 dark:text-zinc-300"
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void onDeleteWindow?.(selectedWindow.wall.id, selectedWindow.win)}
+                title="Remove window (Undo available)"
+                className="flex h-8 w-8 items-center justify-center rounded border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white dark:border-rose-900 dark:bg-rose-950/40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </>
+        ) : cab ? (
           <>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -282,6 +336,158 @@ export function StudioRightInspector({
               </div>
             )}
           </div>
+        ) : inspectorTab === 'edit' && selectedWindow ? (
+          /* First-Class Window Inspector (Tap any 3D Window -> Edit Position, Size, Sill, Trim, Style, or Delete!) */
+          <div className="space-y-3.5 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                  Window Name
+                </label>
+                <input
+                  type="text"
+                  value={selectedWindow.win.name}
+                  onChange={(e) =>
+                    void onUpdateWindow?.(selectedWindow.wall.id, selectedWindow.win.id, {
+                      name: e.target.value,
+                    })
+                  }
+                  className="h-9 w-full rounded border border-zinc-300 bg-white px-2 text-xs font-semibold dark:border-zinc-700 dark:bg-zinc-950"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                  Assigned Wall
+                </label>
+                <select
+                  value={selectedWindow.wall.id}
+                  onChange={(e) =>
+                    void onUpdateWindow?.(
+                      selectedWindow.wall.id,
+                      selectedWindow.win.id,
+                      {},
+                      e.target.value,
+                    )
+                  }
+                  className="h-9 w-full rounded border border-zinc-300 bg-white px-2 text-xs font-semibold dark:border-zinc-700 dark:bg-zinc-950"
+                >
+                  {perimeterWalls.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <DimensionInput
+                compact
+                label="Distance From Left"
+                valueMm={selectedWindow.win.xMm}
+                unit={specs.unit}
+                stepMm={25.4}
+                minMm={0}
+                maxMm={selectedWindow.wall.lengthMm}
+                onChangeMm={(v) =>
+                  void onUpdateWindow?.(selectedWindow.wall.id, selectedWindow.win.id, { xMm: v })
+                }
+              />
+              <DimensionInput
+                compact
+                label="Window Width"
+                valueMm={selectedWindow.win.widthMm}
+                unit={specs.unit}
+                stepMm={25.4}
+                minMm={450}
+                maxMm={3000}
+                onChangeMm={(v) =>
+                  void onUpdateWindow?.(selectedWindow.wall.id, selectedWindow.win.id, {
+                    widthMm: v,
+                  })
+                }
+              />
+              <DimensionInput
+                compact
+                label="Window Height"
+                valueMm={selectedWindow.win.heightMm}
+                unit={specs.unit}
+                stepMm={25.4}
+                minMm={450}
+                maxMm={2200}
+                onChangeMm={(v) =>
+                  void onUpdateWindow?.(selectedWindow.wall.id, selectedWindow.win.id, {
+                    heightMm: v,
+                  })
+                }
+              />
+              <DimensionInput
+                compact
+                label="Sill Height (Floor)"
+                valueMm={selectedWindow.win.sillElevationMm}
+                unit={specs.unit}
+                stepMm={25.4}
+                minMm={600}
+                maxMm={1800}
+                onChangeMm={(v) =>
+                  void onUpdateWindow?.(selectedWindow.wall.id, selectedWindow.win.id, {
+                    sillElevationMm: v,
+                  })
+                }
+              />
+              <DimensionInput
+                compact
+                label="Casing Trim Width"
+                valueMm={selectedWindow.win.casingWidthMm}
+                unit={specs.unit}
+                stepMm={6.35}
+                minMm={0}
+                maxMm={160}
+                onChangeMm={(v) =>
+                  void onUpdateWindow?.(selectedWindow.wall.id, selectedWindow.win.id, {
+                    casingWidthMm: v,
+                  })
+                }
+              />
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                  Sash Style
+                </label>
+                <select
+                  value={selectedWindow.win.style}
+                  onChange={(e) =>
+                    void onUpdateWindow?.(selectedWindow.wall.id, selectedWindow.win.id, {
+                      style: e.target.value as WindowStyle,
+                    })
+                  }
+                  className="h-9 w-full rounded border border-zinc-300 bg-white px-2 text-xs font-semibold dark:border-zinc-700 dark:bg-zinc-950"
+                >
+                  <option value="casement_pair">Casement Pair</option>
+                  <option value="double_hung">Double-Hung</option>
+                  <option value="picture">Picture Window</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="rounded border border-sky-200 bg-sky-50/70 p-2.5 text-[11px] text-sky-950 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-200">
+              Sill sits{' '}
+              <strong>
+                {formatDimension(Math.max(0, selectedWindow.win.sillElevationMm - 914), specs.unit, 1)}
+              </strong>{' '}
+              above a standard 36&quot; countertop. Upper cabinets &amp; shelves automatically stay
+              clear of the {formatDimension(selectedWindow.win.casingWidthMm, specs.unit, 1)} trim
+              casing.
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void onDeleteWindow?.(selectedWindow.wall.id, selectedWindow.win)}
+              className="flex min-h-9 w-full items-center justify-center gap-1.5 rounded border border-rose-300 bg-rose-50 text-xs font-bold text-rose-700 hover:bg-rose-600 hover:text-white dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Remove Window
+            </button>
+          </div>
         ) : inspectorTab === 'edit' ? (
           cab ? (
             <div className="space-y-3.5 text-xs">
@@ -305,9 +511,10 @@ export function StudioRightInspector({
               <div className="grid grid-cols-2 gap-2">
                 <DimensionInput
                   compact
-                  label="X From Wall Left"
+                  label="Distance From Left"
                   valueMm={cab.position?.x ?? 0}
                   unit={specs.unit}
+                  stepMm={25.4}
                   minMm={0}
                   maxMm={getWallTrackLengthMm(activeCabinetWall)}
                   onChangeMm={(v) =>
@@ -322,6 +529,7 @@ export function StudioRightInspector({
                   label="Width"
                   valueMm={cab.width}
                   unit={specs.unit}
+                  stepMm={specs.unit === 'in' ? 25.4 : 25}
                   minMm={200}
                   maxMm={2400}
                   onChangeMm={(v) =>
@@ -330,9 +538,10 @@ export function StudioRightInspector({
                 />
                 <DimensionInput
                   compact
-                  label={cab.type === 'floating_shelf' ? 'Slab Thickness' : 'Total Height'}
+                  label={cab.type === 'floating_shelf' ? 'Slab Thickness' : 'Height'}
                   valueMm={cab.height}
                   unit={specs.unit}
+                  stepMm={cab.type === 'floating_shelf' ? 6.35 : 32}
                   minMm={cab.type === 'floating_shelf' ? 32 : 300}
                   maxMm={2600}
                   onChangeMm={(v) =>
@@ -355,6 +564,7 @@ export function StudioRightInspector({
                   label="Depth"
                   valueMm={cab.depth}
                   unit={specs.unit}
+                  stepMm={25.4}
                   minMm={150}
                   maxMm={900}
                   onChangeMm={(v) =>
@@ -364,6 +574,76 @@ export function StudioRightInspector({
                     )
                   }
                 />
+              </div>
+
+              {/* 1-Tap Precision Nudge & Flush Snap Bar (Idiot-proof iPad positioning without hunting!) */}
+              <div className="grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onUpdateCabinet(
+                      { position: { ...cab.position, x: 0 } },
+                      { undoLabel: `Snap ${cab.label} flush left` },
+                    )
+                  }
+                  className="h-7 rounded border border-zinc-300 bg-white text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                >
+                  ⇤ Left
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onUpdateCabinet(
+                      {
+                        position: {
+                          ...cab.position,
+                          x: Math.max(0, (cab.position?.x ?? 0) - 25.4),
+                        },
+                      },
+                      { undoLabel: `Nudge ${cab.label} left` },
+                    )
+                  }
+                  className="h-7 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                >
+                  ← 1&quot;
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onUpdateCabinet(
+                      {
+                        position: {
+                          ...cab.position,
+                          x: (cab.position?.x ?? 0) + 25.4,
+                        },
+                      },
+                      { undoLabel: `Nudge ${cab.label} right` },
+                    )
+                  }
+                  className="h-7 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                >
+                  1&quot; →
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onUpdateCabinet(
+                      {
+                        position: {
+                          ...cab.position,
+                          x: Math.max(
+                            0,
+                            getWallTrackLengthMm(activeCabinetWall) - getCabinetTotalWidthMm(cab),
+                          ),
+                        },
+                      },
+                      { undoLabel: `Snap ${cab.label} flush right` },
+                    )
+                  }
+                  className="h-7 rounded border border-zinc-300 bg-white text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                >
+                  Right ⇥
+                </button>
               </div>
 
               {/* Orientation & Island Rotation Controls (0° Room · 180° Kitchen · 90°/270° Island End-Caps) */}
@@ -426,24 +706,45 @@ export function StudioRightInspector({
                 );
               })()}
 
-              {(cab.type === 'wall' || cab.type === 'floating_shelf') && (
-                <DimensionInput
-                  compact
-                  label="Mount Elevation (Floor to Bottom)"
-                  valueMm={
-                    cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM
-                  }
-                  unit={specs.unit}
-                  minMm={1000}
-                  maxMm={2300}
-                  onChangeMm={(v) =>
-                    void onUpdateCabinet(
-                      { position: { ...cab.position, y: v } },
-                      { undoLabel: `Adjust ${cab.label} elevation` },
-                    )
-                  }
-                />
-              )}
+              {(cab.type === 'wall' || cab.type === 'floating_shelf') && (() => {
+                const mountY =
+                  cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+                const counterGapMm = mountY - 914; // 36" standard finished countertop
+                return (
+                  <div className="space-y-1">
+                    <DimensionInput
+                      compact
+                      label="Mount Elevation (Floor to Bottom)"
+                      valueMm={mountY}
+                      unit={specs.unit}
+                      stepMm={25.4}
+                      minMm={1000}
+                      maxMm={2300}
+                      onChangeMm={(v) =>
+                        void onUpdateCabinet(
+                          { position: { ...cab.position, y: v } },
+                          { undoLabel: `Adjust ${cab.label} elevation` },
+                        )
+                      }
+                    />
+                    {mountY < 2000 && (
+                      <div
+                        className={`text-[10px] font-medium ${
+                          counterGapMm < 380
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-zinc-500'
+                        }`}
+                      >
+                        Backsplash gap above 36&quot; counter:{' '}
+                        <strong className="font-mono">
+                          {formatDimension(Math.max(0, counterGapMm), specs.unit, 1)}
+                        </strong>
+                        {counterGapMm >= 445 && counterGapMm <= 470 ? ' (NKBA 18" Std ✓)' : ''}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Quick Run-to-Ceiling & Crown Shortcut for Uppers & Tall Cabinets */}
               {(cab.type === 'wall' ||
