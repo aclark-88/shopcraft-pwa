@@ -3,6 +3,7 @@ import { DEFAULT_SHOP_SPECS } from '../../types/specs';
 import type { Cabinet, Room, RoomWall } from '../../types/cabinet';
 import {
   calculateDragDropX,
+  calculateDragDropY,
   calculateWindowDragDrop,
   detectWallCollisions,
   findNearestValidX,
@@ -424,5 +425,53 @@ describe('3D Cabinet Collision Engine & Wall Filler Optimizer', () => {
     const shelfBuild = buildCabinet(cornerShelf, DEFAULT_SHOP_SPECS);
     expect(shelfBuild.parts.some((p) => p.id.endsWith('-fs-corner-return-skins'))).toBe(true);
     expect(shelfBuild.parts.some((p) => p.id.endsWith('-fs-corner-return-wrap'))).toBe(true);
+  });
+
+  it('never triggers Word-style swaps on floating shelves and snaps two shelves seamlessly in a 90° corner', () => {
+    const shelfA = makeCab({
+      id: 'fs1',
+      label: 'FS1',
+      name: 'Back Wall Shelf',
+      type: 'floating_shelf',
+      wallId: 'wall-back',
+      width: 914,
+      height: 50,
+      depth: 254,
+      position: { x: 2686, y: 1473, z: 0, rotationY: 0 },
+    });
+    const shelfStacked = makeCab({
+      id: 'fs2',
+      label: 'FS2',
+      name: 'Upper Stacked Shelf',
+      type: 'floating_shelf',
+      wallId: 'wall-back',
+      width: 914,
+      height: 50,
+      depth: 254,
+      position: { x: 2686, y: 1828, z: 0, rotationY: 0 },
+    });
+
+    // Dragging FS2 directly above FS1 MUST stay mode='place' (NEVER swap or reflow!) and align cleanly
+    const stackDropX = calculateDragDropX(shelfStacked, 2670, [shelfA], 3600);
+    expect(stackDropX.mode).toBe('place');
+    expect(stackDropX.x).toBe(2686);
+
+    // Dragging FS2 on adjacent wall snaps dead-level Y to shelfA (1473mm) and butts cleanly to shelfA's 254mm depth!
+    const cornerY = calculateDragDropY(shelfStacked, 1485, [], 2743, 0, 914, 32, [shelfA]);
+    expect(cornerY.y).toBe(1473);
+    expect(cornerY.snapReason).toContain('Level with Back Wall Shelf');
+
+    const cornerX = calculateDragDropX(
+      { ...shelfStacked, wallId: 'wall-east', position: { x: 270, y: 1473, z: 0, rotationY: 0 } },
+      270,
+      [],
+      3000,
+      45,
+      [],
+      [{ x: shelfA.depth, label: 'Seamless corner butt to Back Wall Shelf (left)' }],
+    );
+    expect(cornerX.mode).toBe('place');
+    expect(cornerX.x).toBe(254);
+    expect(cornerX.snapReason).toContain('Seamless corner butt');
   });
 });

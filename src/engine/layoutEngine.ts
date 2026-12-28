@@ -970,6 +970,7 @@ export function calculateDragDropX(
   wallLengthMm: number,
   snapThresholdMm = 45,
   wallWindows: RoomWindow[] = [],
+  extraSnapPoints: { x: number; label: string }[] = [],
 ): DragDropResult {
   const totalW = getCabinetTotalWidthMm(cabinet);
   const cabBox = getCabinetLocalBox(cabinet);
@@ -983,21 +984,30 @@ export function calculateDragDropX(
   }));
   const windowBoxes = wallWindows.map((w) => getWindowOuterBox(w, cabinet.wallId ?? 'unassigned'));
 
-  // 1. Check if dragged squarely over the center zone of a same-tier peer -> clean Swap!
+  // 1. Clean 2-cabinet Swap ONLY for full base/wall cabinet boxes overlapping vertically —
+  // NEVER for floating shelves or range hoods (prevents Word-style reflow when lining up or stacking shelves!)
   const isWallType = isElevatedWallUnit(cabinet);
+  const allowSwap = cabinet.type !== 'floating_shelf' && cabinet.type !== 'range_hood';
   const rawCenterX = rawTargetX + totalW / 2;
-  for (const { cab: peer, box } of otherBoxes) {
-    const peerIsWall = isElevatedWallUnit(peer);
-    if (peerIsWall !== isWallType) continue;
-    const margin = Math.min(80, (box.maxX - box.minX) * 0.22);
-    if (rawCenterX >= box.minX + margin && rawCenterX <= box.maxX - margin) {
-      return {
-        x: roundMm(box.minX),
-        mode: 'swap',
-        swapTargetId: peer.id,
-        swapTargetLabel: peer.label,
-        snapReason: `Release to swap with ${peer.label}`,
-      };
+  if (allowSwap) {
+    for (const { cab: peer, box } of otherBoxes) {
+      if (peer.type === 'floating_shelf' || peer.type === 'range_hood') continue;
+      const peerIsWall = isElevatedWallUnit(peer);
+      if (peerIsWall !== isWallType) continue;
+      // Must actually overlap vertically (never swap a transom upper with a lower upper!)
+      const verticallyOverlaps =
+        box.minY < cabBox.maxY - 10 && box.maxY > cabBox.minY + 10;
+      if (!verticallyOverlaps) continue;
+      const margin = Math.min(80, (box.maxX - box.minX) * 0.28);
+      if (rawCenterX >= box.minX + margin && rawCenterX <= box.maxX - margin) {
+        return {
+          x: roundMm(box.minX),
+          mode: 'swap',
+          swapTargetId: peer.id,
+          swapTargetLabel: peer.label,
+          snapReason: `Release to swap with ${peer.label}`,
+        };
+      }
     }
   }
 
@@ -1075,6 +1085,7 @@ export function calculateDragDropX(
   const snapPoints: { x: number; label: string }[] = [
     { x: 0, label: 'Wall left edge' },
     { x: maxAllowedX, label: 'Wall right edge' },
+    ...extraSnapPoints,
   ];
 
   for (const { cab: peer, box } of otherBoxes) {
@@ -1158,6 +1169,7 @@ export function calculateDragDropY(
   crownReserveMm = 0,
   countertopHeightMm = 914,
   snapThresholdMm = 32,
+  crossWallPeerShelves: Cabinet[] = [],
 ): VerticalDragDropResult {
   const minY = roundMm(Math.max(1016, countertopHeightMm + 150)); // never drop into countertop
   const maxY = roundMm(Math.max(minY, ceilingHeightMm - cabinet.height));
@@ -1179,21 +1191,40 @@ export function calculateDragDropY(
     },
   ];
 
+  // Dead-level snap to floating shelves on intersecting 90° corner walls for seamless corner shelf alignment!
+  if (cabinet.type === 'floating_shelf') {
+    for (const adj of crossWallPeerShelves) {
+      if (adj.id === cabinet.id || adj.type !== 'floating_shelf') continue;
+      const adjY = adj.position?.y > 0 ? adj.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+      snapTargets.push({ y: roundMm(adjY), label: `Level with ${adj.name} (corner)` });
+    }
+  }
+
   // Align cleanly with other elevated uppers / shelves on the same wall
   for (const peer of peersOnWall) {
     if (peer.id === cabinet.id || !isElevatedWallUnit(peer)) continue;
     const pMinY = peer.position?.y > 0 ? peer.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
     const pMaxY = pMinY + peer.height;
-    snapTargets.push({ y: roundMm(pMinY), label: `Bottom flush with ${peer.name}` });
+    snapTargets.push({ y: roundMm(pMinY), label: `Level with ${peer.name}` });
     snapTargets.push({
       y: roundMm(pMaxY - cabinet.height),
       label: `Top flush with ${peer.name}`,
     });
-    // Allow stacking a transom upper cleanly on top of another upper!
-    snapTargets.push({
-      y: roundMm(pMaxY),
-      label: `Stacked on top of ${peer.name}`,
-    });
+    if (cabinet.type === 'floating_shelf' && peer.type === 'floating_shelf') {
+      // Standard 12" (305mm) & 14" (356mm) vertical floating-shelf stacking rhythm
+      snapTargets.push({ y: roundMm(pMaxY + 305), label: `12" above ${peer.name}` });
+      snapTargets.push({ y: roundMm(pMaxY + 356), label: `14" above ${peer.name}` });
+      snapTargets.push({
+        y: roundMm(pMinY - 305 - cabinet.height),
+        label: `12" below ${peer.name}`,
+      });
+    } else {
+      // Allow stacking a transom upper cleanly on top of another upper!
+      snapTargets.push({
+        y: roundMm(pMaxY),
+        label: `Stacked on top of ${peer.name}`,
+      });
+    }
   }
 
   let best: { y: number; label: string; dist: number } | null = null;

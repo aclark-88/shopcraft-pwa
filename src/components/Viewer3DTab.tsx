@@ -759,7 +759,6 @@ export function Viewer3DTab({
     async (drag: ActiveDragState) => {
       const draggedCab = cabinets.find((c) => c.id === drag.cabinetId);
       if (!draggedCab) return;
-      const wall = walls.find((w) => w.id === drag.wallId) ?? walls[0];
 
       const aisleChanged =
         drag.isIsland &&
@@ -795,46 +794,30 @@ export function Viewer3DTab({
       }
 
       if (isSwap && drag.swapTargetId) {
-        const isWallType = isElevatedWallUnit(draggedCab);
-        const sameTier = cabinets
-          .filter(
-            (c) =>
-              (c.wallId ?? walls[0].id) === drag.wallId &&
-              isElevatedWallUnit(c) === isWallType,
-          )
-          .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
-
-        const idxA = sameTier.findIndex((c) => c.id === draggedCab.id);
-        const idxB = sameTier.findIndex((c) => c.id === drag.swapTargetId);
-        if (idxA >= 0 && idxB >= 0 && idxA !== idxB) {
-          const reordered = [...sameTier];
-          const tmp = reordered[idxA];
-          reordered[idxA] = reordered[idxB];
-          reordered[idxB] = tmp;
-
-          let cursorX = Math.min(...sameTier.map((c) => c.position?.x ?? 0));
-          const otherTier = cabinets.filter(
-            (c) =>
-              (c.wallId ?? walls[0].id) === drag.wallId &&
-              isElevatedWallUnit(c) !== isWallType,
-          );
-          const updatedTier: Cabinet[] = [];
-          for (const cab of reordered) {
-            const check = findNearestValidX(
-              cab,
-              cursorX,
-              [...otherTier, ...updatedTier],
-              getWallTrackLengthMm(wall),
-              wall.windows ?? [],
-            );
-            const placed: Cabinet = {
-              ...cab,
-              position: { ...cab.position, x: check.x },
-            };
-            updatedTier.push(placed);
-            cursorX = roundMm(check.x + getCabinetTotalWidthMm(placed));
-          }
-          await db.cabinets.bulkPut(updatedTier);
+        // Surgical 2-unit swap ONLY: NEVER reflow or shove any other cabinets/shelves on the wall!
+        const targetCab = cabinets.find((c) => c.id === drag.swapTargetId);
+        if (targetCab && targetCab.id !== draggedCab.id) {
+          const aX = draggedCab.position?.x ?? 0;
+          const bX = targetCab.position?.x ?? 0;
+          const aW = getCabinetTotalWidthMm(draggedCab);
+          const bW = getCabinetTotalWidthMm(targetCab);
+          const leftStart = Math.min(aX, bX);
+          const aWasLeft = aX <= bX;
+          const nextA: Cabinet = {
+            ...draggedCab,
+            position: {
+              ...draggedCab.position,
+              x: roundMm(aWasLeft ? leftStart + bW : leftStart),
+            },
+          };
+          const nextB: Cabinet = {
+            ...targetCab,
+            position: {
+              ...targetCab.position,
+              x: roundMm(aWasLeft ? leftStart : leftStart + aW),
+            },
+          };
+          await db.cabinets.bulkPut([nextA, nextB]);
           showToast(`Swapped ${draggedCab.name} ⇄ ${drag.swapTargetLabel}`);
           return;
         }
@@ -1122,7 +1105,7 @@ export function Viewer3DTab({
           );
           if (
             canCrossWalls &&
-            (!curHit || curHit.xMm < -110 || curHit.xMm > activeWp.wall.lengthMm + 110)
+            (!curHit || curHit.xMm < -220 || curHit.xMm > activeWp.wall.lengthMm + 220)
           ) {
             const perimPlacements = wallPlacements.filter((p) => !p.isIsland);
             for (const candWp of perimPlacements) {
@@ -1136,7 +1119,7 @@ export function Viewer3DTab({
                 api.camera,
                 api.domElement,
               );
-              if (candHit && candHit.xMm >= -40 && candHit.xMm <= candWp.wall.lengthMm + 40) {
+              if (candHit && candHit.xMm >= 20 && candHit.xMm <= candWp.wall.lengthMm - 20) {
                 activeWp = candWp;
                 hitX = candHit.xMm;
                 hitY = candHit.hasVerticalHit ? candHit.yMm : null;
@@ -1158,6 +1141,17 @@ export function Viewer3DTab({
                 (c) => c.id !== cab.id && (c.wallId ?? walls[0].id) === activeWp.wall.id,
               );
 
+        // Collect floating shelves on OTHER perimeter walls so two corner shelves snap dead-level & butt cleanly!
+        const crossWallShelves =
+          cab.type === 'floating_shelf'
+            ? cabinets.filter(
+                (c) =>
+                  c.id !== cab.id &&
+                  c.type === 'floating_shelf' &&
+                  (c.wallId ?? walls[0].id) !== activeWp.wall.id,
+              )
+            : [];
+
         let nextY = currentDrag.previewY;
         let nextVerticalSnap: string | undefined;
         if (currentDrag.isElevated && hitY !== null && currentDrag.grabOffsetYMm !== undefined) {
@@ -1169,6 +1163,8 @@ export function Viewer3DTab({
             ceilingMm,
             crownReserveMm,
             counterTopMm,
+            32,
+            crossWallShelves,
           );
           nextY = vDrop.y;
           nextVerticalSnap = vDrop.snapReason;
@@ -1178,6 +1174,25 @@ export function Viewer3DTab({
           currentDrag.isElevated && nextY !== undefined
             ? { ...cab, wallId: activeWp.wall.id, position: { ...cab.position, y: nextY } }
             : { ...cab, wallId: activeWp.wall.id };
+
+        // Seamless 90° corner butt-joint snap points for floating shelves meeting a perpendicular shelf!
+        const cornerButtSnaps: { x: number; label: string }[] = [];
+        if (cab.type === 'floating_shelf' && crossWallShelves.length > 0) {
+          const shelfY = nextY ?? cabMinY;
+          for (const adj of crossWallShelves) {
+            const adjY = adj.position?.y > 0 ? adj.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+            if (Math.abs(adjY - shelfY) <= 45) {
+              cornerButtSnaps.push({
+                x: roundMm(adj.depth),
+                label: `Seamless corner butt to ${adj.name} (left)`,
+              });
+              cornerButtSnaps.push({
+                x: roundMm(Math.max(0, activeWp.trackLengthMm - adj.depth - cab.width)),
+                label: `Seamless corner butt to ${adj.name} (right)`,
+              });
+            }
+          }
+        }
 
         const effectiveGrabOffset =
           activeWp.wall.id === wallId ? currentDrag.grabOffsetMm : roundMm(cab.width / 2);
@@ -1189,6 +1204,7 @@ export function Viewer3DTab({
           activeWp.trackLengthMm,
           45,
           activeWp.wall.windows ?? [],
+          cornerButtSnaps,
         );
 
         // Skip React re-render if snapped position & target wall didn't actually change!
