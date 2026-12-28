@@ -357,7 +357,39 @@ export async function ensureInitialData(): Promise<AppSettingsRecord> {
 
 export async function updateShopSpecs(patch: Partial<ShopSpecs>): Promise<ShopSpecs> {
   const current = await ensureInitialData();
-  const nextSpecs: ShopSpecs = { ...current.shopSpecs, ...patch };
+  const cleanCountertopPatch = patch.countertop
+    ? Object.fromEntries(
+        Object.entries(patch.countertop).filter(([, v]) => v !== undefined),
+      )
+    : undefined;
+  const cleanPricingPatch = patch.pricing
+    ? Object.fromEntries(
+        Object.entries(patch.pricing).filter(([, v]) => v !== undefined),
+      )
+    : undefined;
+
+  const nextSpecs: ShopSpecs = {
+    ...current.shopSpecs,
+    ...patch,
+    ...(cleanCountertopPatch
+      ? {
+          countertop: {
+            ...DEFAULT_SHOP_SPECS.countertop,
+            ...(current.shopSpecs.countertop ?? {}),
+            ...cleanCountertopPatch,
+          },
+        }
+      : {}),
+    ...(cleanPricingPatch
+      ? {
+          pricing: {
+            ...DEFAULT_SHOP_SPECS.pricing,
+            ...(current.shopSpecs.pricing ?? {}),
+            ...cleanPricingPatch,
+          },
+        }
+      : {}),
+  };
   await db.settings.put({
     ...current,
     shopSpecs: nextSpecs,

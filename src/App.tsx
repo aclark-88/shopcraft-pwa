@@ -144,7 +144,11 @@ export function App() {
       },
       countertop: {
         ...DEFAULT_SHOP_SPECS.countertop,
-        ...(settings?.shopSpecs?.countertop ?? {}),
+        ...Object.fromEntries(
+          Object.entries(settings?.shopSpecs?.countertop ?? {}).filter(
+            ([, v]) => v !== undefined,
+          ),
+        ),
       },
     }),
     [settings?.shopSpecs],

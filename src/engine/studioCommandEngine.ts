@@ -522,16 +522,30 @@ export function executeStudioCommands(params: {
       const { countertop, ...rest } = cmd.patch;
       const mergedPatch: Partial<ShopSpecs> = { ...rest };
       if (countertop) {
+        const cleanCt: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(countertop)) {
+          if (v !== undefined && v !== null) cleanCt[k] = v;
+        }
+        const baseCt = currentSpecs.countertop ?? {
+          enabled: true,
+          material: 'calacatta_marble' as const,
+          thicknessMm: 38,
+          frontOverhangMm: 38,
+          sideOverhangMm: 25,
+          includeBackSplashCurb: false,
+        };
         mergedPatch.countertop = {
-          ...(currentSpecs.countertop ?? {
-            enabled: true,
-            material: 'calacatta_marble',
-            thicknessMm: 38,
-            frontOverhangMm: 38,
-            sideOverhangMm: 25,
-            includeBackSplashCurb: false,
-          }),
-          ...countertop,
+          enabled: baseCt.enabled !== false,
+          material: baseCt.material ?? 'calacatta_marble',
+          thicknessMm:
+            Number.isFinite(baseCt.thicknessMm) && baseCt.thicknessMm > 0
+              ? baseCt.thicknessMm
+              : 38,
+          frontOverhangMm: Number.isFinite(baseCt.frontOverhangMm) ? baseCt.frontOverhangMm : 38,
+          sideOverhangMm: Number.isFinite(baseCt.sideOverhangMm) ? baseCt.sideOverhangMm : 25,
+          includeBackSplashCurb: Boolean(baseCt.includeBackSplashCurb),
+          customColorHex: baseCt.customColorHex,
+          ...(cleanCt as Partial<ShopSpecs['countertop']>),
         };
       }
       specsPatch = { ...specsPatch, ...mergedPatch };

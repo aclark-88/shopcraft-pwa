@@ -84,7 +84,11 @@ function resolveSpecs(raw?: Partial<ShopSpecs>): ShopSpecs {
     },
     countertop: {
       ...DEFAULT_SHOP_SPECS.countertop,
-      ...(raw?.countertop ?? {}),
+      ...Object.fromEntries(
+        Object.entries(raw?.countertop ?? {}).filter(
+          ([, v]) => v !== undefined && v !== null,
+        ),
+      ),
     },
   };
 }

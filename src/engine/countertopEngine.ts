@@ -158,13 +158,18 @@ export function computeRoomCountertops(
   cabinets: Cabinet[],
   specs: ShopSpecs,
 ): CountertopSummary {
-  const ct = specs.countertop ?? {
-    enabled: true,
-    material: 'calacatta_marble',
-    thicknessMm: 38,
-    frontOverhangMm: 38,
-    sideOverhangMm: 25,
-    includeBackSplashCurb: false,
+  const rawCt = specs.countertop;
+  const ct = {
+    enabled: rawCt?.enabled !== false,
+    material: rawCt?.material ?? 'calacatta_marble',
+    thicknessMm:
+      Number.isFinite(rawCt?.thicknessMm) && (rawCt?.thicknessMm ?? 0) > 0
+        ? rawCt!.thicknessMm
+        : 38,
+    frontOverhangMm: Number.isFinite(rawCt?.frontOverhangMm) ? rawCt!.frontOverhangMm : 38,
+    sideOverhangMm: Number.isFinite(rawCt?.sideOverhangMm) ? rawCt!.sideOverhangMm : 25,
+    includeBackSplashCurb: Boolean(rawCt?.includeBackSplashCurb),
+    customColorHex: rawCt?.customColorHex,
   };
 
   const baseCabs = cabinets.filter(isCounterBearingUnit);
@@ -196,8 +201,34 @@ export function computeRoomCountertops(
 
   const segments: CountertopSegment[] = [];
   const perimeterWalls = room.walls.filter((w) => !isIslandWall(w));
-  const hasRightReturn = perimeterWalls.length >= 2;
-  const hasLeftReturn = perimeterWalls.length >= 3;
+  const layout =
+    room.layoutPreset ??
+    (perimeterWalls.length >= 3
+      ? 'u_shape'
+      : perimeterWalls.length === 2
+        ? 'l_shape_right'
+        : 'single_wall');
+  const hasRightReturn =
+    perimeterWalls.length >= 2 && (layout === 'l_shape_right' || layout === 'u_shape');
+  const hasLeftReturn =
+    (perimeterWalls.length >= 2 && layout === 'l_shape_left') ||
+    (perimeterWalls.length >= 3 && layout === 'u_shape');
+
+  // Pre-check whether Back Wall has base cabinets reaching the left/right 90° corners
+  // so intersecting return walls butt flush without overlapping or leaving corner gaps!
+  const backWall = perimeterWalls[0];
+  const backBases = backWall
+    ? cabinets.filter(
+        (c) => (c.wallId ?? room.walls[0]?.id) === backWall.id && isCounterBearingUnit(c),
+      )
+    : [];
+  const backWallHasBaseAtLeftCorner =
+    Boolean(backWall) && backBases.some((c) => (c.position?.x ?? 0) <= 1150);
+  const backWallHasBaseAtRightCorner =
+    Boolean(backWall) &&
+    backBases.some(
+      (c) => backWall.lengthMm - ((c.position?.x ?? 0) + getCabinetTotalWidthMm(c)) <= 1150,
+    );
 
   for (const wall of room.walls) {
     const isIsland = isIslandWall(wall);
@@ -285,7 +316,7 @@ export function computeRoomCountertops(
         const bx = blk.position?.x ?? 0;
         return bx >= lastEnd - 10 && bx <= curStart + 10;
       });
-      if (!blockerInBetween && gap <= 80 && Math.abs(last.height - cab.height) <= 15) {
+      if (!blockerInBetween && gap <= 150 && Math.abs(last.height - cab.height) <= 15) {
         prevRun.push(cab);
       } else {
         runs.push([cab]);
@@ -293,6 +324,10 @@ export function computeRoomCountertops(
     }
 
     const wallIdx = perimeterWalls.findIndex((pw) => pw.id === wall.id);
+    const isBackWall = wallIdx === 0;
+    const isRightReturn = wallIdx === 1 && hasRightReturn;
+    const isLeftReturn =
+      (wallIdx === 1 && layout === 'l_shape_left') || (wallIdx === 2 && hasLeftReturn);
 
     runs.forEach((run, rIdx) => {
       let startX = Math.min(...run.map((c) => c.position?.x ?? 0));
@@ -304,43 +339,56 @@ export function computeRoomCountertops(
 
       const touchesLeftWall = startX <= 45;
       const touchesRightWall = Math.abs(wall.lengthMm - endX) <= 45;
-      const blockerOnLeft = tallBlockers.some(
-        (b) => Math.abs((b.position?.x ?? 0) + getCabinetTotalWidthMm(b) - startX) <= 45,
-      );
-      const blockerOnRight = tallBlockers.some(
-        (b) => Math.abs((b.position?.x ?? 0) - endX) <= 45,
-      );
+      const blockerOnLeft = tallBlockers.some((b) => {
+        const bEnd = (b.position?.x ?? 0) + getCabinetTotalWidthMm(b);
+        return bEnd <= startX + 45 && bEnd >= Math.max(0, startX - 1150);
+      });
+      const blockerOnRight = tallBlockers.some((b) => {
+        const bStart = b.position?.x ?? 0;
+        return bStart >= endX - 45 && bStart <= Math.min(wall.lengthMm, endX + 1150);
+      });
 
-      // Bridge cleanly into 90° inside corner if this run terminates near an L-corner!
-      const isBackWall = wallIdx === 0;
-      const isRightReturn = wallIdx === 1;
-      const isLeftReturn = wallIdx === 2;
+      // Bridge cleanly ALL THE WAY into every 90° L-shape / U-shape inside corner (even over 3"-4" corner fillers & blind corners!)
+      let bridgedLeftCorner = false;
+      let bridgedRightCorner = false;
+      const CORNER_BRIDGE_MAX_MM = 1150;
 
-      if (isBackWall && hasRightReturn && wall.lengthMm - endX <= 760 && !blockerOnRight) {
+      if (isBackWall && hasRightReturn && wall.lengthMm - endX <= CORNER_BRIDGE_MAX_MM && !blockerOnRight) {
         endX = wall.lengthMm;
+        bridgedRightCorner = true;
       }
-      if (isBackWall && hasLeftReturn && startX <= 760 && !blockerOnLeft) {
+      if (isBackWall && hasLeftReturn && startX <= CORNER_BRIDGE_MAX_MM && !blockerOnLeft) {
         startX = 0;
+        bridgedLeftCorner = true;
       }
-      if (isRightReturn && startX <= 760 && !blockerOnLeft) {
-        // Right return meets back wall corner cleanly at back wall base front depth (610 + front overhang)
-        startX = Math.min(startX, 610 + ct.frontOverhangMm);
+      if (isRightReturn && startX <= CORNER_BRIDGE_MAX_MM && !blockerOnLeft) {
+        // Right return meets back wall countertop dead-flush at back wall front overhang (or wall corner if back wall has no base there)
+        startX = backWallHasBaseAtRightCorner
+          ? Math.min(startX, 610 + ct.frontOverhangMm)
+          : 0;
+        bridgedLeftCorner = true;
       }
-      if (isLeftReturn && wall.lengthMm - endX <= 760 && !blockerOnRight) {
-        endX = Math.max(endX, wall.lengthMm - (610 + ct.frontOverhangMm));
+      if (isLeftReturn && wall.lengthMm - endX <= CORNER_BRIDGE_MAX_MM && !blockerOnRight) {
+        // Left return meets back wall countertop dead-flush at left 90° corner!
+        endX = backWallHasBaseAtLeftCorner
+          ? Math.max(endX, wall.lengthMm - (610 + ct.frontOverhangMm))
+          : wall.lengthMm;
+        bridgedRightCorner = true;
       }
 
-      // Add exposed side overhang ONLY on open ends (never into walls or tall appliances!)
-      if (!touchesLeftWall && !blockerOnLeft && !(isRightReturn && startX <= 700)) {
+      // Add exposed side overhang ONLY on open ends (never into walls, bridged corners, or tall appliances!)
+      if (!touchesLeftWall && !blockerOnLeft && !bridgedLeftCorner) {
         startX = Math.max(0, startX - ct.sideOverhangMm);
       } else if (touchesLeftWall) {
         startX = 0;
       }
-      if (!touchesRightWall && !blockerOnRight && !(isLeftReturn && wall.lengthMm - endX <= 700)) {
+      if (!touchesRightWall && !blockerOnRight && !bridgedRightCorner) {
         endX = Math.min(wall.lengthMm, endX + ct.sideOverhangMm);
       } else if (touchesRightWall) {
         endX = wall.lengthMm;
       }
+
+      if (endX <= startX + 10) return;
 
       const depthTotal = roundMm(maxDepth + ct.frontOverhangMm);
       const areaSqFt = roundMm((endX - startX) * depthTotal * SQ_MM_TO_SQ_FT, 1);

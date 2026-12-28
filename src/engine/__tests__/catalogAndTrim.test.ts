@@ -881,4 +881,90 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     expect(hoodWarn!.quickFixes?.[0].patch.position?.y).toBe(1676); // raises to 66" (30" clearance!)
     expect(recs.some((r) => r.id === `dw-far-sink-${farDw.id}`)).toBe(true);
   });
+
+  it('catches left-corner trash pull-out vs drawer clashes on BOTH sides and renders countertops cleanly into every 90° corner even with partial countertop specs', () => {
+    const basePreset = CABINET_CATALOG.find((p) => p.id === 'std-base-single')!;
+    const dbPreset = CABINET_CATALOG.find((p) => p.id === 'std-db-3')!;
+
+    // Back Wall: Trash Pull-Out sitting close to the left 90° corner (with 0 left filler)
+    const trashPull = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r-u',
+      wallId: 'w-back',
+      label: 'B1',
+      widthMm: 457,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    trashPull.name = '18" Double Trash Pull-Out';
+    trashPull.position.x = 610; // flush against left return depth -> zero corner filler!
+
+    // Left Return Wall: 3-Drawer Bank sitting close to the same left 90° corner (with 0 right filler)
+    const leftDrawer = buildCabinetFromCatalog({
+      preset: dbPreset,
+      roomId: 'r-u',
+      wallId: 'w-left',
+      label: 'DB1',
+      widthMm: 762,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'three_drawer',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    // Left wall length 2400 -> inside corner is at x=2400 (610mm deep = x=1790). Put drawer bank ending at 1790!
+    leftDrawer.position.x = 1028;
+
+    const uRoom = {
+      id: 'r-u',
+      projectId: 'p1',
+      name: 'U-Shape Corner Test',
+      ceilingHeightMm: 2743,
+      layoutPreset: 'u_shape' as const,
+      walls: [
+        { id: 'w-back', name: 'Back Wall', zone: 'perimeter_wall' as const, lengthMm: 3600 },
+        { id: 'w-right', name: 'Right Wall', zone: 'perimeter_wall' as const, lengthMm: 2400 },
+        { id: 'w-left', name: 'Left Wall', zone: 'perimeter_wall' as const, lengthMm: 2400 },
+      ],
+      updatedAt: Date.now(),
+    };
+
+    // 1. Both Back Wall Trash Pull-Out AND Left Return Drawer Bank MUST be flagged for 3" corner fillers!
+    const recs = analyzeRoomTrimAndEnds(uRoom, [trashPull, leftDrawer], DEFAULT_SHOP_SPECS);
+    const trashRec = recs.find((r) => r.id.startsWith(`corner-pull-clash-${trashPull.id}-`));
+    const drawerRec = recs.find((r) => r.id.startsWith(`corner-pull-clash-${leftDrawer.id}-`));
+    expect(trashRec).toBeDefined();
+    expect(trashRec!.quickFixes?.[0].patch.leftFillerWidth).toBe(76);
+    expect(drawerRec).toBeDefined();
+    expect(drawerRec!.quickFixes?.[0].patch.rightFillerWidth).toBe(76);
+
+    // 2. Countertop MUST still render even when specs.countertop is a partial object missing `enabled`/`thicknessMm`
+    const partialSpecs = {
+      ...DEFAULT_SHOP_SPECS,
+      countertop: { material: 'calacatta_marble' } as unknown as (typeof DEFAULT_SHOP_SPECS)['countertop'],
+    };
+    const ctSummary = computeRoomCountertops(uRoom, [trashPull, leftDrawer], partialSpecs);
+    expect(ctSummary.segments.length).toBe(2);
+
+    // Back wall countertop bridges ALL THE WAY into the left 90° corner (startXMm === 0)
+    const backTop = ctSummary.segments.find((s) => s.wallId === 'w-back')!;
+    expect(backTop.startXMm).toBe(0);
+    expect(backTop.thicknessMm).toBe(38);
+
+    // Left return wall countertop extends cleanly to meet Back Wall countertop overhang with zero corner gap!
+    const leftTop = ctSummary.segments.find((s) => s.wallId === 'w-left')!;
+    expect(leftTop.endXMm).toBeGreaterThanOrEqual(2400 - (610 + 38));
+
+    // After spacing leftDrawer back by 76mm (3" corner filler clearance), countertop STILL bridges dead-flush to 2400 - (610 + 38)!
+    const spacedLeftDrawer: Cabinet = {
+      ...leftDrawer,
+      position: { ...leftDrawer.position, x: 952 }, // ends at 1714 -> 76mm shy of 1790
+    };
+    const ctSpaced = computeRoomCountertops(uRoom, [trashPull, spacedLeftDrawer], partialSpecs);
+    const spacedLeftTop = ctSpaced.segments.find((s) => s.wallId === 'w-left')!;
+    expect(spacedLeftTop.endXMm).toBe(2400 - (610 + 38));
+  });
 });

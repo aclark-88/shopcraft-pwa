@@ -493,14 +493,31 @@ export function getWallInsideCornerReserves(
   wall: RoomWall,
 ): { startBaseMm: number; startUpperMm: number; endBaseMm: number; endUpperMm: number } {
   if (!room) return { startBaseMm: 0, startUpperMm: 0, endBaseMm: 0, endUpperMm: 0 };
-  const isIsland = wall.name.toLowerCase().includes('island');
+  const isIsland = isIslandWall(wall);
   if (isIsland) return { startBaseMm: 0, startUpperMm: 0, endBaseMm: 0, endUpperMm: 0 };
-  const layout = room.layoutPreset;
+  const perimeter = room.walls.filter((w) => !isIslandWall(w));
+  if (perimeter.length < 2) {
+    return { startBaseMm: 0, startUpperMm: 0, endBaseMm: 0, endUpperMm: 0 };
+  }
+  const layout =
+    room.layoutPreset ??
+    (perimeter.length >= 3 ? 'u_shape' : 'l_shape_right');
   if (layout === 'single_wall' || layout === 'galley') {
     return { startBaseMm: 0, startUpperMm: 0, endBaseMm: 0, endUpperMm: 0 };
   }
-  const perimeter = room.walls.filter((w) => !w.name.toLowerCase().includes('island'));
+
   const idx = perimeter.findIndex((w) => w.id === wall.id);
+  // Wall 0 (Back Wall): reserve 90° corner filler clearance on whichever end meets a return wall!
+  if (idx === 0) {
+    const hasLeft = layout === 'l_shape_left' || (layout === 'u_shape' && perimeter.length >= 3);
+    const hasRight = layout === 'l_shape_right' || layout === 'u_shape';
+    return {
+      startBaseMm: hasLeft ? 686 : 0,
+      startUpperMm: hasLeft ? 380 : 0,
+      endBaseMm: hasRight ? 686 : 0,
+      endUpperMm: hasRight ? 380 : 0,
+    };
+  }
   // Wall 1 (Right/East return) meets Back Wall at X=0!
   if (idx === 1 && layout !== 'l_shape_left') {
     return { startBaseMm: 686, startUpperMm: 380, endBaseMm: 0, endUpperMm: 0 };
