@@ -45,6 +45,7 @@ export type Studio3DCommand =
         y?: number;
         /** Only applied if cabinet is on a freestanding island! */
         rotationY?: 0 | 90 | 180 | 270;
+        doorSwing?: 'left' | 'right' | 'pair';
         leftFillerWidth?: number;
         rightFillerWidth?: number;
         leftEndTreatment?: ExposedEndTreatment;
@@ -241,6 +242,9 @@ export function executeStudioCommands(params: {
         (p.rotationY === 0 || p.rotationY === 90 || p.rotationY === 180 || p.rotationY === 270)
       ) {
         updated.position.rotationY = p.rotationY;
+      }
+      if (p.doorSwing && updated.doorConfig.count > 0) {
+        updated.doorConfig = { ...updated.doorConfig, swing: p.doorSwing };
       }
       if (typeof p.leftFillerWidth === 'number' && !onIsland) {
         updated.leftFillerWidth = Math.max(0, Math.min(200, roundMm(p.leftFillerWidth)));

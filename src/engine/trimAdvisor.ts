@@ -1,7 +1,16 @@
-import type { Cabinet, ExposedEndTreatment, Room } from '../types/cabinet';
+import type {
+  ApplianceCategory,
+  Cabinet,
+  ExposedEndTreatment,
+  Room,
+} from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
 import { formatDimension, roundMm } from '../utils/units';
-import { getCabinetLocalBox, getWallInsideCornerReserves } from './layoutEngine';
+import {
+  getCabinetLocalBox,
+  getWallInsideCornerReserves,
+  isIslandWall,
+} from './layoutEngine';
 import { computeRoomCountertops } from './countertopEngine';
 
 export type TrimAdviceKind =
@@ -9,6 +18,9 @@ export type TrimAdviceKind =
   | 'exposed_end_panel'
   | 'wall_scribe_filler'
   | 'inside_corner_clearance'
+  | 'door_swing_clash'
+  | 'handle_clearance'
+  | 'appliance_clearance'
   | 'island_panel_wrap'
   | 'countertop_height'
   | 'crown_molding'
@@ -25,11 +37,122 @@ export interface Recommendation3DPreview {
     | 'add_shaker_end'
     | 'remove_conflict'
     | 'corner_clearance'
+    | 'swing_clash'
+    | 'handle_clearance'
     | 'island_wrap';
   /** Width/thickness of proposed trim piece in mm for the glowing 3D preview */
   previewWidthMm?: number;
   /** Plain-English 1-line summary of exactly what changes when applied */
   changeSummary: string;
+}
+
+interface ApplianceClearanceProfile {
+  isAppliance: boolean;
+  category?: ApplianceCategory;
+  handleProjectionMm: number;
+  wallHingeFillerMm: number;
+  isHeatSource: boolean;
+  isDropDownDoor: boolean;
+}
+
+function getApplianceClearanceProfile(cab: Cabinet): ApplianceClearanceProfile {
+  if (cab.type === 'induction_cooktop_base') {
+    return {
+      isAppliance: true,
+      category: 'cooktop',
+      handleProjectionMm: 38,
+      wallHingeFillerMm: 76,
+      isHeatSource: true,
+      isDropDownDoor: false,
+    };
+  }
+  if (cab.type === 'appliance_cabinet') {
+    const cat = cab.applianceConfig?.applianceCategory ?? 'coffee_machine';
+    const isOven = cat === 'wall_oven' || cab.name.toLowerCase().includes('oven');
+    return {
+      isAppliance: true,
+      category: cat,
+      handleProjectionMm: isOven ? 76 : 45,
+      wallHingeFillerMm: 38,
+      isHeatSource: isOven,
+      isDropDownDoor: isOven,
+    };
+  }
+  if (cab.type === 'undercounter_appliance_opening') {
+    const lower = `${cab.name} ${cab.undercounterConfig?.applianceName ?? ''}`.toLowerCase();
+    const cat: ApplianceCategory =
+      cab.undercounterConfig?.applianceCategory ??
+      (lower.includes('fridge') || lower.includes('refrigerator')
+        ? lower.includes('wine') || lower.includes('beverage')
+          ? 'wine_fridge'
+          : 'refrigerator'
+        : lower.includes('dishwasher')
+          ? 'dishwasher'
+          : lower.includes('range') || lower.includes('stove')
+            ? 'range'
+            : 'other');
+    const panelReady = Boolean(cab.undercounterConfig?.panelReady);
+
+    if (cat === 'refrigerator') {
+      return {
+        isAppliance: true,
+        category: 'refrigerator',
+        handleProjectionMm: panelReady ? 42 : 95,
+        wallHingeFillerMm: 76, // 3" so French/column doors open past 90° for crisper bins
+        isHeatSource: false,
+        isDropDownDoor: false,
+      };
+    }
+    if (cat === 'range') {
+      return {
+        isAppliance: true,
+        category: 'range',
+        handleProjectionMm: 82, // heavy pro range oven handle projects ~3.25"
+        wallHingeFillerMm: 76, // min 3" pot-handle & wall heat clearance
+        isHeatSource: true,
+        isDropDownDoor: true,
+      };
+    }
+    if (cat === 'dishwasher') {
+      return {
+        isAppliance: true,
+        category: 'dishwasher',
+        handleProjectionMm: panelReady ? 36 : 62,
+        wallHingeFillerMm: 38,
+        isHeatSource: false,
+        isDropDownDoor: true,
+      };
+    }
+    if (cat === 'wine_fridge') {
+      return {
+        isAppliance: true,
+        category: 'wine_fridge',
+        handleProjectionMm: panelReady ? 36 : 58,
+        wallHingeFillerMm: 50,
+        isHeatSource: false,
+        isDropDownDoor: false,
+      };
+    }
+    return {
+      isAppliance: true,
+      category: cat,
+      handleProjectionMm: 50,
+      wallHingeFillerMm: 38,
+      isHeatSource: false,
+      isDropDownDoor: false,
+    };
+  }
+  return {
+    isAppliance: false,
+    handleProjectionMm: 38,
+    wallHingeFillerMm: 38,
+    isHeatSource: false,
+    isDropDownDoor: false,
+  };
+}
+
+function hasActiveDrawers(cab: Cabinet): boolean {
+  return cab.drawerStack.some((d) => d.slotType === 'drawer');
 }
 
 export interface TrimRecommendation {
@@ -83,7 +206,7 @@ export function analyzeRoomTrimAndEnds(
   let exposedBaseEndsCount = 0;
 
   for (const wall of room.walls) {
-    const isIsland = wall.name.toLowerCase().includes('island');
+    const isIsland = isIslandWall(wall);
     const onWall = cabinets.filter((c) => (c.wallId ?? room.walls[0]?.id) === wall.id);
     if (onWall.length === 0) continue;
 
@@ -120,10 +243,200 @@ export function analyzeRoomTrimAndEnds(
     }
 
     for (const { cab, box } of boxes) {
-      if (cab.type === 'undercounter_appliance_opening' || cab.type === 'floating_shelf') continue;
+      if (cab.type === 'floating_shelf') continue;
+
+      const friendlyName = cab.name || cab.label;
+      const appProfile = getApplianceClearanceProfile(cab);
+
+      // INTIMATE APPLIANCE-SPECIFIC CLEARANCE CHECKS (Fridges, Ranges, Dishwashers, Wine Coolers!)
+      if (cab.type === 'undercounter_appliance_opening') {
+        const leftTouchWall = !isIsland && box.minX <= 30 && cornerReserves.startBaseMm === 0;
+        const rightTouchWall = !isIsland && Math.abs(wall.lengthMm - box.maxX) <= 30 && cornerReserves.endBaseMm === 0;
+        const leftFiller = cab.leftFillerWidth ?? 0;
+        const rightFiller = cab.rightFillerWidth ?? 0;
+
+        // 1. Refrigerator / Wine Fridge door hinge swing against a side wall (needs 2"–3" so doors open past 90° & crispers slide out!)
+        if (
+          (appProfile.category === 'refrigerator' || appProfile.category === 'wine_fridge') &&
+          ((leftTouchWall && leftFiller < appProfile.wallHingeFillerMm - 10) ||
+            (rightTouchWall && rightFiller < appProfile.wallHingeFillerMm - 10))
+        ) {
+          const wallSide: 'left' | 'right' = leftTouchWall ? 'left' : 'right';
+          const reqMm = appProfile.wallHingeFillerMm;
+          recs.push({
+            id: `app-wall-hinge-${cab.id}-${wallSide}`,
+            severity: 'action',
+            kind: 'appliance_clearance',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: cab.id,
+            cabinetLabel: cab.label,
+            cabinetName: friendlyName,
+            locationHint: `${wallSide === 'left' ? 'Left' : 'Right'} wall · ${wall.name}`,
+            side: wallSide,
+            title: `${friendlyName} door will bind against ${wallSide} wall`,
+            reason: `Refrigerator & beverage doors swing wide — without ${formatDimension(reqMm, u, 0)} (${reqMm >= 70 ? '3"' : '2"'}) of hinge clearance filler against the ${wallSide} wall, doors hit drywall and crisper drawers/racks cannot pull out.`,
+            recommendation: `Add a ${formatDimension(reqMm, u, 0)} hinge-clearance filler strip on the ${wallSide} wall side.`,
+            preview3D: {
+              cabinetId: cab.id,
+              wallId: wall.id,
+              side: wallSide,
+              visualKind: 'handle_clearance',
+              previewWidthMm: reqMm,
+              changeSummary: `Adds ${formatDimension(reqMm, u, 0)} hinge-swing filler so ${friendlyName} doors open past 90°`,
+            },
+            quickFixes: [
+              {
+                label: `+ ${reqMm >= 70 ? '3"' : '2"'} Hinge Filler`,
+                patch:
+                  wallSide === 'left'
+                    ? { leftFillerWidth: reqMm }
+                    : { rightFillerWidth: reqMm },
+              },
+            ],
+          });
+        }
+
+        // 2. Pro Range directly against a wall (pot handles + wall heat safety!)
+        if (
+          appProfile.category === 'range' &&
+          ((leftTouchWall && leftFiller < 76) || (rightTouchWall && rightFiller < 76))
+        ) {
+          const wallSide: 'left' | 'right' = leftTouchWall ? 'left' : 'right';
+          recs.push({
+            id: `range-wall-heat-${cab.id}-${wallSide}`,
+            severity: 'action',
+            kind: 'appliance_clearance',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: cab.id,
+            cabinetLabel: cab.label,
+            cabinetName: friendlyName,
+            locationHint: `${wallSide === 'left' ? 'Left' : 'Right'} wall · ${wall.name}`,
+            side: wallSide,
+            title: `${friendlyName} too close to ${wallSide} wall (pot handles & heat)`,
+            reason:
+              'Ranges placed tight against a side wall trap pot handles and scorch drywall. NKBA recommends 12" counter landing (or at minimum a 3" clearance filler).',
+            recommendation: `Add at least a 3" (76mm) filler strip or place a 12"+ base cabinet on the ${wallSide} side.`,
+            preview3D: {
+              cabinetId: cab.id,
+              wallId: wall.id,
+              side: wallSide,
+              visualKind: 'handle_clearance',
+              previewWidthMm: 76,
+              changeSummary: `Adds 3" (76mm) heat & pot-handle clearance filler beside ${friendlyName}`,
+            },
+            quickFixes: [
+              {
+                label: '+ 3" Heat/Handle Filler',
+                patch:
+                  wallSide === 'left'
+                    ? { leftFillerWidth: 76 }
+                    : { rightFillerWidth: 76 },
+              },
+            ],
+          });
+        }
+
+        // 3. Dishwasher trapped in 90° inside corner OR missing open-end countertop support panel
+        if (appProfile.category === 'dishwasher') {
+          if (cornerReserves.startBaseMm > 0 && box.minX < cornerReserves.startBaseMm - 30) {
+            recs.push({
+              id: `dw-corner-${cab.id}`,
+              severity: 'action',
+              kind: 'appliance_clearance',
+              wallId: wall.id,
+              wallName: wall.name,
+              cabinetId: cab.id,
+              cabinetLabel: cab.label,
+              cabinetName: friendlyName,
+              locationHint: `Inside 90° Corner · ${wall.name}`,
+              side: 'left',
+              title: `${friendlyName} door will clash in the 90° corner`,
+              reason:
+                'A dishwasher door drops down 27" when open — tucked tight into an inside corner, the open door hits perpendicular cabinet handles and blocks loading.',
+              recommendation: 'Shift the dishwasher clear of the corner with a 3" corner filler.',
+              preview3D: {
+                cabinetId: cab.id,
+                wallId: wall.id,
+                side: 'left',
+                visualKind: 'corner_clearance',
+                previewWidthMm: 76,
+                changeSummary: `Shifts ${friendlyName} clear of the 90° corner with 3" filler`,
+              },
+              quickFixes: [
+                {
+                  label: 'Shift Clear + 3" Corner Filler',
+                  patch: {
+                    position: { ...cab.position, x: Math.max(0, cornerReserves.startBaseMm - 76) },
+                    leftFillerWidth: 76,
+                  },
+                },
+              ],
+            });
+          }
+
+          // Open end support check for countertop above dishwasher
+          (['left', 'right'] as const).forEach((side) => {
+            const edgeX = side === 'left' ? box.minX : box.maxX;
+            const atWall =
+              !isIsland &&
+              (side === 'left' ? edgeX <= 25 : Math.abs(wall.lengthMm - edgeX) <= 25);
+            const hasNeighbor = boxes.some(({ cab: o, box: ob }) => {
+              if (o.id === cab.id) return false;
+              const touches =
+                side === 'left'
+                  ? Math.abs(ob.maxX - edgeX) <= 25
+                  : Math.abs(ob.minX - edgeX) <= 25;
+              return touches && ob.minY <= 100 && ob.maxY >= 700;
+            });
+            const hasPanel =
+              side === 'left'
+                ? Boolean(cab.undercounterConfig?.leftEndPanel)
+                : Boolean(cab.undercounterConfig?.rightEndPanel);
+            if (!atWall && !hasNeighbor && !hasPanel && cab.undercounterConfig) {
+              recs.push({
+                id: `dw-support-${cab.id}-${side}`,
+                severity: 'action',
+                kind: 'appliance_clearance',
+                wallId: wall.id,
+                wallName: wall.name,
+                cabinetId: cab.id,
+                cabinetLabel: cab.label,
+                cabinetName: friendlyName,
+                locationHint: `${side === 'left' ? 'Left' : 'Right'} open end · ${wall.name}`,
+                side,
+                title: `${friendlyName} needs a ${side} countertop support panel`,
+                reason:
+                  'Dishwashers have no cabinet carcass — at an open end of a run, the stone countertop has nothing to rest on without a full-height 3/4" end panel.',
+                recommendation: `Enable the 3/4" flanking ${side} end support panel on ${friendlyName}.`,
+                preview3D: {
+                  cabinetId: cab.id,
+                  wallId: wall.id,
+                  side,
+                  visualKind: 'add_shaker_end',
+                  previewWidthMm: 19,
+                  changeSummary: `Adds 3/4" structural countertop support panel on ${side} side of ${friendlyName}`,
+                },
+                quickFixes: [
+                  {
+                    label: `+ 3/4" ${side === 'left' ? 'Left' : 'Right'} Support Panel`,
+                    patch: {
+                      undercounterConfig: {
+                        ...cab.undercounterConfig,
+                        ...(side === 'left' ? { leftEndPanel: true } : { rightEndPanel: true }),
+                      },
+                    },
+                  },
+                ],
+              });
+            }
+          });
+        }
+        continue;
+      }
 
       const isWallUpper = cab.type === 'wall';
-      const friendlyName = cab.name || cab.label;
       if (isWallUpper) {
         totalUpperLightRailMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
         totalCrownMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
@@ -288,7 +601,104 @@ export function analyzeRoomTrimAndEnds(
           return;
         }
 
-        // 1. Wall-End Scribe Filler Check (NKBA: 25–38mm against walls)
+        // 1. ERGONOMIC HARDWARE, DOOR SWING & DRAWER PULL WALL-CLEARANCE CHECKS!
+        const hasDrawers = hasActiveDrawers(cab);
+        const doorOpensTowardWall =
+          cab.doorConfig.count > 0 &&
+          ((side === 'left' && (cab.doorConfig.swing === 'left' || cab.doorConfig.swing === 'pair' || !cab.doorConfig.swing)) ||
+            (side === 'right' && (cab.doorConfig.swing === 'right' || cab.doorConfig.swing === 'pair')));
+
+        // 1A. Door swinging straight into a side wall without hardware handle clearance!
+        if (againstWall && doorOpensTowardWall && fillerW < 38) {
+          recs.push({
+            id: `swing-wall-${cab.id}-${side}`,
+            severity: 'action',
+            kind: 'door_swing_clash',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: cab.id,
+            cabinetLabel: cab.label,
+            cabinetName: friendlyName,
+            locationHint: `${sideLabel} wall · ${wall.name}`,
+            side,
+            title: `${friendlyName} door handle will hit the ${side} wall`,
+            reason: `This door is hinged on the ${side} side against drywall with ${fillerW > 0 ? `only ${formatDimension(fillerW, u, 0)}` : 'zero'} filler — standard pulls/knobs (~1½") will slam into the wall before the door reaches 90°.`,
+            recommendation:
+              cab.doorConfig.count === 1
+                ? `Add a 1½" (38mm) handle-clearance filler on the ${side} edge, OR flip the hinge swing to the opposite side.`
+                : `Add a 1½" (38mm) handle-clearance filler strip on the ${side} edge against the wall.`,
+            preview3D: {
+              cabinetId: cab.id,
+              wallId: wall.id,
+              side,
+              visualKind: 'swing_clash',
+              previewWidthMm: 38,
+              changeSummary: `Adds 1½" (38mm) handle-clearance filler on ${side} wall side of ${friendlyName}`,
+            },
+            quickFixes: [
+              {
+                label: `+ 1½" Handle Filler`,
+                patch:
+                  side === 'left'
+                    ? { leftFillerWidth: 38, leftEndTreatment: 'raw', againstWallSide: 'left' }
+                    : { rightFillerWidth: 38, rightEndTreatment: 'raw', againstWallSide: 'right' },
+              },
+              ...(cab.doorConfig.count === 1
+                ? [
+                    {
+                      label: `Flip Hinge Swing (${side === 'left' ? 'Right' : 'Left'})`,
+                      patch: {
+                        doorConfig: {
+                          ...cab.doorConfig,
+                          swing: (side === 'left' ? 'right' : 'left') as 'left' | 'right',
+                        },
+                      },
+                    },
+                  ]
+                : []),
+            ],
+          });
+          return;
+        }
+
+        // 1B. Drawers pulling out directly against a side wall without pull/casing clearance!
+        if (againstWall && hasDrawers && fillerW < 38) {
+          recs.push({
+            id: `drawer-wall-${cab.id}-${side}`,
+            severity: 'action',
+            kind: 'handle_clearance',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: cab.id,
+            cabinetLabel: cab.label,
+            cabinetName: friendlyName,
+            locationHint: `${sideLabel} wall · ${wall.name}`,
+            side,
+            title: `${friendlyName} drawers need ${side} wall pull clearance`,
+            reason: `Drawers pulling straight out beside a ${side} wall need at least 1½" (38mm) filler so drawer fronts & pulls clear out-of-plumb drywall, baseboard, and window casing.`,
+            recommendation: `Add a flush 38mm (1½") filler strip on the ${side} wall edge.`,
+            preview3D: {
+              cabinetId: cab.id,
+              wallId: wall.id,
+              side,
+              visualKind: 'handle_clearance',
+              previewWidthMm: 38,
+              changeSummary: `Adds 1½" (38mm) drawer-pull clearance filler on ${side} wall side of ${friendlyName}`,
+            },
+            quickFixes: [
+              {
+                label: `+ 1½" Drawer Clearance Filler`,
+                patch:
+                  side === 'left'
+                    ? { leftFillerWidth: 38, leftEndTreatment: 'raw', againstWallSide: 'left' }
+                    : { rightFillerWidth: 38, rightEndTreatment: 'raw', againstWallSide: 'right' },
+              },
+            ],
+          });
+          return;
+        }
+
+        // 1C. Wall-End Scribe Filler Check for remaining cabinets against walls (NKBA: 25–38mm)
         if (againstWall && fillerW < 25) {
           recs.push({
             id: `scribe-${cab.id}-${side}`,
@@ -324,6 +734,96 @@ export function analyzeRoomTrimAndEnds(
             ],
           });
           return;
+        }
+
+        // 1D. DRAWER / DOOR ADJACENT TO PROTRUDING APPLIANCE HANDLE (Range, Fridge, Oven, Dishwasher)!
+        if (neighbor) {
+          const nCab = neighbor.cab;
+          const nProf = getApplianceClearanceProfile(nCab);
+          const nProtrudes =
+            nProf.isAppliance &&
+            (nProf.handleProjectionMm >= 55 || nCab.depth > cab.depth + 8);
+          const combinedGapBetween =
+            fillerW + (side === 'left' ? (nCab.rightFillerWidth ?? 0) : (nCab.leftFillerWidth ?? 0));
+
+          if (nProtrudes && (hasDrawers || doorOpensTowardWall || cab.doorConfig.count > 0) && combinedGapBetween < 38) {
+            recs.push({
+              id: `app-handle-clash-${cab.id}-${side}`,
+              severity: 'action',
+              kind: 'handle_clearance',
+              wallId: wall.id,
+              wallName: wall.name,
+              cabinetId: cab.id,
+              cabinetLabel: cab.label,
+              cabinetName: friendlyName,
+              locationHint: `${sideLabel} side next to ${nCab.name}`,
+              side,
+              title: `${friendlyName} may hit ${nCab.name} handle`,
+              reason: `${nCab.name} projects ~${formatDimension(nProf.handleProjectionMm, u, 1)} forward with its handle/door. Pulling drawers or swinging doors on ${friendlyName} directly beside it risks scraping or catching the handle.`,
+              recommendation: `Add a 1½" (38mm) clearance filler strip on the ${side} edge between ${friendlyName} and ${nCab.name}.`,
+              preview3D: {
+                cabinetId: cab.id,
+                wallId: wall.id,
+                side,
+                visualKind: 'handle_clearance',
+                previewWidthMm: 38,
+                changeSummary: `Inserts 1½" (38mm) filler between ${friendlyName} and ${nCab.name} for handle clearance`,
+              },
+              quickFixes: [
+                {
+                  label: '+ 1½" Handle Clearance Filler',
+                  patch:
+                    side === 'left'
+                      ? { leftFillerWidth: 38, leftEndTreatment: 'raw' }
+                      : { rightFillerWidth: 38, rightEndTreatment: 'raw' },
+                },
+              ],
+            });
+          }
+
+          // 1E. ADJACENT SINGLE-DOOR SWING CLASH (Right-hinged unit next to Left-hinged unit!)
+          if (
+            side === 'right' &&
+            cab.doorConfig.count === 1 &&
+            nCab.doorConfig.count === 1 &&
+            cab.doorConfig.swing === 'right' &&
+            (nCab.doorConfig.swing === 'left' || !nCab.doorConfig.swing) &&
+            combinedGapBetween < 25
+          ) {
+            recs.push({
+              id: `door-clash-${cab.id}-${nCab.id}`,
+              severity: 'recommended',
+              kind: 'door_swing_clash',
+              wallId: wall.id,
+              wallName: wall.name,
+              cabinetId: cab.id,
+              cabinetLabel: cab.label,
+              cabinetName: friendlyName,
+              locationHint: `Between ${friendlyName} & ${nCab.name}`,
+              side: 'right',
+              title: `Awkward door swing between ${friendlyName} & ${nCab.name}`,
+              reason: `Both doors hinge at the shared seam (${friendlyName} right-hinged, ${nCab.name} left-hinged) — opening both past 90° knocks their outer edges & handles together.`,
+              recommendation: `Flip ${friendlyName} to left-hinged (so doors open cleanly away from each other) or add a 1½" divider stile.`,
+              preview3D: {
+                cabinetId: cab.id,
+                wallId: wall.id,
+                side: 'right',
+                visualKind: 'swing_clash',
+                previewWidthMm: 38,
+                changeSummary: `Resolves opposing door swing clash between ${friendlyName} & ${nCab.name}`,
+              },
+              quickFixes: [
+                {
+                  label: `Flip ${friendlyName} Swing Left`,
+                  patch: { doorConfig: { ...cab.doorConfig, swing: 'left' } },
+                },
+                {
+                  label: '+ 1½" Divider Stile',
+                  patch: { rightFillerWidth: 38, rightEndTreatment: 'raw' },
+                },
+              ],
+            });
+          }
         }
 
         // 2. Floating Wall Scribe Check (Wide >22mm filler sticking out into open air!)
@@ -460,6 +960,165 @@ export function analyzeRoomTrimAndEnds(
           'Natural stone ledgestone varies 15–25mm thick; keep clearance where stone meets tall appliance sides.',
         recommendation: `Hold ${specs.backsplashAllowance}mm scribe allowance next to ledgestone on ${wall.name}.`,
       });
+    }
+  }
+
+  // CROSS-WALL 90° INSIDE-CORNER DRAWER PULL-OUT & APPLIANCE HANDLE CLASH DETECTION!
+  // Checks whether a drawer or hinged door near the corner on Back Wall will smash into
+  // perpendicular cabinet/appliance handles on the intersecting 90° Return Wall (or vice versa).
+  const perimeterWalls = room.walls.filter((w) => !isIslandWall(w));
+  const layout = room.layoutPreset;
+  if (perimeterWalls.length >= 2 && layout !== 'single_wall' && layout !== 'galley') {
+    const backWall = perimeterWalls[0];
+    const rightReturnWall = layout !== 'l_shape_left' ? perimeterWalls[1] : undefined;
+    const leftReturnWall =
+      layout === 'l_shape_left' ? perimeterWalls[1] : perimeterWalls[2];
+
+    const checkInsideCornerPair = (
+      primaryWall: typeof backWall,
+      primarySide: 'right' | 'left',
+      returnWall: typeof backWall,
+      returnAtStart: boolean,
+    ) => {
+      const pFloor = cabinets
+        .filter((c) => (c.wallId ?? room.walls[0]?.id) === primaryWall.id && c.type !== 'wall' && c.type !== 'floating_shelf')
+        .map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
+      const rFloor = cabinets
+        .filter((c) => (c.wallId ?? room.walls[0]?.id) === returnWall.id && c.type !== 'wall' && c.type !== 'floating_shelf')
+        .map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
+      if (pFloor.length === 0 || rFloor.length === 0) return;
+
+      // Closest floor cabinet to corner on Primary Wall
+      const pCorner =
+        primarySide === 'right'
+          ? [...pFloor].sort((a, b) => b.box.maxX - a.box.maxX)[0]
+          : [...pFloor].sort((a, b) => a.box.minX - b.box.minX)[0];
+      // Closest floor cabinet to corner on Return Wall
+      const rCorner = returnAtStart
+        ? [...rFloor].sort((a, b) => a.box.minX - b.box.minX)[0]
+        : [...rFloor].sort((a, b) => b.box.maxX - a.box.maxX)[0];
+
+      const rProfile = getApplianceClearanceProfile(rCorner.cab);
+      const pProfile = getApplianceClearanceProfile(pCorner.cab);
+      const rReturnDepth = rCorner.box.maxZ - rCorner.box.minZ;
+      const pPrimaryDepth = pCorner.box.maxZ - pCorner.box.minZ;
+
+      // Check 1: Does Primary Wall's corner cabinet (drawer/door) open straight into Return Wall's cabinet/appliance handles?
+      const pDistFromCornerWall =
+        primarySide === 'right'
+          ? roundMm(primaryWall.lengthMm - pCorner.box.maxX)
+          : roundMm(pCorner.box.minX);
+      const pCornerFiller =
+        primarySide === 'right'
+          ? (pCorner.cab.rightFillerWidth ?? 0)
+          : (pCorner.cab.leftFillerWidth ?? 0);
+      const pNeededClearanceMm = roundMm(
+        rReturnDepth + Math.max(76, rProfile.handleProjectionMm + 32),
+      );
+      const pActualFaceDistFromCorner = roundMm(pDistFromCornerWall + pCornerFiller);
+
+      if (
+        (hasActiveDrawers(pCorner.cab) || pCorner.cab.doorConfig.count > 0) &&
+        pActualFaceDistFromCorner < pNeededClearanceMm
+      ) {
+        const recFillerMm = rProfile.handleProjectionMm >= 60 ? 102 : 76;
+        const pName = pCorner.cab.name || pCorner.cab.label;
+        const rName = rCorner.cab.name || rCorner.cab.label;
+        recs.push({
+          id: `corner-pull-clash-${pCorner.cab.id}-${rCorner.cab.id}`,
+          severity: 'action',
+          kind: 'handle_clearance',
+          wallId: primaryWall.id,
+          wallName: primaryWall.name,
+          cabinetId: pCorner.cab.id,
+          cabinetLabel: pCorner.cab.label,
+          cabinetName: pName,
+          locationHint: `90° Corner next to ${rName}`,
+          side: primarySide,
+          title: `${pName} ${hasActiveDrawers(pCorner.cab) ? 'drawers' : 'door'} will hit ${rName} at 90° corner`,
+          reason: `${rName} on ${returnWall.name} extends ${formatDimension(rReturnDepth, u, 0)} deep plus ~${formatDimension(rProfile.handleProjectionMm, u, 1)} handle projection. Pulling out ${pName} with only ${formatDimension(pActualFaceDistFromCorner, u, 0)} corner offset will collide with ${rName}'s front/handles.`,
+          recommendation: `Add a ${recFillerMm >= 100 ? '4"' : '3"'} (${recFillerMm}mm) inside-corner clearance filler on the ${primarySide} side of ${pName}.`,
+          preview3D: {
+            cabinetId: pCorner.cab.id,
+            wallId: primaryWall.id,
+            side: primarySide,
+            visualKind: 'handle_clearance',
+            previewWidthMm: recFillerMm,
+            changeSummary: `Adds ${recFillerMm >= 100 ? '4"' : '3"'} (${recFillerMm}mm) corner pull-clearance filler so ${pName} clears ${rName}`,
+          },
+          quickFixes: [
+            {
+              label: `+ ${recFillerMm >= 100 ? '4"' : '3"'} Corner Handle Filler`,
+              patch:
+                primarySide === 'right'
+                  ? { rightFillerWidth: recFillerMm, rightEndTreatment: 'raw' }
+                  : { leftFillerWidth: recFillerMm, leftEndTreatment: 'raw' },
+            },
+          ],
+        });
+      }
+
+      // Check 2: Does Return Wall's first cabinet have drawers/doors hitting Primary Wall's protruding appliance handle?
+      const rDistFromCornerWall = returnAtStart
+        ? roundMm(rCorner.box.minX)
+        : roundMm(returnWall.lengthMm - rCorner.box.maxX);
+      const rCornerFiller = returnAtStart
+        ? (rCorner.cab.leftFillerWidth ?? 0)
+        : (rCorner.cab.rightFillerWidth ?? 0);
+      const rActualFaceDistFromCorner = roundMm(rDistFromCornerWall + rCornerFiller);
+      const rNeededClearanceMm = roundMm(
+        pPrimaryDepth + Math.max(76, pProfile.handleProjectionMm + 32),
+      );
+      if (
+        pProfile.isAppliance &&
+        pProfile.handleProjectionMm >= 55 &&
+        (hasActiveDrawers(rCorner.cab) || rCorner.cab.doorConfig.count > 0) &&
+        rActualFaceDistFromCorner < rNeededClearanceMm
+      ) {
+        const recFillerMm = 102;
+        const rName = rCorner.cab.name || rCorner.cab.label;
+        const pName = pCorner.cab.name || pCorner.cab.label;
+        const rSide: 'left' | 'right' = returnAtStart ? 'left' : 'right';
+        recs.push({
+          id: `corner-app-clash-${rCorner.cab.id}-${pCorner.cab.id}`,
+          severity: 'action',
+          kind: 'appliance_clearance',
+          wallId: returnWall.id,
+          wallName: returnWall.name,
+          cabinetId: rCorner.cab.id,
+          cabinetLabel: rCorner.cab.label,
+          cabinetName: rName,
+          locationHint: `90° Corner facing ${pName}`,
+          side: rSide,
+          title: `${rName} will collide with ${pName} handle at 90° corner`,
+          reason: `${pName} has a deep ~${formatDimension(pProfile.handleProjectionMm, u, 1)} handle projecting past the 90° corner — standard 3" corner clearance isn't enough when opening ${rName}.`,
+          recommendation: `Use a 4" (102mm) corner clearance filler on the ${rSide} side of ${rName} so drawers/doors clear ${pName}'s handle cleanly.`,
+          preview3D: {
+            cabinetId: rCorner.cab.id,
+            wallId: returnWall.id,
+            side: rSide,
+            visualKind: 'handle_clearance',
+            previewWidthMm: recFillerMm,
+            changeSummary: `Adds 4" (102mm) corner filler so ${rName} clears ${pName}'s protruding handle`,
+          },
+          quickFixes: [
+            {
+              label: '+ 4" Appliance Corner Filler',
+              patch:
+                rSide === 'left'
+                  ? { leftFillerWidth: recFillerMm, leftEndTreatment: 'raw' }
+                  : { rightFillerWidth: recFillerMm, rightEndTreatment: 'raw' },
+            },
+          ],
+        });
+      }
+    };
+
+    if (rightReturnWall) {
+      checkInsideCornerPair(backWall, 'right', rightReturnWall, true);
+    }
+    if (leftReturnWall) {
+      checkInsideCornerPair(backWall, 'left', leftReturnWall, false);
     }
   }
 

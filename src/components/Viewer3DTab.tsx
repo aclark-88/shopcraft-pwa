@@ -3064,17 +3064,21 @@ export function Viewer3DTab({
                         const centerZ = (box.minZ + box.maxZ) / 2;
                         const ghostW = Math.max(19, p.previewWidthMm ?? 38);
                         const ghostColor =
-                          p.visualKind === 'remove_conflict'
+                          p.visualKind === 'remove_conflict' || p.visualKind === 'swing_clash'
                             ? '#f43f5e'
-                            : p.visualKind === 'add_scribe_filler'
-                              ? '#10b981'
-                              : '#0ea5e9';
+                            : p.visualKind === 'handle_clearance'
+                              ? '#f59e0b'
+                              : p.visualKind === 'add_scribe_filler'
+                                ? '#10b981'
+                                : '#0ea5e9';
                         const ghostEmissive =
-                          p.visualKind === 'remove_conflict'
+                          p.visualKind === 'remove_conflict' || p.visualKind === 'swing_clash'
                             ? '#e11d48'
-                            : p.visualKind === 'add_scribe_filler'
-                              ? '#059669'
-                              : '#0284c7';
+                            : p.visualKind === 'handle_clearance'
+                              ? '#d97706'
+                              : p.visualKind === 'add_scribe_filler'
+                                ? '#059669'
+                                : '#0284c7';
 
                         const sideX =
                           p.side === 'left'

@@ -50,11 +50,11 @@ interface CopilotMessage {
 }
 
 const STARTER_VOICE_COMMANDS = [
+  'Check for awkward door swings, drawer handle clashes, or appliance clearance issues and fix them',
   'Flip all island cabinets 180° so they face the kitchen',
   'Put a 48" window behind the sink',
   'Add a white farmhouse sink with brushed brass faucet on the sink base',
   'Paint the cabinets Sage Green with Calacatta Gold quartz countertops',
-  'Add a 30" 3-drawer base on the island',
   'Run upper cabinets to the ceiling with Shaker crown',
 ];
 

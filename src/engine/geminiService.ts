@@ -8,6 +8,7 @@ import {
 import { buildCabinet } from './cabinetEngine';
 import { getWallPlacementZone } from './layoutEngine';
 import type { Studio3DCommand } from './studioCommandEngine';
+import { analyzeRoomTrimAndEnds } from './trimAdvisor';
 import { validateRoomBuild } from './validator';
 
 export interface AiArchitectResponse {
@@ -656,13 +657,35 @@ COMMAND RULES & EXACT PAYLOAD FORMATS:
 10. \`optimize_wall\`: { type: "optimize_wall", wallId?: "<wall id or omit for all>" }.
 11. \`run_to_ceiling\`: { type: "run_to_ceiling", mode?: "single_tall_upper"|"stacked_transom_uppers", glassBacklitTransoms?: boolean }.
 
+APPLIANCE, DOOR SWING & HANDLE CLEARANCE EXPERTISE:
+- Always inspect \`detectedClearanceWarnings\` in the live state! You intimately understand kitchen ergonomics:
+  - Refrigerators next to a side wall need 3" (76mm) hinge filler so doors open past 90° and crisper bins pull out.
+  - Ranges & wall ovens have 3"+ proud handles — adjacent drawers/doors need 1.5" (38mm) filler, and 90° corners facing a range/fridge need 4" (102mm) corner filler so drawers don't smash into handles!
+  - Drawers or wall-hinged doors against a side wall need 1.5" (38mm) filler so handles/pulls clear drywall & trim (or flip single-door hinge swing!).
+  - Dishwashers drop 27" when open — avoid trapping them in tight 90° corners and always ensure a 3/4" support end panel on open counter ends.
+- When the user asks to check or fix awkward areas, door swings, handle clearances, or appliances, explain each real issue clearly in plain English and emit the exact \`update_cabinet\` filler/swing commands to resolve them!
+
 UNITS: All dimensions in JSON MUST be in millimeters (1" = 25.4mm, 12" = 305mm, 24" = 610mm, 30" = 762mm, 36" = 914mm, 42" = 1067mm, 48" = 1219mm, 8ft = 2438mm, 9ft = 2743mm, 10ft = 3048mm).
 If the user refers to "this cabinet" or "the selected one", use \`selectedCabinetId\`.
 Keep \`reply\` crisp, practical, and friendly (1-2 sentences).`;
 
+  const detectedClearanceWarnings = analyzeRoomTrimAndEnds(room, cabinets, specs)
+    .filter((r) => r.severity === 'action' || r.severity === 'recommended')
+    .map((r) => ({
+      kind: r.kind,
+      severity: r.severity,
+      cabinetId: r.cabinetId,
+      cabinetName: r.cabinetName,
+      location: r.locationHint,
+      title: r.title,
+      reason: r.reason,
+      recommendation: r.recommendation,
+    }));
+
   const liveState = JSON.stringify(
     {
       selectedCabinetId: selectedCabinetId ?? null,
+      detectedClearanceWarnings,
       room: {
         id: room.id,
         name: room.name,

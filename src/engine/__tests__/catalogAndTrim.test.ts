@@ -634,4 +634,123 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     expect(exec.specsPatch.paintColorHex).toBe('#869784');
     expect(exec.specsPatch.countertop?.material).toBe('calacatta_gold_quartz');
   });
+
+  it('catches door-into-wall handle hits, drawer-into-range handle clashes, fridge wall hinge binding, opposing door swings & 90° corner handle interference', () => {
+    const basePreset = CABINET_CATALOG.find((p) => p.id === 'std-base-single')!;
+    const dbPreset = CABINET_CATALOG.find((p) => p.id === 'std-db-3')!;
+
+    // 1. Left-hinged base cabinet tight against left wall with 0 filler -> door handle slams wall!
+    const wallDoorCab = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r1',
+      wallId: 'w-back',
+      label: 'B1',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'none',
+      doorSwing: 'left',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    wallDoorCab.position.x = 0;
+
+    // 2. Pro 36" slide-in range (deep 660mm + proud oven handle) directly next to a 3-drawer bank!
+    const rangeUnit = buildCabinetFromAppliance({
+      roomId: 'r1',
+      wallId: 'w-back',
+      label: 'RNG1',
+      name: '36" Pro Slide-In Range',
+      brandModel: 'Wolf 36"',
+      category: 'range',
+      installMode: 'opening',
+      widthMm: 918,
+      heightMm: 914,
+      depthMm: 660,
+      leftEndPanel: false,
+      rightEndPanel: false,
+      panelReady: false,
+      panelLayout: 'single',
+      applianceFinish: 'stainless',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    rangeUnit.position.x = 610;
+
+    // 3. 3-Drawer Bank sitting flush right of Range AND tucked tight into the 90° right corner!
+    const cornerDrawerCab = buildCabinetFromCatalog({
+      preset: dbPreset,
+      roomId: 'r1',
+      wallId: 'w-back',
+      label: 'DB1',
+      widthMm: 762,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'three_drawer',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    cornerDrawerCab.position.x = 1528; // ends at 2290 on a 2500mm wall -> only 210mm from 90° corner!
+
+    // 4. Refrigerator tight against the far right wall of Return Wall with 0 hinge filler!
+    const fridgeUnit = buildCabinetFromAppliance({
+      roomId: 'r1',
+      wallId: 'w-right',
+      label: 'REF1',
+      name: '36" French-Door Fridge',
+      brandModel: 'Sub-Zero 36"',
+      category: 'refrigerator',
+      installMode: 'opening',
+      widthMm: 914,
+      heightMm: 2134,
+      depthMm: 686,
+      leftEndPanel: false,
+      rightEndPanel: false,
+      panelReady: false,
+      panelLayout: 'french_door',
+      applianceFinish: 'stainless',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    fridgeUnit.position.x = 686; // sits at 686..1600 on 1600mm wall -> right edge flush at wall!
+
+    const testRoom = {
+      id: 'r1',
+      projectId: 'p1',
+      name: 'Clearance Test Kitchen',
+      ceilingHeightMm: 2743,
+      layoutPreset: 'l_shape_right' as const,
+      walls: [
+        { id: 'w-back', name: 'Range Wall', zone: 'perimeter_wall' as const, lengthMm: 2500 },
+        { id: 'w-right', name: 'Fridge Return Wall', zone: 'perimeter_wall' as const, lengthMm: 1600 },
+      ],
+      updatedAt: Date.now(),
+    };
+
+    const recs = analyzeRoomTrimAndEnds(
+      testRoom,
+      [wallDoorCab, rangeUnit, cornerDrawerCab, fridgeUnit],
+      DEFAULT_SHOP_SPECS,
+    );
+
+    // Must flag B1 door handle hitting left wall (with both filler AND flip-swing fixes!)
+    const doorWallHit = recs.find((r) => r.id === `swing-wall-${wallDoorCab.id}-left`);
+    expect(doorWallHit).toBeDefined();
+    expect(doorWallHit!.quickFixes?.some((f) => f.label.includes('Handle Filler'))).toBe(true);
+    expect(doorWallHit!.quickFixes?.some((f) => f.label.includes('Flip Hinge Swing'))).toBe(true);
+
+    // Must flag DB1 drawers hitting adjacent Pro Range handle!
+    const rangeHandleClash = recs.find((r) => r.id === `app-handle-clash-${cornerDrawerCab.id}-left`);
+    expect(rangeHandleClash).toBeDefined();
+
+    // Must flag DB1 drawers colliding with perpendicular 90° Fridge at the inside corner!
+    const cornerClash = recs.find((r) => r.id.startsWith(`corner-pull-clash-${cornerDrawerCab.id}-`));
+    expect(cornerClash).toBeDefined();
+    expect(cornerClash!.quickFixes?.[0].patch.rightFillerWidth).toBe(102); // 4" appliance corner filler!
+
+    // Must flag Fridge door binding against right wall (needs 3" / 76mm hinge filler!)
+    const fridgeWallBind = recs.find((r) => r.id === `app-wall-hinge-${fridgeUnit.id}-right`);
+    expect(fridgeWallBind).toBeDefined();
+    expect(fridgeWallBind!.quickFixes?.[0].patch.rightFillerWidth).toBe(76);
+  });
 });
