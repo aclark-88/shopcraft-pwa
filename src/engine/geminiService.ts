@@ -583,23 +583,18 @@ async function discoverAccountImageModels(apiKey: string): Promise<string[]> {
  * using Gemini Nano Banana (2.1 / 3 / 3.1 Flash-Lite Image) via the stable v1 Interactions API
  * (NO v1beta-only `response_modalities` field!) with automatic account-tier model discovery & fallback.
  */
-export async function generatePhotorealisticRender(params: {
+async function runGeminiImageTransform(params: {
   apiKey: string;
   model: GeminiImageModel;
-  clayPngDataUrl: string;
-  woodSpecies: string;
-  paintColor: string;
-  countertop: string;
-  backsplash: string;
-  ceilingAndLighting: string;
-  extraNotes?: string;
+  sourceImageDataUrl: string;
+  prompt: string;
 }): Promise<{ imageDataUrl: string; caption?: string }> {
   const cleanKey = params.apiKey.trim();
   if (!cleanKey) {
     throw new Error('No Gemini API key set. Open Shop Specs and paste your AIza... key first.');
   }
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    throw new Error('Your device is offline. Connect to Wi-Fi to generate a photorealistic render.');
+    throw new Error('Your device is offline. Connect to Wi-Fi to run photorealistic rendering.');
   }
 
   const ai = new GoogleGenAI({
@@ -607,17 +602,8 @@ export async function generatePhotorealisticRender(params: {
     httpOptions: { timeout: 300_000 },
   });
 
-  const img = extractBase64(params.clayPngDataUrl);
-  const prompt = `Transform this exact 3D cabinet CAD clay model into a photorealistic architectural interior photograph while strictly preserving the exact cabinet layout, proportions, 5-piece Shaker door/drawer profiles, and camera angle.
-
-Design finishes:
-- Cabinetry finish: ${params.paintColor} with ${params.woodSpecies} accents
-- Countertop: ${params.countertop}
-- Backsplash: ${params.backsplash}
-- Ceiling & lighting: ${params.ceilingAndLighting}
-${params.extraNotes ? `- Additional details: ${params.extraNotes}` : ''}
-
-Photorealistic architectural digest photography, natural shadows, crisp 3mm frameless European cabinet reveals, realistic wood grain and stone texture, high dynamic range.`;
+  const img = extractBase64(params.sourceImageDataUrl);
+  const prompt = params.prompt;
 
   const tryInteractionsRender = async (modelId: string, withFormat: boolean) => {
     const interaction = await ai.interactions.create({
@@ -752,6 +738,67 @@ Photorealistic architectural digest photography, natural shadows, crisp 3mm fram
       ? lastError.message
       : String(lastError ?? 'Gemini did not return a rendered image.');
   throw new Error(`Photorealistic render failed: ${finalMsg}`);
+}
+
+export async function generatePhotorealisticRender(params: {
+  apiKey: string;
+  model: GeminiImageModel;
+  clayPngDataUrl: string;
+  woodSpecies: string;
+  paintColor: string;
+  countertop: string;
+  backsplash: string;
+  ceilingAndLighting: string;
+  extraNotes?: string;
+}): Promise<{ imageDataUrl: string; caption?: string }> {
+  const prompt = `Transform this exact 3D cabinet CAD clay model into a photorealistic architectural interior photograph while strictly preserving the exact cabinet layout, proportions, 5-piece Shaker door/drawer profiles, and camera angle.
+
+Design finishes:
+- Cabinetry finish: ${params.paintColor} with ${params.woodSpecies} accents
+- Countertop: ${params.countertop}
+- Backsplash: ${params.backsplash}
+- Ceiling & lighting: ${params.ceilingAndLighting}
+${params.extraNotes?.trim() ? `- Specific custom instructions: ${params.extraNotes.trim()}` : ''}
+
+Photorealistic architectural digest photography, natural shadows, crisp 3mm frameless European cabinet reveals, realistic wood grain and stone texture, high dynamic range.`;
+
+  return runGeminiImageTransform({
+    apiKey: params.apiKey,
+    model: params.model,
+    sourceImageDataUrl: params.clayPngDataUrl,
+    prompt,
+  });
+}
+
+/**
+ * Applies targeted iterative edits directly to the CURRENT photorealistic render
+ * while preserving the exact camera angle, cabinetry geometry, and unmentioned finishes!
+ */
+export async function editPhotorealisticRender(params: {
+  apiKey: string;
+  model: GeminiImageModel;
+  currentRenderDataUrl: string;
+  tweakInstructions: string;
+}): Promise<{ imageDataUrl: string; caption?: string }> {
+  const cleanTweak = params.tweakInstructions.trim();
+  if (!cleanTweak) {
+    throw new Error('Enter specific edit instructions to tweak the current render.');
+  }
+  const prompt = `Edit this existing photorealistic kitchen/cabinetry interior photograph by applying ONLY the specific changes requested below.
+
+STRICT RULES:
+- Keep the exact same camera angle, perspective, cabinet layout, 5-piece Shaker door/drawer proportions, walls, windows, and every unmentioned surface/finish identical to the provided image.
+- Apply ONLY these specific tweaks cleanly and photorealistically:
+${cleanTweak}
+
+Maintain natural architectural lighting, crisp 3mm frameless European cabinet reveals, and realistic material textures.`;
+
+  return runGeminiImageTransform({
+    apiKey: params.apiKey,
+    model: params.model,
+    sourceImageDataUrl: params.currentRenderDataUrl,
+    prompt,
+  });
 }
 
 export interface Studio3DCopilotResponse {

@@ -7,6 +7,7 @@ import {
   Mail,
   Mic,
   MicOff,
+  RotateCcw,
   Send,
   Share,
   Sparkles,
@@ -21,6 +22,7 @@ import type { Cabinet, Room } from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
 import {
   askCabinetArchitect,
+  editPhotorealisticRender,
   generatePhotorealisticRender,
   testGeminiConnection,
   type AiArchitectResponse,
@@ -191,8 +193,12 @@ export function AiArchitectTab({
   const [ceilingLighting, setCeilingLighting] = useState(
     'Vaulted knotty pine tongue-and-groove ceiling, warm lakehouse morning sunlight through large lakeside windows, matte brass hardware',
   );
+  const [extraRenderNotes, setExtraRenderNotes] = useState('');
   const [renderedImageUrl, setRenderedImageUrl] = useState<string | null>(null);
+  const [renderHistory, setRenderHistory] = useState<{ url: string; label: string }[]>([]);
   const [renderLoading, setRenderLoading] = useState(false);
+  const [renderEditLoading, setRenderEditLoading] = useState(false);
+  const [renderTweakText, setRenderTweakText] = useState('');
   const [renderShareMsg, setRenderShareMsg] = useState<string | null>(null);
 
   const handleSend = async (promptOverride?: string) => {
@@ -287,14 +293,57 @@ export function AiArchitectTab({
         countertop,
         backsplash,
         ceilingAndLighting: ceilingLighting,
+        extraNotes: extraRenderNotes.trim() || undefined,
       });
       setRenderedImageUrl(res.imageDataUrl);
+      setRenderHistory([{ url: res.imageDataUrl, label: 'Initial' }]);
+      setRenderShareMsg(null);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Photorealistic render failed.',
       );
     } finally {
       setRenderLoading(false);
+    }
+  };
+
+  const handleTweakRender = async (overrideText?: string) => {
+    const instructions = (overrideText ?? renderTweakText).trim();
+    if (!renderedImageUrl) {
+      setErrorMsg('Generate a photorealistic render first before applying tweaks.');
+      return;
+    }
+    if (!instructions) {
+      setErrorMsg('Type specific edit instructions for the current render.');
+      return;
+    }
+    if (!geminiApiKey.trim()) {
+      setErrorMsg('Add your Gemini API key in My Shop Specs to edit renders.');
+      return;
+    }
+    setErrorMsg(null);
+    setRenderShareMsg(null);
+    setRenderEditLoading(true);
+    try {
+      const res = await editPhotorealisticRender({
+        apiKey: geminiApiKey.trim(),
+        model: imageModel,
+        currentRenderDataUrl: renderedImageUrl,
+        tweakInstructions: instructions,
+      });
+      setRenderedImageUrl(res.imageDataUrl);
+      setRenderHistory((prev) => [
+        ...prev,
+        {
+          url: res.imageDataUrl,
+          label: instructions.length > 26 ? `${instructions.slice(0, 26)}…` : instructions,
+        },
+      ]);
+      setRenderTweakText('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Render tweak failed.');
+    } finally {
+      setRenderEditLoading(false);
     }
   };
 
@@ -724,11 +773,23 @@ export function AiArchitectTab({
                   className="w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600 dark:text-slate-300">
+                  Specific Custom Instructions (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={extraRenderNotes}
+                  onChange={(e) => setExtraRenderNotes(e.target.value)}
+                  placeholder="e.g., Warm plaster vent hood with thick oak mantel beam, woven rattan stools, clear glass brass pendants, white range with gold knobs..."
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
             </div>
 
             <button
               type="button"
-              disabled={renderLoading || !attachedClayPng}
+              disabled={renderLoading || renderEditLoading || !attachedClayPng}
               onClick={() => void handleRunRender()}
               className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-zinc-900 text-xs font-bold tracking-wider text-white uppercase disabled:opacity-50 dark:bg-white dark:text-zinc-950"
             >
@@ -741,9 +802,45 @@ export function AiArchitectTab({
 
           <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
             <div>
-              <h3 className="mb-3 text-sm font-bold text-slate-900 dark:text-white">
-                2. Generated Photorealistic Render
-              </h3>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  2. Generated Photorealistic Render
+                </h3>
+                {renderHistory.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {renderHistory.map((item, idx) => {
+                      const isCurrent = item.url === renderedImageUrl;
+                      return (
+                        <button
+                          key={`ver-${idx}`}
+                          type="button"
+                          title={item.label}
+                          onClick={() => setRenderedImageUrl(item.url)}
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold transition ${
+                            isCurrent
+                              ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                              : 'border border-slate-300 bg-slate-50 text-slate-600 hover:border-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          v{idx + 1}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prev = renderHistory[renderHistory.length - 2];
+                        if (prev) setRenderedImageUrl(prev.url);
+                      }}
+                      title="Revert to previous render"
+                      className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:border-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      Prev
+                    </button>
+                  </div>
+                )}
+              </div>
               {renderedImageUrl ? (
                 <img
                   src={renderedImageUrl}
@@ -758,7 +855,61 @@ export function AiArchitectTab({
             </div>
 
             {renderedImageUrl && (
-              <div className="mt-4 space-y-2">
+              <div className="mt-4 space-y-3">
+                {/* Iterative Tweak Box for Specific Edits to the Current Rendering */}
+                <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950">
+                  <label className="block text-[11px] font-bold text-zinc-800 dark:text-zinc-200">
+                    Tweak This Rendering (Specific Edits Only)
+                  </label>
+                  <div className="flex flex-wrap gap-1">
+                    {[
+                      'Add 2 glass & brass pendants over island',
+                      'Swap bar stools to woven rattan',
+                      'Make wood hood beam darker walnut',
+                      'Switch cabinet pulls & faucet to brushed brass',
+                      'Warm golden afternoon lake sunlight',
+                    ].map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        disabled={renderEditLoading || renderLoading}
+                        onClick={() =>
+                          setRenderTweakText((prev) =>
+                            prev.trim() ? `${prev.trim()}; ${chip}` : chip,
+                          )
+                        }
+                        className="rounded-full border border-zinc-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                      >
+                        + {chip}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <textarea
+                      rows={2}
+                      value={renderTweakText}
+                      onChange={(e) => setRenderTweakText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          void handleTweakRender();
+                        }
+                      }}
+                      placeholder="Describe exact tweaks to apply to THIS image (e.g., 'Keep everything the same, just change the range to white with brass knobs and add woven rattan bar stools')..."
+                      className="min-h-11 flex-1 rounded-lg border border-zinc-300 bg-white p-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={renderEditLoading || renderLoading || !renderTweakText.trim()}
+                      onClick={() => void handleTweakRender()}
+                      className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" />
+                      {renderEditLoading ? 'Tweaking…' : 'Apply Tweak'}
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <button
                     type="button"
