@@ -64,6 +64,8 @@ interface Viewer3DTabProps {
 
 interface WallPlacement3D {
   wall: RoomWall;
+  /** Usable horizontal track length in 3D (for islands, spans at least the full parallel primary wall) */
+  trackLengthMm: number;
   originXMm: number;
   originZMm: number;
   rotationY: number;
@@ -334,30 +336,34 @@ export function Viewer3DTab({
   }, [builds, isolated, activeBuild, activeWallScope, walls]);
 
   const wallPlacements = useMemo<WallPlacement3D[]>(() => {
+    const perimeterWalls = walls.filter((w) => !w.name.toLowerCase().includes('island'));
+    const islandWalls = walls.filter((w) => w.name.toLowerCase().includes('island'));
+    const primaryLen = perimeterWalls[0]?.lengthMm ?? walls[0]?.lengthMm ?? 3600;
+
     if (activeWallScope !== 'all') {
       const target = walls.find((w) => w.id === activeWallScope) ?? walls[0];
+      const isIsland = target.name.toLowerCase().includes('island');
+      const trackLengthMm = isIsland ? Math.max(target.lengthMm, primaryLen) : target.lengthMm;
       return [
         {
           wall: target,
-          originXMm: -target.lengthMm / 2,
+          trackLengthMm,
+          originXMm: -trackLengthMm / 2,
           originZMm: -350,
           rotationY: 0,
-          isIsland: target.name.toLowerCase().includes('island'),
+          isIsland,
         },
       ];
     }
 
-    const perimeterWalls = walls.filter((w) => !w.name.toLowerCase().includes('island'));
-    const islandWalls = walls.filter((w) => w.name.toLowerCase().includes('island'));
     const placements: WallPlacement3D[] = [];
-
-    const primaryLen = perimeterWalls[0]?.lengthMm ?? 3600;
     const backWallZ = islandWalls.length > 0 || perimeterWalls.length > 1 ? -1150 : -350;
 
     perimeterWalls.forEach((wall, idx) => {
       if (idx === 0) {
         placements.push({
           wall,
+          trackLengthMm: wall.lengthMm,
           originXMm: -wall.lengthMm / 2,
           originZMm: backWallZ,
           rotationY: 0,
@@ -366,6 +372,7 @@ export function Viewer3DTab({
       } else if (idx === 1) {
         placements.push({
           wall,
+          trackLengthMm: wall.lengthMm,
           originXMm: primaryLen / 2,
           originZMm: backWallZ + 680,
           rotationY: -Math.PI / 2,
@@ -374,6 +381,7 @@ export function Viewer3DTab({
       } else if (idx === 2) {
         placements.push({
           wall,
+          trackLengthMm: wall.lengthMm,
           originXMm: -primaryLen / 2,
           originZMm: backWallZ + 680 + wall.lengthMm,
           rotationY: Math.PI / 2,
@@ -382,6 +390,7 @@ export function Viewer3DTab({
       } else {
         placements.push({
           wall,
+          trackLengthMm: wall.lengthMm,
           originXMm: -wall.lengthMm / 2,
           originZMm: backWallZ - idx * 900,
           rotationY: 0,
@@ -390,16 +399,13 @@ export function Viewer3DTab({
       }
     });
 
+    // Island runs parallel to the full primary back wall with a fixed, stable origin (never shifts mid-drag!)
     islandWalls.forEach((wall, idx) => {
-      const islandCabs = cabinets.filter((c) => c.wallId === wall.id);
-      const maxX = islandCabs.reduce(
-        (m, c) => Math.max(m, (c.position?.x ?? 0) + getCabinetTotalWidthMm(c)),
-        0,
-      );
-      const centerSpan = maxX > 0 ? maxX : Math.min(wall.lengthMm, 1800);
+      const trackLengthMm = Math.max(wall.lengthMm, primaryLen);
       placements.push({
         wall,
-        originXMm: -centerSpan / 2,
+        trackLengthMm,
+        originXMm: -trackLengthMm / 2,
         originZMm: backWallZ + 1750 + idx * 1200,
         rotationY: 0,
         isIsland: true,
@@ -407,7 +413,20 @@ export function Viewer3DTab({
     });
 
     return placements;
-  }, [walls, activeWallScope, cabinets]);
+  }, [walls, activeWallScope]);
+
+  const getWallTrackLengthMm = useCallback(
+    (wall: RoomWall) => {
+      const wp = wallPlacements.find((p) => p.wall.id === wall.id);
+      if (wp) return wp.trackLengthMm;
+      const isIsland = wall.name.toLowerCase().includes('island');
+      if (!isIsland) return wall.lengthMm;
+      const primaryLen =
+        walls.find((w) => !w.name.toLowerCase().includes('island'))?.lengthMm ?? wall.lengthMm;
+      return Math.max(wall.lengthMm, primaryLen);
+    },
+    [wallPlacements, walls],
+  );
 
   const activeCabinetWall = useMemo(() => {
     if (!activeBuild) return walls[0];
@@ -456,7 +475,7 @@ export function Viewer3DTab({
               cab,
               cursorX,
               [...otherTier, ...updatedTier],
-              wall.lengthMm,
+              getWallTrackLengthMm(wall),
             );
             const placed: Cabinet = {
               ...cab,
@@ -484,7 +503,7 @@ export function Viewer3DTab({
         );
       }
     },
-    [cabinets, walls, specs.unit, showToast],
+    [cabinets, walls, specs.unit, showToast, getWallTrackLengthMm],
   );
 
   // Handle long-press (300ms hold) or immediate Drag-Mode pointer down on any 3D cabinet
@@ -594,7 +613,7 @@ export function Viewer3DTab({
           cab,
           rawTargetX,
           peersOnWall,
-          wp.wall.lengthMm,
+          wp.trackLengthMm,
           45,
         );
 
@@ -693,7 +712,7 @@ export function Viewer3DTab({
         candidate,
         candidate.position.x,
         peersOnTargetWall,
-        targetWall.lengthMm,
+        getWallTrackLengthMm(targetWall),
       );
       if (check.blocked) {
         candidate.position = { ...candidate.position, x: check.x };
@@ -725,7 +744,12 @@ export function Viewer3DTab({
     );
 
     const candidate: Cabinet = { ...current, wallId: targetWallId };
-    let placedX = findNearestValidX(candidate, preferredStart, peers, targetWall.lengthMm).x;
+    let placedX = findNearestValidX(
+      candidate,
+      preferredStart,
+      peers,
+      getWallTrackLengthMm(targetWall),
+    ).x;
 
     const testCollision = detectWallCollisions([
       ...peers,
@@ -805,7 +829,12 @@ export function Viewer3DTab({
       0,
     );
 
-    const placedCheck = findNearestValidX(draftCab, startX, peers, targetWall.lengthMm);
+    const placedCheck = findNearestValidX(
+      draftCab,
+      startX,
+      peers,
+      getWallTrackLengthMm(targetWall),
+    );
     const cabToSave: Cabinet = {
       ...draftCab,
       roomId: room.id,
@@ -1172,8 +1201,8 @@ export function Viewer3DTab({
                     position={[wp.originXMm * S, 0, wp.originZMm * S]}
                     rotation={[0, wp.rotationY, 0]}
                   >
-                    {/* Architectural Wall Plane & End-of-Wall Guides */}
-                    {!wp.isIsland && (
+                    {/* Architectural Wall Plane & End-of-Wall Guides (or Parallel Island Floor Track) */}
+                    {!wp.isIsland ? (
                       <group>
                         <mesh
                           position={[(wp.wall.lengthMm / 2) * S, 1.35, -0.015]}
@@ -1197,6 +1226,29 @@ export function Viewer3DTab({
                         </mesh>
                         <mesh position={[wp.wall.lengthMm * S, 1.35, -0.006]}>
                           <boxGeometry args={[0.008, 2.7, 0.012]} />
+                          <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
+                        </mesh>
+                      </group>
+                    ) : (
+                      <group>
+                        {/* Subtle Island Parallel Floor Runway Track (full length of parallel main wall) */}
+                        <mesh
+                          position={[(wp.trackLengthMm / 2) * S, 0.003, 0.305]}
+                          rotation={[-Math.PI / 2, 0, 0]}
+                        >
+                          <planeGeometry args={[wp.trackLengthMm * S, 0.64]} />
+                          <meshBasicMaterial
+                            color={isDragWall ? '#059669' : '#71717a'}
+                            transparent
+                            opacity={isDragWall ? 0.16 : 0.07}
+                          />
+                        </mesh>
+                        <mesh position={[0, 0.006, 0.305]}>
+                          <boxGeometry args={[0.01, 0.008, 0.64]} />
+                          <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
+                        </mesh>
+                        <mesh position={[wp.trackLengthMm * S, 0.006, 0.305]}>
+                          <boxGeometry args={[0.01, 0.008, 0.64]} />
                           <meshBasicMaterial color={isDragWall ? '#059669' : '#a1a1aa'} />
                         </mesh>
                       </group>
@@ -1603,7 +1655,7 @@ export function Viewer3DTab({
                     valueMm={activeBuild.cabinet.position?.x ?? 0}
                     unit={specs.unit}
                     minMm={0}
-                    maxMm={activeCabinetWall.lengthMm}
+                    maxMm={getWallTrackLengthMm(activeCabinetWall)}
                     onChangeMm={(v) =>
                       void updateSelectedCabinet({
                         position: { ...activeBuild.cabinet.position, x: v },
