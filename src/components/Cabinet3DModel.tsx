@@ -99,6 +99,10 @@ interface Cabinet3DModelProps {
   isSwapTarget?: boolean;
   /** True when another cabinet (e.g. a stacked transom upper) sits directly on top of this unit */
   hasCabinetAbove?: boolean;
+  /** True when a flush neighbor cabinet sits immediately on the left (suppresses redundant crown side return) */
+  hasLeftNeighbor?: boolean;
+  /** True when a flush neighbor cabinet sits immediately on the right (suppresses redundant crown side return) */
+  hasRightNeighbor?: boolean;
   selected: boolean;
   selectedPartId: string | null;
   hideDoors: boolean;
@@ -128,6 +132,10 @@ interface BoxPartProps {
   color: string;
   /** True when another cabinet (e.g. a stacked transom upper) sits directly on top of this unit */
   hasCabinetAbove?: boolean;
+  /** True when a flush neighbor cabinet sits immediately on the left (suppresses redundant crown side return) */
+  hasLeftNeighbor?: boolean;
+  /** True when a flush neighbor cabinet sits immediately on the right (suppresses redundant crown side return) */
+  hasRightNeighbor?: boolean;
   selected: boolean;
   edgeColor?: string;
   map?: THREE.Texture | null;
@@ -190,6 +198,10 @@ function PolygonSlab({
   color: string;
   /** True when another cabinet (e.g. a stacked transom upper) sits directly on top of this unit */
   hasCabinetAbove?: boolean;
+  /** True when a flush neighbor cabinet sits immediately on the left (suppresses redundant crown side return) */
+  hasLeftNeighbor?: boolean;
+  /** True when a flush neighbor cabinet sits immediately on the right (suppresses redundant crown side return) */
+  hasRightNeighbor?: boolean;
   selected: boolean;
   edgeColor?: string;
   onClick: (e: ThreeEvent<MouseEvent>) => void;
@@ -433,6 +445,8 @@ export function Cabinet3DModel({
   isDragging = false,
   isSwapTarget = false,
   hasCabinetAbove = false,
+  hasLeftNeighbor = false,
+  hasRightNeighbor = false,
   selected,
   selectedPartId,
   hideDoors,
@@ -1522,36 +1536,44 @@ export function Cabinet3DModel({
                         specs.shakerThickness,
                       )}
                     />
-                    {/* Side Return Risers (Wrap Exposed Left/Right Ends Cleanly!) */}
-                    <BoxPart
-                      id={`${cabinet.id}-crown-riser-side-l`}
-                      pos={[crownLeftX + specs.shakerThickness / 2, crownTopY + riserH / 2, (specs.shakerThickness + bumper) / 2]}
-                      size={[specs.shakerThickness, riserH, crownSideDepth]}
-                      color={shakerFrameColor}
-                      map={frontWoodMap}
-                      roughness={frontRoughness}
-                      edgeColor={edgeTint}
-                      selected={selectedPartId === `${cabinet.id}-crown-riser`}
-                      onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Side Return (L)', crownSideDepth, riserH, specs.shakerThickness)}
-                    />
-                    <BoxPart
-                      id={`${cabinet.id}-crown-riser-side-r`}
-                      pos={[crownRightX - specs.shakerThickness / 2, crownTopY + riserH / 2, (specs.shakerThickness + bumper) / 2]}
-                      size={[specs.shakerThickness, riserH, crownSideDepth]}
-                      color={shakerFrameColor}
-                      map={frontWoodMap}
-                      roughness={frontRoughness}
-                      edgeColor={edgeTint}
-                      selected={selectedPartId === `${cabinet.id}-crown-riser`}
-                      onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Side Return (R)', crownSideDepth, riserH, specs.shakerThickness)}
-                    />
+                    {/* Side Return Risers (ONLY on exposed ends without a flush neighbor!) */}
+                    {!hasLeftNeighbor && (
+                      <BoxPart
+                        id={`${cabinet.id}-crown-riser-side-l`}
+                        pos={[crownLeftX + specs.shakerThickness / 2, crownTopY + riserH / 2, (specs.shakerThickness + bumper) / 2]}
+                        size={[specs.shakerThickness, riserH, crownSideDepth]}
+                        color={shakerFrameColor}
+                        map={frontWoodMap}
+                        roughness={frontRoughness}
+                        edgeColor={edgeTint}
+                        selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                        onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Side Return (L)', crownSideDepth, riserH, specs.shakerThickness)}
+                      />
+                    )}
+                    {!hasRightNeighbor && (
+                      <BoxPart
+                        id={`${cabinet.id}-crown-riser-side-r`}
+                        pos={[crownRightX - specs.shakerThickness / 2, crownTopY + riserH / 2, (specs.shakerThickness + bumper) / 2]}
+                        size={[specs.shakerThickness, riserH, crownSideDepth]}
+                        color={shakerFrameColor}
+                        map={frontWoodMap}
+                        roughness={frontRoughness}
+                        edgeColor={edgeTint}
+                        selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                        onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Side Return (R)', crownSideDepth, riserH, specs.shakerThickness)}
+                      />
+                    )}
 
                     {/* Shaker Fascia Subtle Architectural Top Cap */}
                     {crownStyle === 'shaker_fascia' && (
                       <BoxPart
                         id={`${cabinet.id}-crown-cap`}
                         pos={[spanCenterX, crownTopY + crownH - 9, railFrontZ + proj / 2]}
-                        size={[totalSpanW + 6, 18, specs.shakerThickness + proj]}
+                        size={[
+                          totalSpanW + (hasLeftNeighbor ? 0 : 3) + (hasRightNeighbor ? 0 : 3),
+                          18,
+                          specs.shakerThickness + proj,
+                        ]}
                         color={shakerFrameColor}
                         map={frontWoodMap}
                         roughness={frontRoughness}
@@ -1567,8 +1589,16 @@ export function Cabinet3DModel({
                         {/* Lower Step / Cove Bed Molding */}
                         <BoxPart
                           id={`${cabinet.id}-crown-bed`}
-                          pos={[spanCenterX, crownTopY + riserH + moldingH * 0.28, railFrontZ + proj * 0.35]}
-                          size={[totalSpanW + proj * 0.4, moldingH * 0.56, specs.shakerThickness + proj * 0.55]}
+                          pos={[
+                            spanCenterX + (hasLeftNeighbor ? proj * 0.1 : 0) - (hasRightNeighbor ? proj * 0.1 : 0),
+                            crownTopY + riserH + moldingH * 0.28,
+                            railFrontZ + proj * 0.35,
+                          ]}
+                          size={[
+                            totalSpanW + (hasLeftNeighbor ? 0 : proj * 0.2) + (hasRightNeighbor ? 0 : proj * 0.2),
+                            moldingH * 0.56,
+                            specs.shakerThickness + proj * 0.55,
+                          ]}
                           color={shakerFrameColor}
                           map={frontWoodMap}
                           roughness={frontRoughness}
@@ -1579,8 +1609,16 @@ export function Cabinet3DModel({
                         {/* Upper Projecting Architectural Crown Cap */}
                         <BoxPart
                           id={`${cabinet.id}-crown-upper`}
-                          pos={[spanCenterX, crownTopY + riserH + moldingH * 0.78, railFrontZ + proj * 0.62]}
-                          size={[totalSpanW + proj * 0.85, moldingH * 0.44, specs.shakerThickness + proj * 0.75]}
+                          pos={[
+                            spanCenterX + (hasLeftNeighbor ? proj * 0.21 : 0) - (hasRightNeighbor ? proj * 0.21 : 0),
+                            crownTopY + riserH + moldingH * 0.78,
+                            railFrontZ + proj * 0.62,
+                          ]}
+                          size={[
+                            totalSpanW + (hasLeftNeighbor ? 0 : proj * 0.42) + (hasRightNeighbor ? 0 : proj * 0.42),
+                            moldingH * 0.44,
+                            specs.shakerThickness + proj * 0.75,
+                          ]}
                           color={shakerFrameColor}
                           map={frontWoodMap}
                           roughness={frontRoughness}
@@ -1588,29 +1626,33 @@ export function Cabinet3DModel({
                           selected={selectedPartId === `${cabinet.id}-crown-riser`}
                           onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Top Cap', totalSpanW, crownH, proj)}
                         />
-                        {/* Mitered Left & Right Side Crown Returns */}
-                        <BoxPart
-                          id={`${cabinet.id}-crown-ret-l`}
-                          pos={[crownLeftX - proj * 0.22, crownTopY + riserH + moldingH / 2, (specs.shakerThickness + bumper + proj * 0.5) / 2]}
-                          size={[proj * 0.65, moldingH, crownSideDepth + proj * 0.6]}
-                          color={shakerFrameColor}
-                          map={frontWoodMap}
-                          roughness={frontRoughness}
-                          edgeColor={edgeTint}
-                          selected={selectedPartId === `${cabinet.id}-crown-riser`}
-                          onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Return (L)', crownSideDepth, moldingH, proj)}
-                        />
-                        <BoxPart
-                          id={`${cabinet.id}-crown-ret-r`}
-                          pos={[crownRightX + proj * 0.22, crownTopY + riserH + moldingH / 2, (specs.shakerThickness + bumper + proj * 0.5) / 2]}
-                          size={[proj * 0.65, moldingH, crownSideDepth + proj * 0.6]}
-                          color={shakerFrameColor}
-                          map={frontWoodMap}
-                          roughness={frontRoughness}
-                          edgeColor={edgeTint}
-                          selected={selectedPartId === `${cabinet.id}-crown-riser`}
-                          onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Return (R)', crownSideDepth, moldingH, proj)}
-                        />
+                        {/* Mitered Left & Right Side Crown Returns (ONLY on exposed ends!) */}
+                        {!hasLeftNeighbor && (
+                          <BoxPart
+                            id={`${cabinet.id}-crown-ret-l`}
+                            pos={[crownLeftX - proj * 0.22, crownTopY + riserH + moldingH / 2, (specs.shakerThickness + bumper + proj * 0.5) / 2]}
+                            size={[proj * 0.65, moldingH, crownSideDepth + proj * 0.6]}
+                            color={shakerFrameColor}
+                            map={frontWoodMap}
+                            roughness={frontRoughness}
+                            edgeColor={edgeTint}
+                            selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                            onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Return (L)', crownSideDepth, moldingH, proj)}
+                          />
+                        )}
+                        {!hasRightNeighbor && (
+                          <BoxPart
+                            id={`${cabinet.id}-crown-ret-r`}
+                            pos={[crownRightX + proj * 0.22, crownTopY + riserH + moldingH / 2, (specs.shakerThickness + bumper + proj * 0.5) / 2]}
+                            size={[proj * 0.65, moldingH, crownSideDepth + proj * 0.6]}
+                            color={shakerFrameColor}
+                            map={frontWoodMap}
+                            roughness={frontRoughness}
+                            edgeColor={edgeTint}
+                            selected={selectedPartId === `${cabinet.id}-crown-riser`}
+                            onClick={makeClick(`${cabinet.id}-crown-riser`, 'Crown Return (R)', crownSideDepth, moldingH, proj)}
+                          />
+                        )}
                       </>
                     )}
                   </group>
@@ -1638,8 +1680,8 @@ export function Cabinet3DModel({
                 />
               )}
 
-              {/* 3D Applied Decorative Shaker End Panels & 1/4" Veneer Skins (Pulled flush with closed doors!) */}
-              {cabinet.leftEndTreatment === 'applied_shaker_panel' && (
+              {/* 3D Applied Decorative Shaker End Panels & 1/4" Veneer Skins (ONLY when NO filler/scribe occupies that side!) */}
+              {leftFiller === 0 && cabinet.leftEndTreatment === 'applied_shaker_panel' && (
                 <group
                   position={[
                     (-W / 2 - specs.shakerThickness / 2 - ex * 1.35) * S,
@@ -1672,7 +1714,7 @@ export function Cabinet3DModel({
                   />
                 </group>
               )}
-              {cabinet.leftEndTreatment === 'veneer_skin' && (
+              {leftFiller === 0 && cabinet.leftEndTreatment === 'veneer_skin' && (
                 <BoxPart
                   id={`${cabinet.id}-end-skin-left`}
                   pos={[
@@ -1693,7 +1735,7 @@ export function Cabinet3DModel({
                   )}
                 />
               )}
-              {cabinet.rightEndTreatment === 'applied_shaker_panel' && (
+              {rightFiller === 0 && cabinet.rightEndTreatment === 'applied_shaker_panel' && (
                 <group
                   position={[
                     (W / 2 + specs.shakerThickness / 2 + ex * 1.35) * S,
@@ -1726,7 +1768,7 @@ export function Cabinet3DModel({
                   />
                 </group>
               )}
-              {cabinet.rightEndTreatment === 'veneer_skin' && (
+              {rightFiller === 0 && cabinet.rightEndTreatment === 'veneer_skin' && (
                 <BoxPart
                   id={`${cabinet.id}-end-skin-right`}
                   pos={[

@@ -2183,13 +2183,15 @@ export function Viewer3DTab({
                           ? activeDrag.previewX
                           : (b.cabinet.position?.x ?? 0) + (exploded ? idx * 140 : 0);
 
-                      const thisTopY =
-                        (b.cabinet.type === 'wall'
+                      const thisStart = b.cabinet.position?.x ?? 0;
+                      const thisSpanEnd = thisStart + getCabinetTotalWidthMm(b.cabinet);
+                      const thisMinY =
+                        b.cabinet.type === 'wall'
                           ? b.cabinet.position?.y > 0
                             ? b.cabinet.position.y
                             : DEFAULT_WALL_CABINET_ELEVATION_MM
-                          : 0) + b.cabinet.height;
-                      const thisSpanEnd = (b.cabinet.position?.x ?? 0) + getCabinetTotalWidthMm(b.cabinet);
+                          : 0;
+                      const thisTopY = thisMinY + b.cabinet.height;
                       const hasCabinetAbove =
                         b.cabinet.type === 'wall' &&
                         wallBuilds.some((other) => {
@@ -2199,9 +2201,32 @@ export function Viewer3DTab({
                           const oY = other.cabinet.position?.y ?? 0;
                           const oStart = other.cabinet.position?.x ?? 0;
                           const oEnd = oStart + getCabinetTotalWidthMm(other.cabinet);
-                          const overlapsX = oStart < thisSpanEnd - 10 && oEnd > (b.cabinet.position?.x ?? 0) + 10;
+                          const overlapsX = oStart < thisSpanEnd - 10 && oEnd > thisStart + 10;
                           return overlapsX && oY >= thisTopY - 20;
                         });
+                      const hasLeftNeighbor = wallBuilds.some((other) => {
+                        if (other.cabinet.id === b.cabinet.id) return false;
+                        const oStart = other.cabinet.position?.x ?? 0;
+                        const oEnd = oStart + getCabinetTotalWidthMm(other.cabinet);
+                        const oTopY =
+                          (other.cabinet.type === 'wall'
+                            ? other.cabinet.position?.y > 0
+                              ? other.cabinet.position.y
+                              : DEFAULT_WALL_CABINET_ELEVATION_MM
+                            : 0) + other.cabinet.height;
+                        return Math.abs(oEnd - thisStart) <= 18 && Math.abs(oTopY - thisTopY) <= 40;
+                      });
+                      const hasRightNeighbor = wallBuilds.some((other) => {
+                        if (other.cabinet.id === b.cabinet.id) return false;
+                        const oStart = other.cabinet.position?.x ?? 0;
+                        const oTopY =
+                          (other.cabinet.type === 'wall'
+                            ? other.cabinet.position?.y > 0
+                              ? other.cabinet.position.y
+                              : DEFAULT_WALL_CABINET_ELEVATION_MM
+                            : 0) + other.cabinet.height;
+                        return Math.abs(oStart - thisSpanEnd) <= 18 && Math.abs(oTopY - thisTopY) <= 40;
+                      });
 
                       return (
                         <Cabinet3DModel
@@ -2215,6 +2240,8 @@ export function Viewer3DTab({
                           isDragging={isThisDragged}
                           isSwapTarget={isThisSwapTarget}
                           hasCabinetAbove={hasCabinetAbove}
+                          hasLeftNeighbor={hasLeftNeighbor}
+                          hasRightNeighbor={hasRightNeighbor}
                           selected={activeBuild?.cabinet.id === b.cabinet.id}
                           selectedPartId={selectedPart?.partId ?? null}
                           hideDoors={hideDoors}

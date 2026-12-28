@@ -608,7 +608,9 @@ export function StudioRightInspector({
                       maxMm={200}
                       onChangeMm={(v) =>
                         void onUpdateCabinet(
-                          { leftFillerWidth: v },
+                          v > 0
+                            ? { leftFillerWidth: v, leftEndTreatment: 'raw' }
+                            : { leftFillerWidth: 0 },
                           { undoLabel: `Adjust ${cab.label} left scribe` },
                         )
                       }
@@ -622,7 +624,9 @@ export function StudioRightInspector({
                       maxMm={200}
                       onChangeMm={(v) =>
                         void onUpdateCabinet(
-                          { rightFillerWidth: v },
+                          v > 0
+                            ? { rightFillerWidth: v, rightEndTreatment: 'raw' }
+                            : { rightFillerWidth: 0 },
                           { undoLabel: `Adjust ${cab.label} right scribe` },
                         )
                       }
@@ -634,7 +638,7 @@ export function StudioRightInspector({
                       type="button"
                       onClick={() =>
                         void onUpdateCabinet(
-                          { leftFillerWidth: 19 },
+                          { leftFillerWidth: 19, leftEndTreatment: 'raw' },
                           { undoLabel: `Add 3/4" left stile on ${cab.label}` },
                         )
                       }
@@ -646,7 +650,7 @@ export function StudioRightInspector({
                       type="button"
                       onClick={() =>
                         void onUpdateCabinet(
-                          { rightFillerWidth: 19 },
+                          { rightFillerWidth: 19, rightEndTreatment: 'raw' },
                           { undoLabel: `Add 3/4" right stile on ${cab.label}` },
                         )
                       }
@@ -658,7 +662,7 @@ export function StudioRightInspector({
                       type="button"
                       onClick={() =>
                         void onUpdateCabinet(
-                          { leftFillerWidth: 38 },
+                          { leftFillerWidth: 38, leftEndTreatment: 'raw' },
                           { undoLabel: `Add 1.5" wall scribe L on ${cab.label}` },
                         )
                       }
@@ -670,7 +674,7 @@ export function StudioRightInspector({
                       type="button"
                       onClick={() =>
                         void onUpdateCabinet(
-                          { rightFillerWidth: 38 },
+                          { rightFillerWidth: 38, rightEndTreatment: 'raw' },
                           { undoLabel: `Add 1.5" wall scribe R on ${cab.label}` },
                         )
                       }
@@ -699,12 +703,15 @@ export function StudioRightInspector({
                       </label>
                       <select
                         value={cab.leftEndTreatment ?? 'raw'}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const next = e.target.value as ExposedEndTreatment;
                           void onUpdateCabinet(
-                            { leftEndTreatment: e.target.value as ExposedEndTreatment },
+                            next !== 'raw'
+                              ? { leftEndTreatment: next, leftFillerWidth: 0 }
+                              : { leftEndTreatment: 'raw' },
                             { allowDirectX: true, undoLabel: `Set ${cab.label} left end panel` },
-                          )
-                        }
+                          );
+                        }}
                         className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
                       >
                         {END_TREATMENT_OPTIONS.map((o) => (
@@ -720,12 +727,15 @@ export function StudioRightInspector({
                       </label>
                       <select
                         value={cab.rightEndTreatment ?? 'raw'}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const next = e.target.value as ExposedEndTreatment;
                           void onUpdateCabinet(
-                            { rightEndTreatment: e.target.value as ExposedEndTreatment },
+                            next !== 'raw'
+                              ? { rightEndTreatment: next, rightFillerWidth: 0 }
+                              : { rightEndTreatment: 'raw' },
                             { allowDirectX: true, undoLabel: `Set ${cab.label} right end panel` },
-                          )
-                        }
+                          );
+                        }}
                         className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
                       >
                         {END_TREATMENT_OPTIONS.map((o) => (
@@ -736,6 +746,11 @@ export function StudioRightInspector({
                       </select>
                     </div>
                   </div>
+                  <p className="text-[10px] leading-snug text-zinc-500">
+                    Each side uses either a <strong>Wall/Divider Scribe</strong> OR an{' '}
+                    <strong>Exposed End Panel</strong> — switching one clears the other so trim never
+                    overlaps.
+                  </p>
                 </div>
               )}
 

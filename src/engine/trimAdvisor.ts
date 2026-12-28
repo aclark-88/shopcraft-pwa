@@ -103,6 +103,73 @@ export function analyzeRoomTrimAndEnds(
           return coversVertically && coversDepth;
         });
 
+        // 0. REDUNDANCY & REAL-WORLD CONFLICT CHECKS (Never allow both filler + end panel on same side!)
+        const fillerProp = side === 'left' ? 'leftFillerWidth' : 'rightFillerWidth';
+        const endProp = side === 'left' ? 'leftEndTreatment' : 'rightEndTreatment';
+
+        if (fillerW > 0 && currentTreatment !== 'raw') {
+          recs.push({
+            id: `conflict-both-${cab.id}-${side}`,
+            severity: 'action',
+            kind: 'exposed_end_panel',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: cab.id,
+            cabinetLabel: cab.label,
+            side,
+            title: `Conflicting trim on ${cab.label} ${side} side: Scribe Filler + End Panel`,
+            reason:
+              'In real cabinetmaking, a single side NEVER gets both a wall scribe filler and an applied end panel — they occupy the exact same space and conflict.',
+            recommendation: againstWall
+              ? 'Keep the wall scribe filler and remove the hidden end panel.'
+              : 'Keep the exposed decorative end panel and remove the redundant scribe strip.',
+            quickFixes: [
+              {
+                label: 'Keep Scribe Only',
+                patch: { [endProp]: 'raw' as ExposedEndTreatment },
+              },
+              {
+                label: 'Keep End Panel Only',
+                patch: { [fillerProp]: 0 },
+              },
+            ],
+          });
+          return;
+        }
+
+        // Hidden / Wasted End Panel buried against a wall or flush neighbor cabinet
+        if (
+          (againstWall || neighbor) &&
+          (currentTreatment === 'applied_shaker_panel' || currentTreatment === 'veneer_skin')
+        ) {
+          recs.push({
+            id: `redundant-end-${cab.id}-${side}`,
+            severity: 'action',
+            kind: 'exposed_end_panel',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: cab.id,
+            cabinetLabel: cab.label,
+            side,
+            title: `Redundant ${side} end panel on ${cab.label} is hidden`,
+            reason: againstWall
+              ? `${cab.label}'s ${side} side sits against the wall — a decorative Shaker end panel or veneer skin would never be seen.`
+              : `${cab.label}'s ${side} side sits flush against ${neighbor?.cab.label} — an applied end panel between two flush boxes is wasted material and shifts alignment.`,
+            recommendation: againstWall
+              ? 'Remove the hidden end panel and use a wall scribe filler instead.'
+              : 'Remove the hidden end panel (flush boxes screw together directly).',
+            quickFixes: [
+              {
+                label: againstWall ? 'Swap to 38mm Wall Scribe' : 'Remove Hidden End Panel',
+                patch: againstWall
+                  ? { [endProp]: 'raw' as ExposedEndTreatment, [fillerProp]: 38 }
+                  : { [endProp]: 'raw' as ExposedEndTreatment },
+              },
+            ],
+          });
+          return;
+        }
+
         // 1. Wall-End Scribe Filler Check (Danny Proulx / NKBA: 25–38mm against walls)
         if (againstWall && fillerW < 25) {
           recs.push({
@@ -117,22 +184,54 @@ export function analyzeRoomTrimAndEnds(
             title: `${cab.label} ${side} side touches ${wall.name} without a scribe filler`,
             reason:
               'Per Danny Proulx & NKBA frameless standards, walls are rarely plumb and full-overlay doors/drawer pulls will strike adjacent walls or door trim without a 1"–1½" filler strip.',
-            recommendation: 'Add a 38mm (1½") site-scribed filler strip.',
+            recommendation: 'Add a 38mm (1½") site-scribed filler strip (never an end panel against drywall).',
             quickFixes: [
               {
                 label: `+ 38mm (1½") ${side === 'left' ? 'Left' : 'Right'} Scribe`,
                 patch:
                   side === 'left'
-                    ? { leftFillerWidth: 38, againstWallSide: 'left' }
-                    : { rightFillerWidth: 38, againstWallSide: 'right' },
+                    ? { leftFillerWidth: 38, leftEndTreatment: 'raw', againstWallSide: 'left' }
+                    : { rightFillerWidth: 38, rightEndTreatment: 'raw', againstWallSide: 'right' },
               },
             ],
           });
           return;
         }
 
-        // 2. Exposed Open End Check (End of run, island end, tall cabinet cheek, next to appliance)
-        if (!againstWall && !neighbor) {
+        // 2. Floating Wall Scribe Check (Wide >22mm filler sticking out into open room with no wall or neighbor!)
+        if (!againstWall && !neighbor && fillerW > 22) {
+          recs.push({
+            id: `floating-scribe-${cab.id}-${side}`,
+            severity: 'recommended',
+            kind: 'wall_scribe_filler',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: cab.id,
+            cabinetLabel: cab.label,
+            side,
+            title: `${cab.label} has a ${fillerW}mm ${side} filler on an open end`,
+            reason:
+              'Wall scribe fillers belong against walls or between boxes — on an open exposed end, a decorative end panel or finished gable is standard real-world practice.',
+            recommendation: 'Clear the open-air filler or swap it for a flush Decorative Shaker End Panel.',
+            quickFixes: [
+              {
+                label: 'Swap to Flush Shaker End',
+                patch: {
+                  [fillerProp]: 0,
+                  [endProp]: 'applied_shaker_panel' as ExposedEndTreatment,
+                },
+              },
+              {
+                label: 'Clear Open Filler',
+                patch: { [fillerProp]: 0 },
+              },
+            ],
+          });
+          return;
+        }
+
+        // 3. Exposed Open End Check (End of run, island end, tall cheek — ONLY if no filler & raw!)
+        if (!againstWall && !neighbor && fillerW === 0) {
           if (isWallUpper) {
             totalUpperLightRailMm += cab.depth;
             totalCrownMm += cab.depth;
@@ -143,7 +242,6 @@ export function analyzeRoomTrimAndEnds(
 
           if (currentTreatment === 'raw') {
             const isScrewJoinery = cab.joineryMethod === 'screw_staple';
-            const sideProp = side === 'left' ? 'leftEndTreatment' : 'rightEndTreatment';
             recs.push({
               id: `exposed-${cab.id}-${side}`,
               severity: isScrewJoinery ? 'action' : 'recommended',
@@ -165,11 +263,17 @@ export function analyzeRoomTrimAndEnds(
               quickFixes: [
                 {
                   label: specs.fauxInsetMode ? '+ Flush Shaker End' : '+ Shaker End Panel',
-                  patch: { [sideProp]: 'applied_shaker_panel' as ExposedEndTreatment },
+                  patch: {
+                    [fillerProp]: 0,
+                    [endProp]: 'applied_shaker_panel' as ExposedEndTreatment,
+                  },
                 },
                 {
                   label: specs.fauxInsetMode ? '+ Flush 1/4" Skin' : '+ 1/4" Veneer Skin',
-                  patch: { [sideProp]: 'veneer_skin' as ExposedEndTreatment },
+                  patch: {
+                    [fillerProp]: 0,
+                    [endProp]: 'veneer_skin' as ExposedEndTreatment,
+                  },
                 },
                 ...(isScrewJoinery
                   ? [
@@ -177,7 +281,8 @@ export function analyzeRoomTrimAndEnds(
                         label: 'Use Lamello + Veneer',
                         patch: {
                           joineryMethod: 'zeta_p2' as const,
-                          [sideProp]: 'finished_veneer' as ExposedEndTreatment,
+                          [fillerProp]: 0,
+                          [endProp]: 'finished_veneer' as ExposedEndTreatment,
                         },
                       },
                     ]
@@ -235,8 +340,8 @@ export function analyzeRoomTrimAndEnds(
     }
   }
 
-  // 4. Under-Cabinet Light Rail Molding (conceals LED strip lighting)
-  if (totalUpperLightRailMm > 0) {
+  // 4. Under-Cabinet Light Rail Molding (ONLY if explicitly enabled — recessed LED grooves don't need a hanging rail!)
+  if (totalUpperLightRailMm > 0 && specs.showUnderCabLightRail) {
     const lrFeet = Math.ceil((totalUpperLightRailMm * 1.15) / MM_PER_FOOT);
     recs.push({
       id: `light-rail-${room.id}`,
@@ -244,8 +349,8 @@ export function analyzeRoomTrimAndEnds(
       kind: 'light_rail',
       title: `Under-Cabinet Light Rail Molding (~${lrFeet} lin. ft)`,
       reason:
-        'Modern frameless uppers expose the underside edge and under-cabinet LED strips unless trimmed.',
-      recommendation: `Rip a 38mm (1½") matching hardwood light rail strip flush with door fronts (~${lrFeet} ft incl. returns & 15% waste) to hide LED channels cleanly.`,
+        'Under-cabinet light rail is enabled in Room / Trim settings to add a traditional bottom molding profile.',
+      recommendation: `Rip a 28mm (1-1/8") matching hardwood light rail strip (~${lrFeet} ft incl. returns & 15% waste).`,
       estimatedLinearMm: roundMm(totalUpperLightRailMm * 1.15),
     });
   }
@@ -276,10 +381,10 @@ export function analyzeRoomTrimAndEnds(
       id: `faux-inset-guide-${room.id}`,
       severity: 'info',
       kind: 'exposed_end_panel',
-      title: `Faux-Inset Illusion Active (+${pullForward}mm Flush Trim & Blum Swing Clearance)`,
+      title: `Flush Inset End & Stile Trim Active (+${pullForward}mm Depth)`,
       reason:
-        'All fillers, divider stiles, top/bottom frame rails, and exposed end panels are sized to pull forward flush with your closed Shaker doors — creating a seamless inset face-frame look on 32mm frameless boxes.',
-      recommendation: `Hold a uniform ${specs.revealGap}mm reveal between hinged door edges and flush vertical stiles/end panels (or use Blum 110° Thick-Door / 155° Zero-Protrusion hinges on tall/pull-out boxes). Tip: add a 19mm (3/4") flush divider stile flanking ranges, sinks, or coffee columns for authentic face-frame rhythm.`,
+        'Wall scribe fillers, optional 3/4" vertical divider stiles, and exposed end panels pull forward flush with your closed doors for a crisp custom inset look on 32mm frameless boxes (with zero fake bars around doors).',
+      recommendation: `Hold a uniform ${specs.revealGap}mm reveal between hinged door edges and flush vertical stiles/end panels (use Blum 110° Thick-Door or 155° Zero-Protrusion hinges on pull-out/tall boxes).`,
     });
   }
 

@@ -155,10 +155,15 @@ describe('Kitchen Trim, Exposed End & Joinery Advisor', () => {
     expect(exposedJoinery.length).toBeGreaterThan(0);
     expect(exposedJoinery[0].quickFixes?.some((f) => f.label.includes('Shaker End'))).toBe(true);
 
-    // Should also include crown molding, light rail, and continuous toe-kick skin recommendations
+    // Should include crown molding and continuous toe-kick skin; light rail only when explicitly enabled
     expect(recs.some((r) => r.kind === 'crown_molding')).toBe(true);
-    expect(recs.some((r) => r.kind === 'light_rail')).toBe(true);
+    expect(recs.some((r) => r.kind === 'light_rail')).toBe(false);
     expect(recs.some((r) => r.kind === 'toe_kick_skin')).toBe(true);
+    const recsWithLightRail = analyzeRoomTrimAndEnds(kitchen, kitchenCabs, {
+      ...DEFAULT_SHOP_SPECS,
+      showUnderCabLightRail: true,
+    });
+    expect(recsWithLightRail.some((r) => r.kind === 'light_rail')).toBe(true);
   });
 });
 
@@ -368,5 +373,45 @@ describe('Panel-Ready Appliances, Home Depot/Lowes URL Parser & Door Style Modes
     expect(res9.newTransomCabinets).toHaveLength(1);
     expect(res9.newTransomCabinets[0].lightingConfig?.glassDoorInsert).toBe(true);
     expect(res9.newTransomCabinets[0].position.y).toBe(1372 + 928);
+  });
+
+  it('prevents redundant/conflicting filler + end panel on the same side in cut list and Trim Advisor', () => {
+    const basePreset = CABINET_CATALOG.find((p) => p.id === 'std-base-single')!;
+    const cab = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'B1',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'one_top_drawer',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    // Force an invalid conflicting state: left wall scribe AND left applied Shaker end panel on the SAME side!
+    cab.position.x = 0;
+    cab.leftFillerWidth = 38;
+    cab.leftEndTreatment = 'applied_shaker_panel';
+
+    // 1. Deterministic cut-list engine refuses to double-trim the same side (emits filler, omits overlapping end panel)
+    const built = buildCabinet(cab, DEFAULT_SHOP_SPECS);
+    expect(built.parts.some((p) => p.id.endsWith('-filler-left'))).toBe(true);
+    expect(built.parts.some((p) => p.id.includes('end-shaker-left'))).toBe(false);
+
+    // 2. Trim Advisor explicitly flags the conflict with 1-tap clean-up fixes and NEVER recommends double-trim
+    const recs = analyzeRoomTrimAndEnds(
+      {
+        id: 'r1',
+        projectId: 'p1',
+        name: 'Kitchen',
+        ceilingHeightMm: 2743,
+        walls: [{ id: 'w1', name: 'Main Wall', lengthMm: 3600 }],
+        updatedAt: Date.now(),
+      },
+      [cab],
+      DEFAULT_SHOP_SPECS,
+    );
+    expect(recs.some((r) => r.id === 'conflict-both-' + cab.id + '-left')).toBe(true);
   });
 });

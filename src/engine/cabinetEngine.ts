@@ -494,10 +494,14 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     }
 
     // Applied Exposed End Treatments (Decorative 5-Piece Shaker End Panel or 1/4" Veneer Skin)
+    // REAL-WORLD RULE: Never apply an end panel on the same side as a wall scribe / filler strip!
     const addEndPanelTreatment = (
       side: 'left' | 'right',
       treatment: Cabinet['leftEndTreatment'],
     ) => {
+      const sideFiller =
+        side === 'left' ? (cabinet.leftFillerWidth ?? 0) : (cabinet.rightFillerWidth ?? 0);
+      if (sideFiller > 0) return; // Scribe/filler occupies this side — never double-trim!
       if (!treatment || treatment === 'raw' || treatment === 'finished_veneer') return;
       const sideTitle = side === 'left' ? 'Left' : 'Right';
       if (treatment === 'applied_shaker_panel') {

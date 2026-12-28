@@ -289,6 +289,7 @@ export function optimizeWallRun(
     if (first.type !== 'undercounter_appliance_opening') {
       const targetLeft = Math.max(first.leftFillerWidth ?? 0, minScribe);
       first.leftFillerWidth = targetLeft;
+      first.leftEndTreatment = 'raw'; // Never keep a buried end panel under a wall scribe!
       first.againstWallSide = 'left';
     }
   }
@@ -312,6 +313,7 @@ export function optimizeWallRun(
     if (last.type !== 'undercounter_appliance_opening') {
       const addRight = Math.min(maxEndFiller, remainingFloor);
       last.rightFillerWidth = roundMm((last.rightFillerWidth ?? 0) + addRight);
+      last.rightEndTreatment = 'raw'; // Wall scribe replaces any end panel against drywall
       last.againstWallSide =
         updatedFloor.length === 1 ? 'both' : 'right';
       floorCursor = roundMm(floorCursor + addRight);
@@ -348,6 +350,7 @@ export function optimizeWallRun(
         ledgestoneExtra > 0 ? Math.max(minScribe, ledgestoneExtra) : minScribe,
       );
       cab.leftFillerWidth = neededLeft;
+      cab.leftEndTreatment = 'raw'; // Never put a decorative end panel against the wall!
       cab.adjacentToBacksplash = Boolean(wall.hasLedgestoneBacksplash);
     }
 
