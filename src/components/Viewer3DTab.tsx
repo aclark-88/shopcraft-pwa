@@ -3064,7 +3064,9 @@ export function Viewer3DTab({
                         const centerZ = (box.minZ + box.maxZ) / 2;
                         const ghostW = Math.max(19, p.previewWidthMm ?? 38);
                         const ghostColor =
-                          p.visualKind === 'remove_conflict' || p.visualKind === 'swing_clash'
+                          p.visualKind === 'remove_conflict' ||
+                          p.visualKind === 'swing_clash' ||
+                          p.visualKind === 'tall_corner_trap'
                             ? '#f43f5e'
                             : p.visualKind === 'handle_clearance'
                               ? '#f59e0b'
@@ -3072,13 +3074,42 @@ export function Viewer3DTab({
                                 ? '#10b981'
                                 : '#0ea5e9';
                         const ghostEmissive =
-                          p.visualKind === 'remove_conflict' || p.visualKind === 'swing_clash'
+                          p.visualKind === 'remove_conflict' ||
+                          p.visualKind === 'swing_clash' ||
+                          p.visualKind === 'tall_corner_trap'
                             ? '#e11d48'
                             : p.visualKind === 'handle_clearance'
                               ? '#d97706'
                               : p.visualKind === 'add_scribe_filler'
                                 ? '#059669'
                                 : '#0284c7';
+
+                        if (p.visualKind === 'tall_corner_trap') {
+                          return (
+                            <mesh
+                              position={[
+                                ((box.minX + box.maxX) / 2) * S,
+                                centerY * S,
+                                centerZ * S,
+                              ]}
+                            >
+                              <boxGeometry
+                                args={[
+                                  (box.maxX - box.minX + 28) * S,
+                                  (boxH + 28) * S,
+                                  (boxD + 32) * S,
+                                ]}
+                              />
+                              <meshStandardMaterial
+                                color="#f43f5e"
+                                emissive="#e11d48"
+                                emissiveIntensity={0.55}
+                                transparent
+                                opacity={0.42}
+                              />
+                            </mesh>
+                          );
+                        }
 
                         const sideX =
                           p.side === 'left'

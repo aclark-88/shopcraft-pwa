@@ -18,6 +18,8 @@ export type TrimAdviceKind =
   | 'exposed_end_panel'
   | 'wall_scribe_filler'
   | 'inside_corner_clearance'
+  | 'tall_blocks_corner'
+  | 'layout_gotcha'
   | 'door_swing_clash'
   | 'handle_clearance'
   | 'appliance_clearance'
@@ -37,6 +39,7 @@ export interface Recommendation3DPreview {
     | 'add_shaker_end'
     | 'remove_conflict'
     | 'corner_clearance'
+    | 'tall_corner_trap'
     | 'swing_clash'
     | 'handle_clearance'
     | 'island_wrap';
@@ -44,6 +47,12 @@ export interface Recommendation3DPreview {
   previewWidthMm?: number;
   /** Plain-English 1-line summary of exactly what changes when applied */
   changeSummary: string;
+}
+
+function isFullHeightTallUnit(cab: Cabinet): boolean {
+  if (cab.type === 'wall' || cab.type === 'floating_shelf') return false;
+  if (cab.type === 'tall' || cab.type === 'appliance_cabinet') return cab.height >= 1250;
+  return cab.height >= 1350; // e.g. full-height refrigerator opening (2134mm)
 }
 
 interface ApplianceClearanceProfile {
@@ -1003,7 +1012,104 @@ export function analyzeRoomTrimAndEnds(
       const rReturnDepth = rCorner.box.maxZ - rCorner.box.minZ;
       const pPrimaryDepth = pCorner.box.maxZ - pCorner.box.minZ;
 
-      // Check 1: Does Primary Wall's corner cabinet (drawer/door) open straight into Return Wall's cabinet/appliance handles?
+      // Check 1: TALL CABINET / FRIDGE / APPLIANCE TOWER BLOCKING A 90° INSIDE CORNER!
+      // In real kitchens, full-height towers NEVER sit inside an L/U corner where a countertop runs in —
+      // they create an unreachable dark cave and crash adjacent doors/uppers. Tall towers anchor outer ends!
+      const rIsTall = isFullHeightTallUnit(rCorner.cab);
+      const pIsTall = isFullHeightTallUnit(pCorner.cab);
+      const rDistFromCorner = returnAtStart
+        ? roundMm(rCorner.box.minX)
+        : roundMm(returnWall.lengthMm - rCorner.box.maxX);
+      const pDistFromCorner =
+        primarySide === 'right'
+          ? roundMm(primaryWall.lengthMm - pCorner.box.maxX)
+          : roundMm(pCorner.box.minX);
+
+      // Case 1A: Tall unit on Return Wall sits right at the 90° corner blocking Primary Wall's countertop!
+      if (rIsTall && !pIsTall && rDistFromCorner <= 920) {
+        const rName = rCorner.cab.name || rCorner.cab.label;
+        const rTotalW = roundMm(rCorner.box.maxX - rCorner.box.minX);
+        const outerEndX = returnAtStart
+          ? roundMm(Math.max(0, returnWall.lengthMm - rTotalW - 38))
+          : 38;
+        recs.push({
+          id: `tall-blocks-corner-${rCorner.cab.id}`,
+          severity: 'action',
+          kind: 'tall_blocks_corner',
+          wallId: returnWall.id,
+          wallName: returnWall.name,
+          cabinetId: rCorner.cab.id,
+          cabinetLabel: rCorner.cab.label,
+          cabinetName: rName,
+          locationHint: `90° Corner Trap · ${returnWall.name}`,
+          side: returnAtStart ? 'left' : 'right',
+          title: `Gotcha: ${rName} blocks the 90° countertop corner`,
+          reason: `Placing a full-height tower (${formatDimension(rCorner.cab.height, u, 0)} tall) directly at the inside 90° corner creates a dark, unusable dead cave at the end of ${primaryWall.name}'s countertop and blocks adjacent upper cabinets/doors.`,
+          recommendation: `Real-world best practice: move ${rName} to the far outer end of ${returnWall.name} and keep the 90° corner open countertop-to-countertop.`,
+          preview3D: {
+            cabinetId: rCorner.cab.id,
+            wallId: returnWall.id,
+            side: returnAtStart ? 'left' : 'right',
+            visualKind: 'tall_corner_trap',
+            previewWidthMm: 610,
+            changeSummary: `Moves ${rName} to the outer end of ${returnWall.name} so the 90° corner stays open & usable`,
+          },
+          quickFixes: [
+            {
+              label: `Move ${rName} to Outer End`,
+              patch: {
+                position: { ...rCorner.cab.position, x: outerEndX },
+                ...(returnAtStart
+                  ? { leftFillerWidth: 0, rightFillerWidth: 38, rightEndTreatment: 'raw' as ExposedEndTreatment }
+                  : { rightFillerWidth: 0, leftFillerWidth: 38, leftEndTreatment: 'raw' as ExposedEndTreatment }),
+              },
+            },
+          ],
+        });
+      }
+
+      // Case 1B: Tall unit on Primary Back Wall sits right inside the 90° corner blocking Return Wall's countertop!
+      if (pIsTall && !rIsTall && pDistFromCorner <= 920) {
+        const pName = pCorner.cab.name || pCorner.cab.label;
+        const pTotalW = roundMm(pCorner.box.maxX - pCorner.box.minX);
+        const outerEndX =
+          primarySide === 'right'
+            ? 38
+            : roundMm(Math.max(0, primaryWall.lengthMm - pTotalW - 38));
+        recs.push({
+          id: `tall-blocks-corner-${pCorner.cab.id}`,
+          severity: 'action',
+          kind: 'tall_blocks_corner',
+          wallId: primaryWall.id,
+          wallName: primaryWall.name,
+          cabinetId: pCorner.cab.id,
+          cabinetLabel: pCorner.cab.label,
+          cabinetName: pName,
+          locationHint: `90° Corner Trap · ${primaryWall.name}`,
+          side: primarySide,
+          title: `Gotcha: ${pName} blocks the 90° inside corner`,
+          reason: `Putting a full-height tower (${formatDimension(pCorner.cab.height, u, 0)} tall) tight into the 90° corner blocks ${returnWall.name}'s countertop return and creates an awkward dead pocket.`,
+          recommendation: `Move ${pName} to the free outer end of ${primaryWall.name} so both countertops meet cleanly at 90°.`,
+          preview3D: {
+            cabinetId: pCorner.cab.id,
+            wallId: primaryWall.id,
+            side: primarySide,
+            visualKind: 'tall_corner_trap',
+            previewWidthMm: 610,
+            changeSummary: `Moves ${pName} to the free outer end of ${primaryWall.name}`,
+          },
+          quickFixes: [
+            {
+              label: `Move ${pName} to Outer End`,
+              patch: {
+                position: { ...pCorner.cab.position, x: outerEndX },
+              },
+            },
+          ],
+        });
+      }
+
+      // Check 2: Does Primary Wall's corner cabinet (drawer/door) open straight into Return Wall's cabinet/appliance handles?
       const pDistFromCornerWall =
         primarySide === 'right'
           ? roundMm(primaryWall.lengthMm - pCorner.box.maxX)
@@ -1119,6 +1225,165 @@ export function analyzeRoomTrimAndEnds(
     }
     if (leftReturnWall) {
       checkInsideCornerPair(backWall, 'left', leftReturnWall, false);
+    }
+  }
+
+  // REAL-WORLD KITCHEN WORKFLOW & DESIGN GOTCHAS (Tall Splitting Counter, Low Upper Over Cooktop, DW Distance, Tight Island Aisle!)
+  for (const wall of room.walls) {
+    const isIsland = isIslandWall(wall);
+    const onWall = cabinets.filter((c) => (c.wallId ?? room.walls[0]?.id) === wall.id);
+    if (onWall.length === 0) continue;
+
+    // 1. Tight Island Walkway Check (< 36" traps open oven/dishwasher doors!)
+    if (isIsland) {
+      const aisleMm = wall.islandAisleMm ?? 1140;
+      if (aisleMm < 914) {
+        recs.push({
+          id: `tight-aisle-${wall.id}`,
+          severity: 'action',
+          kind: 'layout_gotcha',
+          wallId: wall.id,
+          wallName: wall.name,
+          locationHint: `${wall.name} · Alleyway`,
+          title: `Tight island walkway (${formatDimension(aisleMm, u, 0)} < 36" min)`,
+          reason:
+            'With less than 36" between perimeter base fronts and the island, opening a 27" dishwasher or oven door completely blocks the walkway.',
+          recommendation:
+            'Widen the island alleyway to at least 42" (1-cook NKBA) or 48" (2-cook NKBA) in the Island inspector.',
+        });
+      }
+    }
+
+    const wallBoxes = onWall.map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
+    const floorBases = wallBoxes.filter(
+      ({ cab }) => cab.type !== 'wall' && cab.type !== 'floating_shelf' && !isFullHeightTallUnit(cab),
+    );
+    const tallUnits = wallBoxes.filter(({ cab }) => isFullHeightTallUnit(cab));
+    const wallUppers = wallBoxes.filter(({ cab }) => cab.type === 'wall');
+
+    // 2. Tall Tower / Fridge Awkwardly Splitting a Continuous Countertop Run on the Same Wall
+    for (const { cab: tall, box: tBox } of tallUnits) {
+      const hasBaseOnLeft = floorBases.some(({ box: b }) => b.maxX <= tBox.minX + 40);
+      const hasBaseOnRight = floorBases.some(({ box: b }) => b.minX >= tBox.maxX - 40);
+      if (hasBaseOnLeft && hasBaseOnRight) {
+        const tName = tall.name || tall.label;
+        const tWidth = roundMm(tBox.maxX - tBox.minX);
+        recs.push({
+          id: `tall-splits-counter-${tall.id}`,
+          severity: 'recommended',
+          kind: 'layout_gotcha',
+          wallId: wall.id,
+          wallName: wall.name,
+          cabinetId: tall.id,
+          cabinetLabel: tall.label,
+          cabinetName: tName,
+          locationHint: `Mid-wall · ${wall.name}`,
+          side: 'right',
+          title: `Gotcha: ${tName} chops ${wall.name}'s countertop in half`,
+          reason:
+            'Placing a full-height cabinet or fridge in the middle of a base run breaks up valuable prep countertop into small disconnected pieces.',
+          recommendation: `Real-world best practice: anchor ${tName} at the outer end of ${wall.name} to keep one long uninterrupted prep counter.`,
+          preview3D: {
+            cabinetId: tall.id,
+            wallId: wall.id,
+            side: 'right',
+            visualKind: 'tall_corner_trap',
+            previewWidthMm: 45,
+            changeSummary: `Moves ${tName} to the outer end of ${wall.name}`,
+          },
+          quickFixes: [
+            {
+              label: `Move ${tName} to Right End`,
+              patch: {
+                position: { ...tall.position, x: roundMm(Math.max(0, wall.lengthMm - tWidth - 38)) },
+              },
+            },
+          ],
+        });
+      }
+    }
+
+    // 3. Wall Upper Hanging Too Low Over a Range or Induction Cooktop (< 30" / 762mm Fire & Hood Code!)
+    const cooktops = wallBoxes.filter(
+      ({ cab }) =>
+        cab.type === 'induction_cooktop_base' ||
+        getApplianceClearanceProfile(cab).category === 'range',
+    );
+    for (const { cab: cook, box: cBox } of cooktops) {
+      for (const { cab: up, box: uBox } of wallUppers) {
+        const overlapsX = uBox.minX < cBox.maxX - 25 && uBox.maxX > cBox.minX + 25;
+        const minSafeBottomY = 1676; // 36" (914mm) counter + 30" (762mm) NKBA/code clearance
+        if (overlapsX && uBox.minY < minSafeBottomY - 15) {
+          const upName = up.name || up.label;
+          const cookName = cook.name || cook.label;
+          recs.push({
+            id: `upper-cooktop-low-${up.id}`,
+            severity: 'action',
+            kind: 'layout_gotcha',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: up.id,
+            cabinetLabel: up.label,
+            cabinetName: upName,
+            locationHint: `Above ${cookName} · ${wall.name}`,
+            side: 'left',
+            title: `Fire/Hood Gotcha: ${upName} sits too low over ${cookName}`,
+            reason: `${upName} hangs at ${formatDimension(uBox.minY, u, 0)} off the floor (only ${formatDimension(Math.max(0, uBox.minY - 914), u, 0)} above cooking surface). NKBA & code require at least 30" (66" off floor) above cooktops/ranges for heat safety and range hood clearance.`,
+            recommendation: `Raise ${upName} to 66" (1676mm) off floor (with shorter over-hood height) or move it beside the cooktop.`,
+            preview3D: {
+              cabinetId: up.id,
+              wallId: wall.id,
+              side: 'left',
+              visualKind: 'tall_corner_trap',
+              previewWidthMm: 38,
+              changeSummary: `Raises ${upName} to 66" (1676mm) for safe 30" range hood clearance`,
+            },
+            quickFixes: [
+              {
+                label: 'Raise to 66" (30" Clearance)',
+                patch: {
+                  position: { ...up.position, y: 1676 },
+                  height: Math.min(up.height, 576),
+                },
+              },
+            ],
+          });
+        }
+      }
+    }
+
+    // 4. Dishwasher Far From Sink Base (> 36" / 914mm breaks plumbing & drip-free workflow!)
+    const sinks = wallBoxes.filter(({ cab }) => cab.type === 'sink_base');
+    const dishwashers = wallBoxes.filter(
+      ({ cab }) => getApplianceClearanceProfile(cab).category === 'dishwasher',
+    );
+    for (const { cab: dw, box: dwBox } of dishwashers) {
+      if (sinks.length === 0) continue;
+      const nearestGapMm = Math.min(
+        ...sinks.map(({ box: sBox }) => {
+          if (dwBox.maxX <= sBox.minX) return sBox.minX - dwBox.maxX;
+          if (sBox.maxX <= dwBox.minX) return dwBox.minX - sBox.maxX;
+          return 0;
+        }),
+      );
+      if (nearestGapMm > 914) {
+        const dwName = dw.name || dw.label;
+        recs.push({
+          id: `dw-far-sink-${dw.id}`,
+          severity: 'recommended',
+          kind: 'layout_gotcha',
+          wallId: wall.id,
+          wallName: wall.name,
+          cabinetId: dw.id,
+          cabinetLabel: dw.label,
+          cabinetName: dwName,
+          locationHint: `${wall.name} · Plumbing Workflow`,
+          title: `Workflow Gotcha: ${dwName} is ${formatDimension(nearestGapMm, u, 0)} from your sink`,
+          reason:
+            'Dishwashers tie directly into the sink drain/water supply and should sit immediately beside the sink base (NKBA max 36") so you never carry dripping dishes across the floor.',
+          recommendation: `Slide ${dwName} directly next to your sink base cabinet.`,
+        });
+      }
     }
   }
 

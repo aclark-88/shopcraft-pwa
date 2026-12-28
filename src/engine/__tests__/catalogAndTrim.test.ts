@@ -752,5 +752,133 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     const fridgeWallBind = recs.find((r) => r.id === `app-wall-hinge-${fridgeUnit.id}-right`);
     expect(fridgeWallBind).toBeDefined();
     expect(fridgeWallBind!.quickFixes?.[0].patch.rightFillerWidth).toBe(76);
+
+    // Must ALSO catch Gotcha: Tall Fridge sitting right at the 90° corner blocking Range Wall's countertop!
+    const tallBlocksCorner = recs.find((r) => r.id === `tall-blocks-corner-${fridgeUnit.id}`);
+    expect(tallBlocksCorner).toBeDefined();
+    expect(tallBlocksCorner!.kind).toBe('tall_blocks_corner');
+    expect(tallBlocksCorner!.quickFixes?.[0].label).toContain('Outer End');
+  });
+
+  it('catches real-world workflow gotchas: tall splitting countertop, low upper over cooktop & dishwasher far from sink', () => {
+    const basePreset = CABINET_CATALOG.find((p) => p.id === 'std-base-single')!;
+    const wallPreset = CABINET_CATALOG.find((p) => p.category === 'wall')!;
+    const tallPreset = CABINET_CATALOG.find((p) => p.type === 'tall')!;
+    const sinkPreset = CABINET_CATALOG.find((p) => p.type === 'sink_base')!;
+    const cookPreset = CABINET_CATALOG.find((p) => p.type === 'induction_cooktop_base')!;
+
+    const sinkCab = buildCabinetFromCatalog({
+      preset: sinkPreset,
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'SB1',
+      widthMm: 914,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'false_apron',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    sinkCab.position.x = 38;
+
+    const midTall = buildCabinetFromCatalog({
+      preset: tallPreset,
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'T1',
+      widthMm: 610,
+      heightMm: 2148,
+      depthMm: 610,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    midTall.position.x = 1000; // sandwiched awkwardly between sink base and cooktop base!
+
+    const cooktopCab = buildCabinetFromCatalog({
+      preset: cookPreset,
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'IC1',
+      widthMm: 914,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'induction_three',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    cooktopCab.position.x = 1650;
+
+    // Wall upper hanging at 54" (1372mm) directly over the induction cooktop -> fire/hood gotcha!
+    const lowUpper = buildCabinetFromCatalog({
+      preset: wallPreset,
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'W1',
+      widthMm: 914,
+      heightMm: 928,
+      depthMm: 330,
+      drawerPattern: 'none',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    lowUpper.position.x = 1650;
+    lowUpper.position.y = 1372;
+
+    // Dishwasher placed > 36" (1650mm) away from the sink base!
+    const farDw = buildCabinetFromAppliance({
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'DW1',
+      name: '24" Dishwasher',
+      brandModel: 'Bosch 800',
+      category: 'dishwasher',
+      installMode: 'opening',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      leftEndPanel: false,
+      rightEndPanel: true,
+      panelReady: true,
+      panelLayout: 'single',
+      applianceFinish: 'stainless',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    farDw.position.x = 2600;
+
+    const rightBase = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r1',
+      wallId: 'w1',
+      label: 'B2',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'one_top_drawer',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    rightBase.position.x = 3210;
+
+    const recs = analyzeRoomTrimAndEnds(
+      {
+        id: 'r1',
+        projectId: 'p1',
+        name: 'Workflow Test',
+        ceilingHeightMm: 2743,
+        layoutPreset: 'single_wall',
+        walls: [{ id: 'w1', name: 'Main Wall', zone: 'perimeter_wall', lengthMm: 4200 }],
+        updatedAt: Date.now(),
+      },
+      [sinkCab, midTall, cooktopCab, lowUpper, farDw, rightBase],
+      DEFAULT_SHOP_SPECS,
+    );
+
+    expect(recs.some((r) => r.id === `tall-splits-counter-${midTall.id}`)).toBe(true);
+    const hoodWarn = recs.find((r) => r.id === `upper-cooktop-low-${lowUpper.id}`);
+    expect(hoodWarn).toBeDefined();
+    expect(hoodWarn!.quickFixes?.[0].patch.position?.y).toBe(1676); // raises to 66" (30" clearance!)
+    expect(recs.some((r) => r.id === `dw-far-sink-${farDw.id}`)).toBe(true);
   });
 });

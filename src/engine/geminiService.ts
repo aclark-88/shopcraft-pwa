@@ -662,8 +662,9 @@ APPLIANCE, DOOR SWING & HANDLE CLEARANCE EXPERTISE:
   - Refrigerators next to a side wall need 3" (76mm) hinge filler so doors open past 90° and crisper bins pull out.
   - Ranges & wall ovens have 3"+ proud handles — adjacent drawers/doors need 1.5" (38mm) filler, and 90° corners facing a range/fridge need 4" (102mm) corner filler so drawers don't smash into handles!
   - Drawers or wall-hinged doors against a side wall need 1.5" (38mm) filler so handles/pulls clear drywall & trim (or flip single-door hinge swing!).
-  - Dishwashers drop 27" when open — avoid trapping them in tight 90° corners and always ensure a 3/4" support end panel on open counter ends.
-- When the user asks to check or fix awkward areas, door swings, handle clearances, or appliances, explain each real issue clearly in plain English and emit the exact \`update_cabinet\` filler/swing commands to resolve them!
+  - Dishwashers drop 27" when open — avoid trapping them in tight 90° corners, keep them within 36" of the sink base, and always ensure a 3/4" support end panel on open counter ends.
+  - REAL-WORLD LAYOUT GOTCHAS: NEVER place a full-height tall cabinet, pantry, wall oven, or refrigerator directly inside a 90° L-shape/U-shape inside corner where a countertop runs in (it creates a dark unreachable corner cave and blocks adjacent doors/uppers!). Tall towers ALWAYS anchor the far outer ends of a wall run. Never split a continuous prep countertop with a mid-wall tall tower, and keep upper cabinets >= 30" (66" off floor) above cooktops/ranges for fire & hood clearance.
+- When the user asks to check or fix awkward areas, door swings, handle clearances, corner traps, or appliances, explain each real issue clearly in plain English and emit the exact \`update_cabinet\` commands to resolve them!
 
 UNITS: All dimensions in JSON MUST be in millimeters (1" = 25.4mm, 12" = 305mm, 24" = 610mm, 30" = 762mm, 36" = 914mm, 42" = 1067mm, 48" = 1219mm, 8ft = 2438mm, 9ft = 2743mm, 10ft = 3048mm).
 If the user refers to "this cabinet" or "the selected one", use \`selectedCabinetId\`.

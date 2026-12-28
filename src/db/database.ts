@@ -213,7 +213,8 @@ export function buildSeedData(): {
       width: 660,
       height: 2148, // 100mm toe kick + 2048mm (64 x 32mm) box
       depth: 610,
-      position: { x: 686, y: 0, z: 0, rotationY: 0 },
+      // Anchor tall coffee tower cleanly at the far outer end of wall-east (keeps 90° corner open!)
+      position: { x: 1902, y: 0, z: 0, rotationY: 0 },
       wallId: 'wall-east',
       doorConfig: { count: 2, swing: 'pair' },
       drawerStack: [
@@ -222,8 +223,8 @@ export function buildSeedData(): {
       ],
       shelfCount: 2,
       joineryMethod: 'screw_staple',
-      leftFillerWidth: 38,
-      againstWallSide: 'left',
+      rightFillerWidth: 38,
+      againstWallSide: 'right',
       adjacentToBacksplash: true,
       applianceConfig: {
         applianceName: 'Built-In Espresso / Coffee Machine',
