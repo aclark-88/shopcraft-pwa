@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  Cloud,
+  CloudOff,
   Flame,
+  FolderKanban,
   Moon,
+  RefreshCw,
   Share,
   SlidersHorizontal,
   Sun,
-  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -14,8 +17,10 @@ import {
   ensureInitialData,
   updateShopSpecs,
 } from './db/database';
+import { smartSyncWithPrivateGist } from './db/gistSync';
 import { DEFAULT_SHOP_SPECS, type ShopSpecs } from './types/specs';
 import { ShopSpecsDrawer } from './components/ShopSpecsDrawer';
+import { ProjectRoomManagerModal } from './components/ProjectRoomManagerModal';
 import { FieldSketchpadTab } from './components/FieldSketchpadTab';
 import { AiArchitectTab } from './components/AiArchitectTab';
 import { Viewer3DTab } from './components/Viewer3DTab';
@@ -31,6 +36,8 @@ type AppTab =
   | 'sketchpad'
   | 'ai';
 
+type SyncState = 'unconfigured' | 'idle' | 'pending' | 'syncing' | 'synced' | 'error';
+
 const NAV_TABS: { id: AppTab; label: string }[] = [
   { id: 'model3d', label: '3D Model' },
   { id: 'elevations', label: 'Plans & Elevations' },
@@ -45,12 +52,23 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('model3d');
   const [specsOpen, setSpecsOpen] = useState(false);
+  const [focusSyncSection, setFocusSyncSection] = useState(false);
+  const [projectManagerOpen, setProjectManagerOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [attachedSketchPng, setAttachedSketchPng] = useState<string | null>(null);
   const [attachedClayPng, setAttachedClayPng] = useState<string | null>(null);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
+  const [syncState, setSyncState] = useState<SyncState>('unconfigured');
+  const [syncError, setSyncError] = useState<string | null>(null);
+
   const wakeLockSentinelRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const syncInFlightRef = useRef(false);
+  const hasLocalChangesRef = useRef(false);
+  const suppressNextDirtyRef = useRef(false);
+  const lastFingerprintRef = useRef<string | null>(null);
+  const autoPushTimerRef = useRef<number | null>(null);
+  const initialSyncDoneRef = useRef(false);
 
   useEffect(() => {
     void ensureInitialData().then(() => setReady(true));
@@ -82,31 +100,28 @@ export function App() {
 
   const settings = useLiveQuery(() => db.settings.get('singleton'), []);
   const projects = useLiveQuery(() => db.projects.toArray(), []) ?? [];
+  const allRooms = useLiveQuery(() => db.rooms.toArray(), []) ?? [];
+  const allCabinets = useLiveQuery(() => db.cabinets.toArray(), []) ?? [];
+  const allSketches = useLiveQuery(() => db.sketches.toArray(), []) ?? [];
+  const allChecklist = useLiveQuery(() => db.checklistItems.toArray(), []) ?? [];
+
   const activeProjectId = settings?.activeProjectId ?? projects[0]?.id;
-  const rooms =
-    useLiveQuery(
-      () =>
-        activeProjectId
-          ? db.rooms.where('projectId').equals(activeProjectId).toArray()
-          : [],
-      [activeProjectId],
-    ) ?? [];
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0];
+  const rooms = useMemo(
+    () => allRooms.filter((r) => r.projectId === activeProject?.id),
+    [allRooms, activeProject?.id],
+  );
   const activeRoomId = settings?.activeRoomId ?? rooms[0]?.id;
   const activeRoom = rooms.find((r) => r.id === activeRoomId) ?? rooms[0];
 
-  const allProjectCabinets =
-    useLiveQuery(
-      () => {
-        const roomIds = rooms.map((r) => r.id);
-        return roomIds.length > 0
-          ? db.cabinets.where('roomId').anyOf(roomIds).toArray()
-          : [];
-      },
-      [rooms.map((r) => r.id).join(',')],
-    ) ?? [];
-
-  const activeRoomCabinets = allProjectCabinets.filter(
-    (c) => c.roomId === activeRoom?.id,
+  const activeProjectRoomIds = useMemo(() => new Set(rooms.map((r) => r.id)), [rooms]);
+  const allProjectCabinets = useMemo(
+    () => allCabinets.filter((c) => activeProjectRoomIds.has(c.roomId)),
+    [allCabinets, activeProjectRoomIds],
+  );
+  const activeRoomCabinets = useMemo(
+    () => allProjectCabinets.filter((c) => c.roomId === activeRoom?.id),
+    [allProjectCabinets, activeRoom?.id],
   );
 
   const specs: ShopSpecs = {
@@ -121,8 +136,115 @@ export function App() {
       ...(settings?.shopSpecs?.pricing ?? {}),
     },
   };
-  // Default to Josh's crisp Architectural Studio Light theme
   const theme = settings?.theme ?? 'light';
+  const gistToken = settings?.githubGistToken ?? '';
+  const gistId = settings?.githubGistId ?? '';
+  const autoSyncEnabled = Boolean(settings?.autoSyncEnabled && gistToken.trim());
+
+  // Deterministic fingerprint of user design data (excludes sync timestamps so syncing never loops)
+  const dataFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        p: projects,
+        r: allRooms,
+        c: allCabinets,
+        s: allSketches.map((sk) => ({ id: sk.id, u: sk.updatedAt })),
+        ch: allChecklist,
+        sp: settings?.shopSpecs,
+      }),
+    [projects, allRooms, allCabinets, allSketches, allChecklist, settings?.shopSpecs],
+  );
+
+  const runSmartSync = useCallback(
+    async (forcePush = false) => {
+      if (!gistToken.trim() || !navigator.onLine || syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      setSyncState('syncing');
+      setSyncError(null);
+      try {
+        const res = await smartSyncWithPrivateGist({
+          token: gistToken,
+          gistId,
+          hasLocalChanges: forcePush || hasLocalChangesRef.current,
+          lastRemoteGistUpdatedAt: settings?.lastRemoteGistUpdatedAt,
+        });
+        if (res.action === 'pulled') {
+          suppressNextDirtyRef.current = true;
+        }
+        hasLocalChangesRef.current = false;
+        setSyncState('synced');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Auto-sync failed';
+        setSyncError(msg);
+        setSyncState('error');
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    },
+    [gistToken, gistId, settings?.lastRemoteGistUpdatedAt],
+  );
+
+  // Reflect unconfigured vs synced status when token changes
+  useEffect(() => {
+    if (!gistToken.trim()) {
+      setSyncState('unconfigured');
+    } else if (syncState === 'unconfigured') {
+      setSyncState(settings?.lastGistSyncAt ? 'synced' : 'idle');
+    }
+  }, [gistToken, settings?.lastGistSyncAt, syncState]);
+
+  // Initial sync on app startup when auto-sync is enabled & online
+  useEffect(() => {
+    if (!ready || !autoSyncEnabled || !isOnline || initialSyncDoneRef.current) return;
+    initialSyncDoneRef.current = true;
+    void runSmartSync(false);
+  }, [ready, autoSyncEnabled, isOnline, runSmartSync]);
+
+  // Sync automatically whenever iPad/PC wakes up (tab becomes visible) or reconnects to Wi-Fi
+  useEffect(() => {
+    if (!autoSyncEnabled) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void runSmartSync(false);
+      }
+    };
+    const onReconnect = () => {
+      void runSmartSync(false);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onReconnect);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onReconnect);
+    };
+  }, [autoSyncEnabled, runSmartSync]);
+
+  // Debounced auto-push 4 seconds after any local edit
+  useEffect(() => {
+    if (!ready) return;
+    if (lastFingerprintRef.current === null) {
+      lastFingerprintRef.current = dataFingerprint;
+      return;
+    }
+    if (lastFingerprintRef.current === dataFingerprint) return;
+    lastFingerprintRef.current = dataFingerprint;
+
+    if (suppressNextDirtyRef.current) {
+      suppressNextDirtyRef.current = false;
+      return;
+    }
+
+    hasLocalChangesRef.current = true;
+    if (!autoSyncEnabled) return;
+
+    setSyncState('pending');
+    if (autoPushTimerRef.current) window.clearTimeout(autoPushTimerRef.current);
+    if (isOnline) {
+      autoPushTimerRef.current = window.setTimeout(() => {
+        void runSmartSync(true);
+      }, 4000);
+    }
+  }, [dataFingerprint, ready, autoSyncEnabled, isOnline, runSmartSync]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -179,6 +301,17 @@ export function App() {
     await updateShopSpecs({ unit: specs.unit === 'mm' ? 'in' : 'mm' });
   };
 
+  const handleSelectProject = async (projectId: string) => {
+    const current = await ensureInitialData();
+    const projectRooms = await db.rooms.where('projectId').equals(projectId).toArray();
+    await db.settings.put({
+      ...current,
+      activeProjectId: projectId,
+      activeRoomId: projectRooms[0]?.id,
+      updatedAt: Date.now(),
+    });
+  };
+
   const handleSelectRoom = async (roomId: string) => {
     const current = await ensureInitialData();
     await db.settings.put({
@@ -200,6 +333,7 @@ export function App() {
   const handleUpdateGistConfig = async (patch: {
     githubGistToken?: string;
     githubGistId?: string;
+    autoSyncEnabled?: boolean;
   }) => {
     const current = await ensureInitialData();
     await db.settings.put({
@@ -221,12 +355,12 @@ export function App() {
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#f6f5f2] text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       {/* Architectural Jet-Black Top Brand Bar (Safe-area aware for iPadOS standalone mode) */}
       <header className="safe-top z-30 shrink-0 bg-[#18181b] pb-2.5 text-white print:hidden">
-        <div className="flex items-center justify-between gap-3">
-          {/* Left: Clean Brand Monogram + Active Job/Room Selector */}
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex shrink-0 items-center gap-2.5 rounded bg-white px-2.5 py-1.5 text-zinc-950">
+        <div className="flex items-center justify-between gap-2.5">
+          {/* Left: Brand Monogram + Active Project & Room Switcher */}
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex shrink-0 items-center gap-2 rounded bg-white px-2.5 py-1.5 text-zinc-950">
               <span className="font-mono text-sm font-black tracking-tighter">S/C</span>
-              <div className="hidden border-l border-zinc-300 pl-2 leading-none sm:block">
+              <div className="hidden border-l border-zinc-300 pl-2 leading-none md:block">
                 <div className="text-[10px] font-black tracking-[0.14em] uppercase">
                   ShopCraft
                 </div>
@@ -236,35 +370,111 @@ export function App() {
               </div>
             </div>
 
-            <div className="min-w-0 border-l border-zinc-700 pl-3">
-              <div className="text-[9px] font-semibold tracking-[0.18em] text-zinc-400 uppercase">
-                Active Room
-              </div>
+            {/* Project Manager Trigger + Quick Room Selector */}
+            <div className="flex min-w-0 items-center gap-2 border-l border-zinc-700 pl-2.5">
+              <button
+                type="button"
+                onClick={() => setProjectManagerOpen(true)}
+                title="Manage projects, rooms & wall lengths"
+                className="flex min-w-0 items-center gap-2 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-left transition hover:border-zinc-500"
+              >
+                <FolderKanban className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                <div className="min-w-0 leading-tight">
+                  <div className="text-[8px] font-semibold tracking-[0.16em] text-zinc-400 uppercase">
+                    Project ({projects.length})
+                  </div>
+                  <div className="max-w-[120px] truncate text-xs font-bold text-white sm:max-w-[180px]">
+                    {activeProject?.name ?? 'Untitled Project'}
+                  </div>
+                </div>
+              </button>
+
               {rooms.length > 0 && (
-                <select
-                  aria-label="Active Room"
-                  value={activeRoom?.id ?? ''}
-                  onChange={(e) => void handleSelectRoom(e.target.value)}
-                  className="max-w-[190px] truncate bg-transparent text-sm font-bold tracking-wide text-white uppercase focus:outline-none sm:max-w-xs"
-                >
-                  {rooms.map((r) => (
-                    <option key={r.id} value={r.id} className="bg-zinc-900 text-white">
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="hidden min-w-0 sm:block">
+                  <div className="text-[8px] font-semibold tracking-[0.16em] text-zinc-400 uppercase">
+                    Room
+                  </div>
+                  <select
+                    aria-label="Active Room"
+                    value={activeRoom?.id ?? ''}
+                    onChange={(e) => void handleSelectRoom(e.target.value)}
+                    className="max-w-[165px] truncate bg-transparent text-xs font-bold tracking-wide text-white uppercase focus:outline-none"
+                  >
+                    {rooms.map((r) => (
+                      <option key={r.id} value={r.id} className="bg-zinc-900 text-white">
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
             </div>
           </div>
 
-          {/* Right: Minimal Studio Controls */}
+          {/* Right: Live Sync Pill + Minimal Studio Controls */}
           <div className="flex shrink-0 items-center gap-1.5">
-            {!isOnline && (
-              <span className="hidden items-center gap-1 rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 md:flex">
-                <WifiOff className="h-3.5 w-3.5" />
-                Offline
-              </span>
-            )}
+            {/* Live Auto-Sync Status Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!gistToken.trim() || syncState === 'error') {
+                  setFocusSyncSection(true);
+                  setSpecsOpen(true);
+                } else {
+                  void runSmartSync(false);
+                }
+              }}
+              title={
+                syncError
+                  ? `Sync error: ${syncError}`
+                  : !gistToken.trim()
+                    ? 'Set up automatic PC ↔ iPad Private Gist sync'
+                    : 'Tap to sync now'
+              }
+              className={`flex h-9 items-center gap-1.5 rounded border px-2.5 text-[11px] font-semibold tracking-wider uppercase transition ${
+                !isOnline
+                  ? 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                  : syncState === 'error'
+                    ? 'border-rose-500/70 bg-rose-950/60 text-rose-200'
+                    : syncState === 'synced'
+                      ? 'border-emerald-700/70 bg-zinc-900 text-emerald-300 hover:border-emerald-500'
+                      : syncState === 'pending' || syncState === 'syncing'
+                        ? 'border-amber-600/70 bg-zinc-900 text-amber-300'
+                        : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-zinc-500 hover:text-white'
+              }`}
+            >
+              {!isOnline ? (
+                <>
+                  <CloudOff className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Offline</span>
+                </>
+              ) : syncState === 'syncing' ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  <span className="hidden md:inline">Syncing</span>
+                </>
+              ) : syncState === 'synced' ? (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                  <span className="hidden md:inline">Synced</span>
+                </>
+              ) : syncState === 'pending' ? (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-amber-400" />
+                  <span className="hidden md:inline">Saving</span>
+                </>
+              ) : syncState === 'error' ? (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-rose-500" />
+                  <span className="hidden md:inline">Sync Err</span>
+                </>
+              ) : (
+                <>
+                  <Cloud className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Auto-Sync</span>
+                </>
+              )}
+            </button>
 
             <button
               type="button"
@@ -277,14 +487,14 @@ export function App() {
               }`}
             >
               <Flame className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">{wakeLockActive ? 'Awake' : 'Wake'}</span>
+              <span className="hidden xl:inline">{wakeLockActive ? 'Awake' : 'Wake'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => void toggleUnit()}
               title="Toggle Metric (mm) / Imperial (1/16 in)"
-              className="flex h-9 min-w-12 items-center justify-center rounded border border-zinc-700 bg-zinc-900 px-2.5 font-mono text-[11px] font-bold text-zinc-200 hover:border-zinc-500 hover:text-white"
+              className="flex h-9 min-w-11 items-center justify-center rounded border border-zinc-700 bg-zinc-900 px-2 font-mono text-[11px] font-bold text-zinc-200 hover:border-zinc-500 hover:text-white"
             >
               {specs.unit === 'mm' ? 'MM' : 'IN'}
             </button>
@@ -300,7 +510,10 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => setSpecsOpen(true)}
+              onClick={() => {
+                setFocusSyncSection(false);
+                setSpecsOpen(true);
+              }}
               className="flex h-9 items-center gap-1.5 rounded bg-white px-3 text-[11px] font-bold tracking-wider text-zinc-950 uppercase hover:bg-zinc-200"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -310,7 +523,7 @@ export function App() {
         </div>
       </header>
 
-      {/* Crisp Architectural Top Navigation Strip (Directly below Header, No Clunky Bottom Bar!) */}
+      {/* Crisp Architectural Top Navigation Strip */}
       <nav className="safe-x z-20 shrink-0 border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 print:hidden">
         <div className="no-scrollbar flex items-center gap-1 overflow-x-auto sm:gap-5">
           {NAV_TABS.map((tab) => {
@@ -359,7 +572,7 @@ export function App() {
         </div>
       )}
 
-      {/* Main Studio Workspace (Full-bleed for 3D Model & Sketchpad, Crisp Padded Pages for Docs/Tables) */}
+      {/* Main Studio Workspace */}
       <main
         className={`safe-bottom min-h-0 flex-1 overflow-y-auto overscroll-contain ${
           activeTab === 'model3d' || activeTab === 'sketchpad'
@@ -401,7 +614,7 @@ export function App() {
 
         {activeTab === 'sketchpad' && (
           <FieldSketchpadTab
-            projectId={activeProjectId}
+            projectId={activeProject?.id}
             room={activeRoom}
             specs={specs}
             onSelectRoom={(id) => void handleSelectRoom(id)}
@@ -423,24 +636,53 @@ export function App() {
               attachedClayPng={attachedClayPng}
               onClearSketch={() => setAttachedSketchPng(null)}
               onClearClay={() => setAttachedClayPng(null)}
-              onOpenSpecs={() => setSpecsOpen(true)}
+              onOpenSpecs={() => {
+                setFocusSyncSection(false);
+                setSpecsOpen(true);
+              }}
             />
           </div>
         )}
       </main>
 
+      {/* Projects, Rooms & Wall Dimensions Manager Modal */}
+      <ProjectRoomManagerModal
+        open={projectManagerOpen}
+        onClose={() => setProjectManagerOpen(false)}
+        projects={projects}
+        activeProject={activeProject}
+        rooms={rooms}
+        activeRoom={activeRoom}
+        allProjectCabinets={allProjectCabinets}
+        specs={specs}
+        onSelectProject={(id) => void handleSelectProject(id)}
+        onSelectRoom={(id) => void handleSelectRoom(id)}
+      />
+
       {/* My Shop Specs Slide-Over Drawer */}
       <ShopSpecsDrawer
         open={specsOpen}
-        onClose={() => setSpecsOpen(false)}
+        focusSyncSection={focusSyncSection}
+        onClose={() => {
+          setSpecsOpen(false);
+          setFocusSyncSection(false);
+        }}
         specs={specs}
         geminiApiKey={settings?.geminiApiKey ?? ''}
-        githubGistToken={settings?.githubGistToken ?? ''}
-        githubGistId={settings?.githubGistId ?? ''}
+        githubGistToken={gistToken}
+        githubGistId={gistId}
+        autoSyncEnabled={Boolean(settings?.autoSyncEnabled)}
         lastGistSyncAt={settings?.lastGistSyncAt}
+        lastRemoteGistUpdatedAt={settings?.lastRemoteGistUpdatedAt}
+        syncError={syncError}
         onUpdateSpecs={(patch) => void handleUpdateSpecs(patch)}
         onUpdateGeminiKey={(key) => void handleUpdateGeminiKey(key)}
         onUpdateGistConfig={(patch) => void handleUpdateGistConfig(patch)}
+        onSyncCompleted={() => {
+          hasLocalChangesRef.current = false;
+          setSyncError(null);
+          setSyncState('synced');
+        }}
       />
     </div>
   );

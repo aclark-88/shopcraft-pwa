@@ -403,6 +403,8 @@ export async function importDatabaseFromJson(jsonText: string): Promise<{
           id: 'singleton',
           geminiApiKey: existing.geminiApiKey,
           githubGistToken: existing.githubGistToken,
+          githubGistId: existing.githubGistId ?? parsed.settings.githubGistId,
+          autoSyncEnabled: existing.autoSyncEnabled ?? parsed.settings.autoSyncEnabled,
           shopSpecs: { ...DEFAULT_SHOP_SPECS, ...parsed.settings.shopSpecs },
           updatedAt: Date.now(),
         });
@@ -415,4 +417,237 @@ export async function importDatabaseFromJson(jsonText: string): Promise<{
     rooms: parsed.rooms.length,
     cabinets: parsed.cabinets.length,
   };
+}
+
+// --- Multi-Project & Multi-Room Management Helpers ---
+
+export type RoomLayoutPreset = 'straight' | 'l_shape_island' | 'u_shape';
+
+export function buildPresetWalls(preset: RoomLayoutPreset): Room['walls'] {
+  const uid = Date.now().toString(36);
+  if (preset === 'l_shape_island') {
+    return [
+      { id: `wall-${uid}-1`, name: 'Primary Wall', lengthMm: 3658, hasLedgestoneBacksplash: false },
+      { id: `wall-${uid}-2`, name: 'Return Wall (L)', lengthMm: 2438, hasLedgestoneBacksplash: false },
+      { id: `wall-${uid}-3`, name: 'Center Island', lengthMm: 2438, hasLedgestoneBacksplash: false },
+    ];
+  }
+  if (preset === 'u_shape') {
+    return [
+      { id: `wall-${uid}-1`, name: 'Back Wall', lengthMm: 3658, hasLedgestoneBacksplash: false },
+      { id: `wall-${uid}-2`, name: 'Right Wall', lengthMm: 2743, hasLedgestoneBacksplash: false },
+      { id: `wall-${uid}-3`, name: 'Left Wall', lengthMm: 2743, hasLedgestoneBacksplash: false },
+    ];
+  }
+  return [
+    { id: `wall-${uid}-1`, name: 'Main Cabinet Wall', lengthMm: 3048, hasLedgestoneBacksplash: false },
+  ];
+}
+
+export async function createProjectWithStarterRoom(input: {
+  name: string;
+  description?: string;
+  firstRoomName?: string;
+  preset?: RoomLayoutPreset;
+}): Promise<{ project: Project; room: Room }> {
+  const now = Date.now();
+  const projectId = `proj-${now}`;
+  const roomId = `room-${now}`;
+  const project: Project = {
+    id: projectId,
+    name: input.name.trim() || 'Untitled Project',
+    description: input.description?.trim() || 'Custom 32mm frameless cabinetry project',
+    createdAt: now,
+    updatedAt: now,
+  };
+  const room: Room = {
+    id: roomId,
+    projectId,
+    name: input.firstRoomName?.trim() || 'Main Room',
+    ceilingHeightMm: 2743,
+    walls: buildPresetWalls(input.preset ?? 'straight'),
+    updatedAt: now,
+  };
+
+  const currentSettings = await ensureInitialData();
+  await db.transaction('rw', [db.projects, db.rooms, db.settings], async () => {
+    await db.projects.put(project);
+    await db.rooms.put(room);
+    await db.settings.put({
+      ...currentSettings,
+      activeProjectId: projectId,
+      activeRoomId: roomId,
+      updatedAt: now,
+    });
+  });
+
+  return { project, room };
+}
+
+export async function duplicateProject(sourceProjectId: string): Promise<Project | null> {
+  const source = await db.projects.get(sourceProjectId);
+  if (!source) return null;
+  const now = Date.now();
+  const newProjId = `proj-${now}`;
+  const newProj: Project = {
+    ...source,
+    id: newProjId,
+    name: `${source.name} (Copy)`,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const sourceRooms = await db.rooms.where('projectId').equals(sourceProjectId).toArray();
+  const roomIdMap = new Map<string, string>();
+  const newRooms: Room[] = sourceRooms.map((r, i) => {
+    const newId = `room-${now}-${i}`;
+    roomIdMap.set(r.id, newId);
+    return { ...r, id: newId, projectId: newProjId, updatedAt: now };
+  });
+
+  const sourceRoomIds = sourceRooms.map((r) => r.id);
+  const sourceCabinets =
+    sourceRoomIds.length > 0
+      ? await db.cabinets.where('roomId').anyOf(sourceRoomIds).toArray()
+      : [];
+  const newCabinets: Cabinet[] = sourceCabinets.map((c, i) => ({
+    ...c,
+    id: `cab-${now}-${i}`,
+    roomId: roomIdMap.get(c.roomId) ?? newRooms[0]?.id ?? c.roomId,
+  }));
+
+  const sourceSketches =
+    sourceRoomIds.length > 0
+      ? await db.sketches.where('roomId').anyOf(sourceRoomIds).toArray()
+      : [];
+  const newSketches: SketchData[] = sourceSketches.map((s, i) => ({
+    ...s,
+    id: `sketch-${now}-${i}`,
+    roomId: roomIdMap.get(s.roomId) ?? newRooms[0]?.id ?? s.roomId,
+    updatedAt: now,
+  }));
+
+  const currentSettings = await ensureInitialData();
+  await db.transaction(
+    'rw',
+    [db.projects, db.rooms, db.cabinets, db.sketches, db.settings],
+    async () => {
+      await db.projects.put(newProj);
+      if (newRooms.length > 0) await db.rooms.bulkPut(newRooms);
+      if (newCabinets.length > 0) await db.cabinets.bulkPut(newCabinets);
+      if (newSketches.length > 0) await db.sketches.bulkPut(newSketches);
+      await db.settings.put({
+        ...currentSettings,
+        activeProjectId: newProjId,
+        activeRoomId: newRooms[0]?.id,
+        updatedAt: now,
+      });
+    },
+  );
+
+  return newProj;
+}
+
+export async function deleteProjectCascade(projectId: string): Promise<boolean> {
+  const allProjects = await db.projects.toArray();
+  if (allProjects.length <= 1) return false;
+
+  const rooms = await db.rooms.where('projectId').equals(projectId).toArray();
+  const roomIds = rooms.map((r) => r.id);
+  const cabinets =
+    roomIds.length > 0 ? await db.cabinets.where('roomId').anyOf(roomIds).toArray() : [];
+  const cabIds = cabinets.map((c) => c.id);
+
+  const fallbackProject = allProjects.find((p) => p.id !== projectId)!;
+  const fallbackRooms = await db.rooms.where('projectId').equals(fallbackProject.id).toArray();
+  const currentSettings = await ensureInitialData();
+
+  await db.transaction(
+    'rw',
+    [db.projects, db.rooms, db.cabinets, db.sketches, db.checklistItems, db.settings],
+    async () => {
+      if (cabIds.length > 0) {
+        await db.checklistItems.where('cabinetId').anyOf(cabIds).delete();
+        await db.cabinets.bulkDelete(cabIds);
+      }
+      if (roomIds.length > 0) {
+        await db.sketches.where('roomId').anyOf(roomIds).delete();
+        await db.rooms.bulkDelete(roomIds);
+      }
+      await db.projects.delete(projectId);
+
+      if (currentSettings.activeProjectId === projectId) {
+        await db.settings.put({
+          ...currentSettings,
+          activeProjectId: fallbackProject.id,
+          activeRoomId: fallbackRooms[0]?.id,
+          updatedAt: Date.now(),
+        });
+      }
+    },
+  );
+
+  return true;
+}
+
+export async function createRoomInProject(input: {
+  projectId: string;
+  name: string;
+  ceilingHeightMm?: number;
+  preset?: RoomLayoutPreset;
+}): Promise<Room> {
+  const now = Date.now();
+  const room: Room = {
+    id: `room-${now}`,
+    projectId: input.projectId,
+    name: input.name.trim() || 'New Room',
+    ceilingHeightMm: input.ceilingHeightMm ?? 2743,
+    walls: buildPresetWalls(input.preset ?? 'straight'),
+    updatedAt: now,
+  };
+  const currentSettings = await ensureInitialData();
+  await db.transaction('rw', [db.rooms, db.settings], async () => {
+    await db.rooms.put(room);
+    await db.settings.put({
+      ...currentSettings,
+      activeProjectId: input.projectId,
+      activeRoomId: room.id,
+      updatedAt: now,
+    });
+  });
+  return room;
+}
+
+export async function deleteRoomCascade(roomId: string): Promise<boolean> {
+  const room = await db.rooms.get(roomId);
+  if (!room) return false;
+  const siblingRooms = await db.rooms.where('projectId').equals(room.projectId).toArray();
+  if (siblingRooms.length <= 1) return false;
+
+  const cabinets = await db.cabinets.where('roomId').equals(roomId).toArray();
+  const cabIds = cabinets.map((c) => c.id);
+  const fallbackRoom = siblingRooms.find((r) => r.id !== roomId)!;
+  const currentSettings = await ensureInitialData();
+
+  await db.transaction(
+    'rw',
+    [db.rooms, db.cabinets, db.sketches, db.checklistItems, db.settings],
+    async () => {
+      if (cabIds.length > 0) {
+        await db.checklistItems.where('cabinetId').anyOf(cabIds).delete();
+        await db.cabinets.bulkDelete(cabIds);
+      }
+      await db.sketches.where('roomId').equals(roomId).delete();
+      await db.rooms.delete(roomId);
+
+      if (currentSettings.activeRoomId === roomId) {
+        await db.settings.put({
+          ...currentSettings,
+          activeRoomId: fallbackRoom.id,
+          updatedAt: Date.now(),
+        });
+      }
+    },
+  );
+  return true;
 }

@@ -162,7 +162,9 @@ export interface AppSettingsRecord {
   geminiApiKey: string;
   githubGistToken?: string;
   githubGistId?: string;
+  autoSyncEnabled?: boolean;
   lastGistSyncAt?: number;
+  lastRemoteGistUpdatedAt?: string;
   activeProjectId?: string;
   activeRoomId?: string;
   updatedAt: number;

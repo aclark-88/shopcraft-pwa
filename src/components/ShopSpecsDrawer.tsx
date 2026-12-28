@@ -5,10 +5,12 @@ import {
   CloudDownload,
   CloudUpload,
   Download,
+  ExternalLink,
   Hammer,
   HardDrive,
   KeyRound,
   Plus,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Trash2,
@@ -26,35 +28,51 @@ import {
 import {
   pullBackupFromPrivateGist,
   pushBackupToPrivateGist,
+  smartSyncWithPrivateGist,
 } from '../db/gistSync';
 import { DimensionInput } from './DimensionInput';
 
 interface ShopSpecsDrawerProps {
   open: boolean;
+  focusSyncSection?: boolean;
   onClose: () => void;
   specs: ShopSpecs;
   geminiApiKey: string;
   githubGistToken: string;
   githubGistId: string;
+  autoSyncEnabled: boolean;
   lastGistSyncAt?: number;
+  lastRemoteGistUpdatedAt?: string;
+  syncError?: string | null;
   onUpdateSpecs: (patch: Partial<ShopSpecs>) => void;
   onUpdateGeminiKey: (key: string) => void;
-  onUpdateGistConfig: (patch: { githubGistToken?: string; githubGistId?: string }) => void;
+  onUpdateGistConfig: (patch: {
+    githubGistToken?: string;
+    githubGistId?: string;
+    autoSyncEnabled?: boolean;
+  }) => void;
+  onSyncCompleted?: () => void;
 }
 
 export function ShopSpecsDrawer({
   open,
+  focusSyncSection = false,
   onClose,
   specs,
   geminiApiKey,
   githubGistToken,
   githubGistId,
+  autoSyncEnabled,
   lastGistSyncAt,
+  lastRemoteGistUpdatedAt,
+  syncError,
   onUpdateSpecs,
   onUpdateGeminiKey,
   onUpdateGistConfig,
+  onSyncCompleted,
 }: ShopSpecsDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const syncSectionRef = useRef<HTMLElement>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [gistBusy, setGistBusy] = useState(false);
   const [newToolName, setNewToolName] = useState('');
@@ -62,6 +80,14 @@ export function ShopSpecsDrawer({
     persisted: boolean;
     usageMb: number;
   } | null>(null);
+
+  useEffect(() => {
+    if (open && focusSyncSection) {
+      window.setTimeout(() => {
+        syncSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    }
+  }, [open, focusSyncSection]);
 
   useEffect(() => {
     if (!open || !navigator.storage) return;
@@ -83,6 +109,28 @@ export function ShopSpecsDrawer({
 
   if (!open) return null;
 
+  const handleSmartSync = async () => {
+    if (!githubGistToken.trim()) {
+      setBackupStatus('Paste your GitHub Personal Access Token (gist scope) first.');
+      return;
+    }
+    setGistBusy(true);
+    try {
+      const res = await smartSyncWithPrivateGist({
+        token: githubGistToken,
+        gistId: githubGistId,
+        hasLocalChanges: false,
+        lastRemoteGistUpdatedAt,
+      });
+      setBackupStatus(res.message);
+      onSyncCompleted?.();
+    } catch (err) {
+      setBackupStatus(err instanceof Error ? err.message : 'Sync failed.');
+    } finally {
+      setGistBusy(false);
+    }
+  };
+
   const handleGistPush = async () => {
     if (!githubGistToken.trim()) {
       setBackupStatus('Enter a GitHub Personal Access Token (with "gist" scope) first.');
@@ -91,7 +139,8 @@ export function ShopSpecsDrawer({
     setGistBusy(true);
     try {
       const res = await pushBackupToPrivateGist(githubGistToken, githubGistId);
-      setBackupStatus(`Synced to private Gist ${res.gistId} (${new Date(res.syncedAt).toLocaleTimeString()}).`);
+      setBackupStatus(`Pushed to private Gist ${res.gistId} (${new Date(res.syncedAt).toLocaleTimeString()}).`);
+      onSyncCompleted?.();
     } catch (err) {
       setBackupStatus(err instanceof Error ? err.message : 'Gist push failed.');
     } finally {
@@ -100,16 +149,17 @@ export function ShopSpecsDrawer({
   };
 
   const handleGistPull = async () => {
-    if (!githubGistToken.trim() || !githubGistId.trim()) {
-      setBackupStatus('Enter both your GitHub token and Gist ID to pull from another device.');
+    if (!githubGistToken.trim()) {
+      setBackupStatus('Enter your GitHub token first — ShopCraft will auto-find your backup Gist.');
       return;
     }
     setGistBusy(true);
     try {
       const sum = await pullBackupFromPrivateGist(githubGistToken, githubGistId);
       setBackupStatus(
-        `Pulled backup from Gist: ${sum.projects} project(s), ${sum.rooms} room(s), ${sum.cabinets} cabinet(s).`,
+        `Pulled backup from Gist ${sum.gistId}: ${sum.projects} project(s), ${sum.rooms} room(s), ${sum.cabinets} cabinet(s).`,
       );
+      onSyncCompleted?.();
     } catch (err) {
       setBackupStatus(err instanceof Error ? err.message : 'Gist pull failed.');
     } finally {
@@ -742,10 +792,10 @@ export function ShopSpecsDrawer({
             </div>
           </section>
 
-          {/* Section 6: Gemini API Key, Private GitHub Gist Sync & Offline Backups */}
-          <section className="space-y-3">
+          {/* Section 6: Gemini API Key, Automatic Private GitHub Gist Sync & Offline Backups */}
+          <section ref={syncSectionRef} className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              6. Local AI Key, Private GitHub Gist Sync &amp; Backups
+              6. Auto Cloud Sync (PC ↔ iPad), AI Key &amp; Backups
             </h3>
 
             {storageInfo && (
@@ -769,52 +819,113 @@ export function ShopSpecsDrawer({
               </div>
             )}
 
-            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
-              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                1-Tap Private GitHub Gist Sync (iPad ↔ Desktop)
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    Automatic PC ↔ iPad Sync (Private GitHub Gist)
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Auto-backs up edits 4 seconds after changes when online, queues offline in the garage, and pulls newer edits when you switch devices.
+                  </p>
+                </div>
+                <label className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-900">
+                  <input
+                    type="checkbox"
+                    checked={autoSyncEnabled}
+                    onChange={(e) =>
+                      onUpdateGistConfig({ autoSyncEnabled: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-emerald-600"
+                  />
+                  Auto-Sync
+                </label>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Syncs your projects, rooms, sketches &amp; checklists to a private Gist. Token stays local on this device only.
-              </p>
+
+              {/* 1-Click GitHub Token Creation Link */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong>1-Time Setup:</strong> Create a token with only{' '}
+                    <code className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-800">gist</code>{' '}
+                    checked, then paste the same token on your PC and iPad.
+                  </span>
+                  <a
+                    href="https://github.com/settings/tokens/new?scopes=gist&description=ShopCraft+PC+iPad+AutoSync"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-950"
+                  >
+                    Create GitHub Token
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
                   type="password"
                   value={githubGistToken}
-                  onChange={(e) => onUpdateGistConfig({ githubGistToken: e.target.value })}
-                  placeholder="GitHub PAT (gist scope)"
+                  onChange={(e) =>
+                    onUpdateGistConfig({
+                      githubGistToken: e.target.value,
+                      autoSyncEnabled: e.target.value.trim().length > 0 ? true : autoSyncEnabled,
+                    })
+                  }
+                  placeholder="Paste GitHub Token (ghp_...)"
                   className="h-11 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-xs text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
                 />
                 <input
                   type="text"
                   value={githubGistId}
                   onChange={(e) => onUpdateGistConfig({ githubGistId: e.target.value })}
-                  placeholder="Gist ID (auto-filled on first Push)"
+                  placeholder="Gist ID (auto-discovered — leave blank)"
                   className="h-11 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-xs text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
                 />
               </div>
+
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={gistBusy}
+                  onClick={() => void handleSmartSync()}
+                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-slate-950"
+                >
+                  <RefreshCw className={`h-4 w-4 ${gistBusy ? 'animate-spin' : ''}`} />
+                  Sync Now
+                </button>
+                <button
+                  type="button"
+                  disabled={gistBusy}
                   onClick={() => void handleGistPush()}
-                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 text-xs font-bold text-slate-950 disabled:opacity-50"
+                  className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-800 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
                 >
                   <CloudUpload className="h-4 w-4" />
-                  Push to Private Gist
+                  Force Push
                 </button>
                 <button
                   type="button"
                   disabled={gistBusy}
                   onClick={() => void handleGistPull()}
-                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-800 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                  className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-800 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
                 >
                   <CloudDownload className="h-4 w-4" />
-                  Pull from Gist
+                  Force Pull
                 </button>
               </div>
-              {lastGistSyncAt && (
-                <div className="font-mono text-[11px] text-slate-500">
-                  Last synced: {new Date(lastGistSyncAt).toLocaleString()}
+
+              {(lastGistSyncAt || syncError) && (
+                <div className="space-y-1 font-mono text-[11px]">
+                  {lastGistSyncAt && (
+                    <div className="text-emerald-700 dark:text-emerald-400">
+                      Last synced: {new Date(lastGistSyncAt).toLocaleString()}
+                    </div>
+                  )}
+                  {syncError && (
+                    <div className="text-rose-600 dark:text-rose-400">
+                      Last sync error: {syncError}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
