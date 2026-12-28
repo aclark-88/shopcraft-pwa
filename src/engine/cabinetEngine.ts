@@ -8,7 +8,7 @@ import type {
   ShakerFrontCalculation,
   ValidationIssue,
 } from '../types/cabinet';
-import type { ShopSpecs, StandardBlumSlideLength } from '../types/specs';
+import type { CrownMoldingStyle, ShopSpecs, StandardBlumSlideLength } from '../types/specs';
 import { roundMm } from '../utils/units';
 import {
   calculate32mmFrontHeight,
@@ -278,6 +278,48 @@ function appendBlumDrawerBoxParts(
   );
 }
 
+export function isCrownEligibleCabinet(cabinet: Cabinet): boolean {
+  return (
+    cabinet.type === 'wall' ||
+    cabinet.type === 'tall' ||
+    (cabinet.type === 'appliance_cabinet' && cabinet.height > 1100)
+  );
+}
+
+/**
+ * Single source of truth for whether a specific cabinet gets crown molding,
+ * combining per-cabinet `crownMolding` (`true`/`false`/`undefined`) with room ShopSpecs.
+ */
+export function getCabinetEffectiveCrown(
+  cabinet: Cabinet,
+  specs: ShopSpecs,
+): { enabled: boolean; style: CrownMoldingStyle; heightMm: number } {
+  if (!isCrownEligibleCabinet(cabinet)) {
+    return { enabled: false, style: 'none', heightMm: 0 };
+  }
+  const roomStyle: CrownMoldingStyle = specs.crownMoldingStyle ?? 'none';
+  const roomHeight = specs.crownMoldingHeightMm > 0 ? specs.crownMoldingHeightMm : 76;
+
+  if (cabinet.crownMolding === false) {
+    return { enabled: false, style: 'none', heightMm: 0 };
+  }
+  if (cabinet.crownMolding === true) {
+    return {
+      enabled: true,
+      style: roomStyle !== 'none' ? roomStyle : 'shaker_fascia',
+      heightMm: roomHeight,
+    };
+  }
+  if (roomStyle === 'none') {
+    return { enabled: false, style: 'none', heightMm: 0 };
+  }
+  return {
+    enabled: true,
+    style: roomStyle,
+    heightMm: roomHeight,
+  };
+}
+
 export interface CustomGeometryMetrics {
   shape: 'rectangular' | 'angled_left' | 'angled_right' | 'diagonal_corner';
   leftDepthMm: number;
@@ -476,19 +518,12 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
 
     // Real-World Architectural Crown Starter Riser & Optional Under-Cab Light Rail
     // (Zero unrealistic floating face-frame bars around doors or colliding with countertops!)
-    const isUpperOrTall =
-      cabinet.type === 'wall' ||
-      cabinet.type === 'tall' ||
-      (cabinet.type === 'appliance_cabinet' && cabinet.height > 1100);
-    if (
-      isUpperOrTall &&
-      specs.crownMoldingStyle &&
-      specs.crownMoldingStyle !== 'none' &&
-      (specs.crownMoldingHeightMm ?? 76) > 0
-    ) {
-      const crownH = specs.crownMoldingHeightMm ?? 76;
+    const effectiveCrown = getCabinetEffectiveCrown(cabinet, specs);
+    if (effectiveCrown.enabled && effectiveCrown.heightMm > 0) {
+      const crownH = effectiveCrown.heightMm;
+      const crownStyle = effectiveCrown.style;
       const riserH =
-        specs.crownMoldingStyle === 'shaker_fascia'
+        crownStyle === 'shaker_fascia'
           ? crownH
           : roundMm(Math.min(50, Math.max(25, crownH * 0.35)));
       parts.push(
@@ -497,7 +532,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
           cabinetId: cabinet.id,
           cabinetLabel: cabinet.label,
           name:
-            specs.crownMoldingStyle === 'shaker_fascia'
+            crownStyle === 'shaker_fascia'
               ? 'Ceiling Scribe Fascia / Shaker Crown Riser'
               : 'Crown Molding Starter Riser Cleat',
           category: 'filler_panel',
@@ -509,7 +544,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
           quantity: 1,
           grainLocked: true,
           millingNotes: [
-            specs.crownMoldingStyle === 'shaker_fascia'
+            crownStyle === 'shaker_fascia'
               ? `Scribe top edge to ceiling contour; mount flush with closed doors (+${fauxPullForwardMm}mm)`
               : `Mount atop carcass flush with door faces (+${fauxPullForwardMm}mm) so doors clear ${crownH}mm crown molding`,
           ],

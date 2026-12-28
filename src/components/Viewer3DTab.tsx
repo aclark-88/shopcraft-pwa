@@ -63,7 +63,10 @@ import {
   type ShopSpecs,
   WOOD_SPECIES_OPTIONS,
 } from '../types/specs';
-import { buildCabinet } from '../engine/cabinetEngine';
+import {
+  buildCabinet,
+  getCabinetEffectiveCrown,
+} from '../engine/cabinetEngine';
 import {
   buildRunToCeilingUpdates,
   calculateCeilingRunPlan,
@@ -2186,7 +2189,17 @@ export function Viewer3DTab({
   const handleExtendSingleToCeiling = async (cab: Cabinet) => {
     if (!room) return;
     const ceilingMm = room.ceilingHeightMm || 2743;
-    const plan = calculateCeilingRunPlan(ceilingMm, specs);
+    const effectiveCrown = getCabinetEffectiveCrown(cab, specs);
+    const plan = calculateCeilingRunPlan(
+      ceilingMm,
+      effectiveCrown.enabled
+        ? {
+            ...specs,
+            crownMoldingStyle: effectiveCrown.style,
+            crownMoldingHeightMm: effectiveCrown.heightMm,
+          }
+        : { ...specs, crownMoldingStyle: 'none' },
+    );
     pushUndoSnapshot(`Extend ${cab.label} to ceiling`);
     if (cab.type === 'wall') {
       const mountY =
@@ -2200,7 +2213,7 @@ export function Viewer3DTab({
         shelfCount: Math.max(cab.shelfCount, nextH >= 1000 ? 3 : 2),
       });
       showToast(
-        `Extended ${cab.label} to ${formatDimension(nextH, specs.unit, 0)} H (leaves ${formatDimension(ceilingMm - mountY - nextH, specs.unit, 0)} for crown/scribe).`,
+        `Extended ${cab.label} to ${formatDimension(nextH, specs.unit, 0)} H (leaves ${formatDimension(ceilingMm - mountY - nextH, specs.unit, 0)} for ${effectiveCrown.enabled ? 'crown' : 'ceiling scribe'}).`,
       );
     } else if (cab.type === 'tall' || cab.type === 'appliance_cabinet') {
       await db.cabinets.put({ ...cab, height: plan.tallCabinetHeightMm });
@@ -2208,6 +2221,32 @@ export function Viewer3DTab({
         `Extended ${cab.label} to ${formatDimension(plan.tallCabinetHeightMm, specs.unit, 0)} H to match ceiling run.`,
       );
     }
+  };
+
+  const handleBulkUpdateCrown = async (
+    group: 'tall' | 'wall',
+    enabled: boolean,
+  ) => {
+    const targets = cabinets.filter((c) => {
+      const wall = walls.find((w) => w.id === (c.wallId ?? walls[0]?.id));
+      if (wall && isIslandWall(wall)) return false;
+      if (group === 'tall') {
+        return c.type === 'tall' || (c.type === 'appliance_cabinet' && c.height > 1100);
+      }
+      return c.type === 'wall';
+    });
+    if (targets.length === 0) return;
+    const label =
+      group === 'tall'
+        ? `${enabled ? 'Enable' : 'Remove'} crown on all tall cabinets`
+        : `${enabled ? 'Enable' : 'Remove'} crown on all wall cabinets`;
+    pushUndoSnapshot(label);
+    await db.cabinets.bulkPut(
+      targets.map((c) => ({ ...c, crownMolding: enabled })),
+    );
+    showToast(
+      `Crown molding turned ${enabled ? 'ON' : 'OFF'} for ${targets.length} ${group === 'tall' ? 'tall' : 'wall'} cabinet${targets.length === 1 ? '' : 's'}.`,
+    );
   };
 
   const handleExecuteAiCommands = async (
@@ -3758,20 +3797,35 @@ export function Viewer3DTab({
                             : DEFAULT_WALL_CABINET_ELEVATION_MM
                           : 0;
                       const thisTopY = thisMinY + b.cabinet.height;
-                      const hasCabinetAbove =
-                        b.cabinet.type === 'wall' &&
-                        wallBuilds.some((other) => {
-                          if (other.cabinet.id === b.cabinet.id || other.cabinet.type !== 'wall') {
+                      const checkHasCabinetAbove = (targetCab: Cabinet) => {
+                        if (targetCab.type !== 'wall') return false;
+                        const tStart = targetCab.position?.x ?? 0;
+                        const tEnd = tStart + getCabinetTotalWidthMm(targetCab);
+                        const tMinY =
+                          targetCab.position?.y > 0
+                            ? targetCab.position.y
+                            : DEFAULT_WALL_CABINET_ELEVATION_MM;
+                        const tTopY = tMinY + targetCab.height;
+                        return wallBuilds.some((other) => {
+                          if (other.cabinet.id === targetCab.id || other.cabinet.type !== 'wall') {
                             return false;
                           }
                           const oY = other.cabinet.position?.y ?? 0;
                           const oStart = other.cabinet.position?.x ?? 0;
                           const oEnd = oStart + getCabinetTotalWidthMm(other.cabinet);
-                          const overlapsX = oStart < thisSpanEnd - 10 && oEnd > thisStart + 10;
-                          return overlapsX && oY >= thisTopY - 20;
+                          const overlapsX = oStart < tEnd - 10 && oEnd > tStart + 10;
+                          return overlapsX && oY >= tTopY - 20;
                         });
+                      };
+                      const hasCabinetAbove = checkHasCabinetAbove(b.cabinet);
+                      // Only suppress a crown side return when the adjacent neighbor ALSO has active crown molding
+                      // at a matching top elevation and comparable depth (so a pantry next to a fridge without crown
+                      // returns cleanly instead of chopping off open!).
                       const hasLeftNeighbor = wallBuilds.some((other) => {
                         if (other.cabinet.id === b.cabinet.id) return false;
+                        if (!getCabinetEffectiveCrown(other.cabinet, specs).enabled) return false;
+                        if (checkHasCabinetAbove(other.cabinet)) return false;
+                        if (other.cabinet.depth < b.cabinet.depth - 50) return false;
                         const oStart = other.cabinet.position?.x ?? 0;
                         const oEnd = oStart + getCabinetTotalWidthMm(other.cabinet);
                         const oTopY =
@@ -3784,6 +3838,9 @@ export function Viewer3DTab({
                       });
                       const hasRightNeighbor = wallBuilds.some((other) => {
                         if (other.cabinet.id === b.cabinet.id) return false;
+                        if (!getCabinetEffectiveCrown(other.cabinet, specs).enabled) return false;
+                        if (checkHasCabinetAbove(other.cabinet)) return false;
+                        if (other.cabinet.depth < b.cabinet.depth - 50) return false;
                         const oStart = other.cabinet.position?.x ?? 0;
                         const oTopY =
                           (other.cabinet.type === 'wall'
@@ -4476,6 +4533,7 @@ export function Viewer3DTab({
           onOptimizeWall={handleOptimizeWall}
           onApplyTrimQuickFix={handleApplyTrimQuickFix}
           onExtendToCeiling={handleExtendSingleToCeiling}
+          onBulkUpdateCrown={handleBulkUpdateCrown}
           onOpenRoomDimensions={(tab = 'walls') => {
             setRoomStudioTab(tab);
             setRoomDimsOpen(true);

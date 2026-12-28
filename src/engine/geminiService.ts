@@ -842,7 +842,8 @@ export async function askStudio3DCopilot(params: {
 
 COMMANDS (mm units; 1"=25.4, 24"=610, 30"=762, 36"=914, 48"=1219, 8ft=2438, 9ft=2743):
 1. flip_island_cabinets: { type:"flip_island_cabinets", rotationDeg:180|0 } (180=faces kitchen aisle; NEVER rotate perimeter_wall cabinets)
-2. update_cabinet: { type:"update_cabinet", cabinetId:"<exact id>", patch:{ name?, width?, height?, depth?, x?, y?, rotationY?, doorCount?:0|1|2, doorSwing?, shelfCount?, leftFillerWidth?, rightFillerWidth?, leftEndTreatment?, rightEndTreatment?, backPanelTreatment?, joineryMethod?, sinkConfig?, lightingConfig? } }
+2. update_cabinet: { type:"update_cabinet", cabinetId:"<exact id>", patch:{ name?, width?, height?, depth?, x?, y?, rotationY?, doorCount?:0|1|2, doorSwing?, shelfCount?, leftFillerWidth?, rightFillerWidth?, leftEndTreatment?, rightEndTreatment?, backPanelTreatment?, crownMolding?:boolean, joineryMethod?, sinkConfig?, lightingConfig? } }
+   - Crown molding per cabinet: set patch.crownMolding:true|false on any tall pantry, tall appliance tower, or wall upper to turn crown molding on or off individually (e.g., set false on a tall pantry next to a fridge without crown).
    - Wall upper/shelf vertical move: patch.y in mm from floor (18" gap = 1372mm).
    - Sink: sinkConfig:{ enabled:true, style:"undermount_single"|"undermount_double"|"apron_farmhouse"|"prep_bar", finish:"stainless"|"white_fireclay"|"matte_black", widthMm?:762, faucetFinish?:"brushed_nickel"|"matte_black"|"brushed_brass"|"chrome" }.
    - End panels: "applied_shaker_panel"|"veneer_skin"|"finished_veneer"|"raw" (NEVER add applied panels on wall-facing or flush-neighbor internal sides; use "finished_veneer" for step-downs beside range hood uppers or tall sides).

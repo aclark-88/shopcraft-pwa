@@ -8,7 +8,10 @@ import {
   WOOD_SPECIES_OPTIONS,
   type WoodSpecies,
 } from '../types/specs';
-import { getCustomGeometryMetrics } from '../engine/cabinetEngine';
+import {
+  getCabinetEffectiveCrown,
+  getCustomGeometryMetrics,
+} from '../engine/cabinetEngine';
 import { getNormalizedRotationDeg } from '../engine/layoutEngine';
 import { getLedColorHex } from '../engine/lightingEngine';
 import {
@@ -1848,16 +1851,15 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
           const skinZShift = faux ? (specs.shakerThickness + bumper) / 2 : 0;
           const railFrontZ = D / 2 + specs.shakerThickness / 2 + bumper + ex * 1.65;
           const spanCenterX = (rightFiller - leftFiller) / 2;
-          const crownStyle = specs.crownMoldingStyle ?? 'none';
-          const crownH = specs.crownMoldingHeightMm ?? 76;
+          const effectiveCrown = getCabinetEffectiveCrown(cabinet, specs);
+          const crownStyle = effectiveCrown.style;
+          const crownH = effectiveCrown.heightMm;
           const showCrown =
             !hideDoors &&
             !hasCabinetAbove &&
+            effectiveCrown.enabled &&
             crownStyle !== 'none' &&
-            crownH > 0 &&
-            (isWall ||
-              cabinet.type === 'tall' ||
-              (cabinet.type === 'appliance_cabinet' && cabinet.height > 1100));
+            crownH > 0;
           const crownTopY = boxBottomY + boxH + ex * 0.55;
           const crownSideDepth = D + specs.shakerThickness + bumper;
 

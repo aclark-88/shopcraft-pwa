@@ -272,6 +272,8 @@ export interface Cabinet {
   /** Optional per-cabinet material / finish override labels */
   carcassMaterialNote?: string;
   frontMaterialNote?: string;
+  /** Per-cabinet crown molding override (undefined inherits room crown setting; false = off, true = on) */
+  crownMolding?: boolean;
   /** True when adjacent to thick natural stone ledgestone backsplash */
   adjacentToBacksplash?: boolean;
   /** True when directly next to a wall without filler (used for clearance checks) */

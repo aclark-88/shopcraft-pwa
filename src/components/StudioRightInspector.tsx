@@ -34,7 +34,11 @@ import type {
   ValidationIssue,
   WindowStyle,
 } from '../types/cabinet';
-import { JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
+import { CROWN_MOLDING_OPTIONS, JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
+import {
+  getCabinetEffectiveCrown,
+  isCrownEligibleCabinet,
+} from '../engine/cabinetEngine';
 import {
   DEFAULT_WALL_CABINET_ELEVATION_MM,
   getCabinetTotalWidthMm,
@@ -117,6 +121,7 @@ interface StudioRightInspectorProps {
     actionLabel: string,
   ) => Promise<void>;
   onExtendToCeiling: (cab: Cabinet) => Promise<void>;
+  onBulkUpdateCrown?: (group: 'tall' | 'wall', enabled: boolean) => Promise<void>;
   onOpenRoomDimensions: (tab?: 'walls' | 'countertops' | 'island') => void;
   onOpenLightingBlueprint: () => void;
   previewedRecId?: string | null;
@@ -158,6 +163,7 @@ export const StudioRightInspector = memo(function StudioRightInspector({
   onOptimizeWall,
   onApplyTrimQuickFix,
   onExtendToCeiling,
+  onBulkUpdateCrown,
   onOpenRoomDimensions,
   onOpenLightingBlueprint,
   previewedRecId = null,
@@ -1577,6 +1583,109 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                 );
               })()}
 
+              {/* Crown Molding Yes / No Toggle (All Tall Pantries, Tall Appliance Towers & Wall Uppers) */}
+              {!isIslandCab && isCrownEligibleCabinet(cab) && (() => {
+                const effCrown = getCabinetEffectiveCrown(cab, specs);
+                const isTallGroup =
+                  cab.type === 'tall' ||
+                  (cab.type === 'appliance_cabinet' && cab.height > 1100);
+                const crownStyleLabel =
+                  CROWN_MOLDING_OPTIONS.find((o) => o.id === effCrown.style)?.shortLabel ??
+                  'Shaker Fascia';
+                const peerCount = allCabinets.filter((c) => {
+                  const w = walls.find((wl) => wl.id === (c.wallId ?? walls[0]?.id));
+                  if (w && isIslandWall(w)) return false;
+                  return isTallGroup
+                    ? c.type === 'tall' || (c.type === 'appliance_cabinet' && c.height > 1100)
+                    : c.type === 'wall';
+                }).length;
+
+                return (
+                  <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
+                          Crown Molding
+                        </span>
+                        <span className="rounded bg-zinc-200/80 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                          {effCrown.enabled
+                            ? `${crownStyleLabel} · ${formatDimension(effCrown.heightMm, specs.unit, 0)}`
+                            : 'Off'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenRoomDimensions('walls')}
+                        className="text-[10px] font-semibold text-zinc-500 underline hover:text-zinc-900 dark:hover:text-white"
+                      >
+                        Style
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateCabinet(
+                            { crownMolding: true },
+                            { allowDirectX: true, undoLabel: `Turn ON crown on ${cab.name}` },
+                          )
+                        }
+                        className={`min-h-10 rounded border text-[11px] font-bold transition ${
+                          effCrown.enabled
+                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                            : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                        }`}
+                      >
+                        Yes · Crown On
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateCabinet(
+                            { crownMolding: false },
+                            { allowDirectX: true, undoLabel: `Turn OFF crown on ${cab.name}` },
+                          )
+                        }
+                        className={`min-h-10 rounded border text-[11px] font-bold transition ${
+                          !effCrown.enabled
+                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                            : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                        }`}
+                      >
+                        No · No Crown
+                      </button>
+                    </div>
+                    {onBulkUpdateCrown && peerCount > 1 && (
+                      <div className="flex items-center justify-between gap-2 border-t border-zinc-200 pt-2 dark:border-zinc-800">
+                        <span className="text-[10px] font-medium text-zinc-500">
+                          All {peerCount} {isTallGroup ? 'tall cabinets' : 'wall uppers'}:
+                        </span>
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onBulkUpdateCrown(isTallGroup ? 'tall' : 'wall', true)
+                            }
+                            className="min-h-7 rounded border border-zinc-300 bg-white px-2 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                          >
+                            All Yes
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onBulkUpdateCrown(isTallGroup ? 'tall' : 'wall', false)
+                            }
+                            className="min-h-7 rounded border border-zinc-300 bg-white px-2 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                          >
+                            All No
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Collapsible Construction & Ceiling Options (Keeps Edit Panel Ultra-Clean!) */}
               {cab.type !== 'undercounter_appliance_opening' &&
                 cab.type !== 'floating_shelf' && (
@@ -1883,6 +1992,93 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                   </p>
                 </div>
               )}
+
+              {/* Crown Molding Yes / No (Mirrored in Trim & Light tab for quick access) */}
+              {!isIslandCab && isCrownEligibleCabinet(cab) && (() => {
+                const effCrown = getCabinetEffectiveCrown(cab, specs);
+                const isTallGroup =
+                  cab.type === 'tall' ||
+                  (cab.type === 'appliance_cabinet' && cab.height > 1100);
+                return (
+                  <div className="space-y-2 rounded border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+                        Top Crown Molding
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenRoomDimensions('walls')}
+                        className="text-[10px] font-semibold text-zinc-500 underline hover:text-zinc-900 dark:hover:text-white"
+                      >
+                        Change Profile
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateCabinet(
+                            { crownMolding: true },
+                            { allowDirectX: true, undoLabel: `Turn ON crown on ${cab.name}` },
+                          )
+                        }
+                        className={`min-h-9 rounded border text-[11px] font-bold transition ${
+                          effCrown.enabled
+                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                            : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                        }`}
+                      >
+                        Yes · Crown On
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateCabinet(
+                            { crownMolding: false },
+                            { allowDirectX: true, undoLabel: `Turn OFF crown on ${cab.name}` },
+                          )
+                        }
+                        className={`min-h-9 rounded border text-[11px] font-bold transition ${
+                          !effCrown.enabled
+                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                            : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                        }`}
+                      >
+                        No · No Crown
+                      </button>
+                    </div>
+                    {onBulkUpdateCrown && (
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-[10px] text-zinc-500">
+                          {isTallGroup
+                            ? 'Match adjacent fridge / tall tops:'
+                            : 'Quick apply to all wall uppers:'}
+                        </span>
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onBulkUpdateCrown(isTallGroup ? 'tall' : 'wall', true)
+                            }
+                            className="h-7 rounded border border-zinc-300 bg-white px-2 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                          >
+                            All Yes
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onBulkUpdateCrown(isTallGroup ? 'tall' : 'wall', false)
+                            }
+                            className="h-7 rounded border border-zinc-300 bg-white px-2 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                          >
+                            All No
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Section 2: Recessed LED Lighting & Glass Doors */}
               {cab.type !== 'undercounter_appliance_opening' && (() => {

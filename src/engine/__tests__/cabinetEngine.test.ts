@@ -9,7 +9,7 @@ import {
   calculateShakerFront,
   calculateSystemHoleLayout,
 } from '../math';
-import { buildCabinet } from '../cabinetEngine';
+import { buildCabinet, getCabinetEffectiveCrown } from '../cabinetEngine';
 import { validateRoomBuild } from '../validator';
 
 const makeSpecs = (overrides: Partial<ShopSpecs> = {}): ShopSpecs => ({
@@ -437,5 +437,47 @@ describe('Full Cabinet-to-Parts Engine & Specialized Cabinets', () => {
     expect(issues.some((i) => i.code === 'HINGE_OVERLAY_EXCEEDED')).toBe(true);
     expect(issues.some((i) => i.code === 'MISSING_WALL_FILLER')).toBe(true);
     expect(issues.some((i) => i.code === 'WALL_RUN_EXCEEDED')).toBe(true);
+  });
+
+  it('supports per-cabinet crownMolding Yes/No override on tall pantry cabinets', () => {
+    const basePantry: Cabinet = {
+      id: 'tp-crown',
+      roomId: 'r1',
+      label: 'TP1',
+      name: '24" Tall Pantry',
+      type: 'tall',
+      width: 610,
+      height: 2148,
+      depth: 610,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      wallId: 'w1',
+      doorConfig: { count: 2, swing: 'pair' },
+      drawerStack: [],
+      shelfCount: 5,
+      joineryMethod: 'domino',
+    };
+
+    const roomWithCrown = makeSpecs({ crownMoldingStyle: 'modern_cove', crownMoldingHeightMm: 76 });
+    const roomNoCrown = makeSpecs({ crownMoldingStyle: 'none', crownMoldingHeightMm: 0 });
+
+    // Default inherits room crown (ON)
+    expect(getCabinetEffectiveCrown(basePantry, roomWithCrown).enabled).toBe(true);
+    const defaultBuild = buildCabinet(basePantry, roomWithCrown);
+    expect(defaultBuild.parts.some((p) => p.id.endsWith('-crown-riser'))).toBe(true);
+
+    // Explicit NO suppresses crown in both effective crown helper and cut list
+    const noCrownPantry: Cabinet = { ...basePantry, crownMolding: false };
+    expect(getCabinetEffectiveCrown(noCrownPantry, roomWithCrown).enabled).toBe(false);
+    const noCrownBuild = buildCabinet(noCrownPantry, roomWithCrown);
+    expect(noCrownBuild.parts.some((p) => p.id.endsWith('-crown-riser'))).toBe(false);
+
+    // Explicit YES forces crown even when room default is 'none' (falls back to shaker_fascia)
+    const yesCrownPantry: Cabinet = { ...basePantry, crownMolding: true };
+    const forced = getCabinetEffectiveCrown(yesCrownPantry, roomNoCrown);
+    expect(forced.enabled).toBe(true);
+    expect(forced.style).toBe('shaker_fascia');
+    expect(forced.heightMm).toBe(76);
+    const forcedBuild = buildCabinet(yesCrownPantry, roomNoCrown);
+    expect(forcedBuild.parts.some((p) => p.id.endsWith('-crown-riser'))).toBe(true);
   });
 });

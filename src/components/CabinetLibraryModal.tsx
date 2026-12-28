@@ -97,14 +97,18 @@ export function CabinetLibraryModal({
   const [shelfCountOverride, setShelfCountOverride] = useState<number | undefined>(undefined);
   const [customName, setCustomName] = useState('');
   const [customNotes, setCustomNotes] = useState('');
+  const [crownMoldingChoice, setCrownMoldingChoice] = useState<boolean>(
+    specs.crownMoldingStyle !== 'none',
+  );
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     if (open) {
       setWallId(defaultWallId);
       setJoineryMethod(specs.defaultJoineryMethod);
+      setCrownMoldingChoice(specs.crownMoldingStyle !== 'none');
     }
-  }, [open, defaultWallId, specs.defaultJoineryMethod]);
+  }, [open, defaultWallId, specs.defaultJoineryMethod, specs.crownMoldingStyle]);
 
   const selectPreset = (preset: CabinetCatalogPreset) => {
     setSelectedPreset(preset);
@@ -166,11 +170,16 @@ export function CabinetLibraryModal({
     customNotes,
   ]);
 
+  const isCrownEligiblePreview =
+    selectedPreset.type === 'tall' ||
+    selectedPreset.type === 'wall' ||
+    (selectedPreset.type === 'appliance_cabinet' && heightMm > 1100);
+
   const previewCabinet = useMemo(() => {
     const prefix = selectedPreset.code.replace(/\d+.*$/, '') || 'C';
     const nextNum =
       existingCabinets.filter((c) => c.label.startsWith(prefix)).length + 1;
-    return buildCabinetFromCatalog({
+    const built = buildCabinetFromCatalog({
       preset: selectedPreset,
       roomId,
       wallId: wallId || walls[0]?.id || 'wall-default',
@@ -191,6 +200,10 @@ export function CabinetLibraryModal({
       customConfig: activeCustomConfig,
       specs,
     });
+    if (isCrownEligiblePreview) {
+      return { ...built, crownMolding: crownMoldingChoice };
+    }
+    return built;
   }, [
     selectedPreset,
     existingCabinets,
@@ -212,6 +225,8 @@ export function CabinetLibraryModal({
     frontMat,
     activeCustomConfig,
     specs,
+    isCrownEligiblePreview,
+    crownMoldingChoice,
   ]);
 
   const liveGeom = useMemo(() => getCustomGeometryMetrics(previewCabinet), [previewCabinet]);
@@ -693,6 +708,39 @@ export function CabinetLibraryModal({
                   </div>
                 )}
               </div>
+
+              {/* Crown Molding Yes / No (Tall Pantries, Tall Appliance Towers & Wall Uppers) */}
+              {isCrownEligiblePreview && (
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                    Crown Molding on Top
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCrownMoldingChoice(true)}
+                      className={`h-9 rounded border text-xs font-bold transition ${
+                        crownMoldingChoice
+                          ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                          : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                      }`}
+                    >
+                      Yes · Include Crown
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCrownMoldingChoice(false)}
+                      className={`h-9 rounded border text-xs font-bold transition ${
+                        !crownMoldingChoice
+                          ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                          : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                      }`}
+                    >
+                      No · Clean Flat Top
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Carcass Joinery */}
               <div>

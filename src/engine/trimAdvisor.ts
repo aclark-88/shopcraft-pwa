@@ -14,6 +14,7 @@ import {
   isIslandWall,
 } from './layoutEngine';
 import { computeRoomCountertops } from './countertopEngine';
+import { getCabinetEffectiveCrown } from './cabinetEngine';
 import { analyzeDynamicClearancesAndWorkflow } from './clearanceEngine';
 
 export type TrimAdviceKind =
@@ -560,12 +561,16 @@ export function analyzeRoomTrimAndEnds(
       }
 
       const isWallUpper = cab.type === 'wall';
+      const cabHasCrown = getCabinetEffectiveCrown(cab, specs).enabled;
       if (isWallUpper) {
         totalUpperLightRailMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
-        totalCrownMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
         maxUpperTopY = Math.max(maxUpperTopY, box.maxY);
       } else {
         totalToeKickSkinMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
+      }
+      if (cabHasCrown) {
+        totalCrownMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
+        maxUpperTopY = Math.max(maxUpperTopY, box.maxY);
       }
 
       // Check real-world 90° Inside Corner Clearance at BOTH Start (Left) AND End (Right) of joined L/U walls!
@@ -1224,10 +1229,12 @@ export function analyzeRoomTrimAndEnds(
         if (isTrulyOpenToRoom) {
           if (isWallUpper) {
             totalUpperLightRailMm += cab.depth;
-            totalCrownMm += cab.depth;
           } else {
             exposedBaseEndsCount += 1;
             totalToeKickSkinMm += Math.max(0, cab.depth - specs.toeKickDepth);
+          }
+          if (cabHasCrown) {
+            totalCrownMm += cab.depth;
           }
 
           const isProminentFocalEnd = isIsland || isFullHeightTallUnit(cab);

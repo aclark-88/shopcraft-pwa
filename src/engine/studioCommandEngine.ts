@@ -53,6 +53,7 @@ export type Studio3DCommand =
         leftEndTreatment?: ExposedEndTreatment;
         rightEndTreatment?: ExposedEndTreatment;
         backPanelTreatment?: ExposedEndTreatment;
+        crownMolding?: boolean;
         joineryMethod?: JoineryMethod;
         sinkConfig?: Partial<SinkConfig>;
         lightingConfig?: Partial<CabinetLightingConfig>;
@@ -291,6 +292,9 @@ export function executeStudioCommands(params: {
       }
       if (p.backPanelTreatment && onIsland) {
         updated.backPanelTreatment = p.backPanelTreatment;
+      }
+      if (typeof p.crownMolding === 'boolean') {
+        updated.crownMolding = p.crownMolding;
       }
       if (p.joineryMethod) {
         updated.joineryMethod = p.joineryMethod;
