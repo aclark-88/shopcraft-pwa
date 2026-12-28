@@ -1,16 +1,36 @@
 import type { Cabinet, ExposedEndTreatment, Room } from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
-import { roundMm } from '../utils/units';
-import { getCabinetLocalBox } from './layoutEngine';
+import { formatDimension, roundMm } from '../utils/units';
+import { getCabinetLocalBox, getWallInsideCornerReserves } from './layoutEngine';
+import { computeRoomCountertops } from './countertopEngine';
 
 export type TrimAdviceKind =
   | 'exposed_joinery_end'
   | 'exposed_end_panel'
   | 'wall_scribe_filler'
+  | 'inside_corner_clearance'
+  | 'island_panel_wrap'
+  | 'countertop_height'
   | 'crown_molding'
   | 'light_rail'
   | 'toe_kick_skin'
   | 'ledgestone_clearance';
+
+export interface Recommendation3DPreview {
+  cabinetId?: string;
+  wallId: string;
+  side?: 'left' | 'right' | 'back' | 'top';
+  visualKind:
+    | 'add_scribe_filler'
+    | 'add_shaker_end'
+    | 'remove_conflict'
+    | 'corner_clearance'
+    | 'island_wrap';
+  /** Width/thickness of proposed trim piece in mm for the glowing 3D preview */
+  previewWidthMm?: number;
+  /** Plain-English 1-line summary of exactly what changes when applied */
+  changeSummary: string;
+}
 
 export interface TrimRecommendation {
   id: string;
@@ -20,10 +40,16 @@ export interface TrimRecommendation {
   wallName?: string;
   cabinetId?: string;
   cabinetLabel?: string;
+  /** Plain-English cabinet name (e.g. '30" 3-Drawer Base') so users never have to decode codes! */
+  cabinetName?: string;
+  /** Plain-English location badge (e.g. 'Left side · Range Wall') */
+  locationHint?: string;
   side?: 'left' | 'right';
   title: string;
   reason: string;
   recommendation: string;
+  /** Visual 3D preview payload shown live in the 3D scene when the user clicks this recommendation! */
+  preview3D?: Recommendation3DPreview;
   /** Optional 1-tap quick fix actions */
   quickFixes?: {
     label: string;
@@ -34,14 +60,9 @@ export interface TrimRecommendation {
 }
 
 /**
- * Deterministic Kitchen Trim, Exposed End & Joinery Advisor (NKBA & Danny Proulx Standards).
- * Analyzes every cabinet's exact 3D placement along each wall to detect:
- * 1. Exposed carcass ends (and flags visible screw/staple heads when joineryMethod === 'screw_staple'!)
- * 2. Missing wall-end scribe fillers (1"–1½" for out-of-plumb walls & full-overlay handle clearance)
- * 3. Upper-to-ceiling crown molding / riser cleat linear footage
- * 4. Under-cabinet LED light rail molding linear footage
- * 5. Continuous 1/4" toe-kick skin + mitered exposed end returns
- * 6. Ledgestone backsplash scribe notes
+ * Deterministic Kitchen Design, Trim, Corner & Exposed End Advisor (NKBA & Danny Proulx Standards).
+ * Uses plain-English cabinet names + visual 3D preview payloads so tapping any recommendation
+ * immediately highlights the cabinet & proposed change right in the 3D viewport.
  */
 export function analyzeRoomTrimAndEnds(
   room: Room | undefined,
@@ -52,7 +73,8 @@ export function analyzeRoomTrimAndEnds(
 
   const recs: TrimRecommendation[] = [];
   const MM_PER_FOOT = 304.8;
-  const tol = 18; // tolerance for "flush touching" neighbor or wall end
+  const tol = 18;
+  const u = specs.unit;
 
   let totalUpperLightRailMm = 0;
   let totalCrownMm = 0;
@@ -65,12 +87,43 @@ export function analyzeRoomTrimAndEnds(
     const onWall = cabinets.filter((c) => (c.wallId ?? room.walls[0]?.id) === wall.id);
     if (onWall.length === 0) continue;
 
+    const cornerReserves = getWallInsideCornerReserves(room, wall);
     const boxes = onWall.map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
+
+    // Island Decorative Wrap Check (real islands have functional cabinets on work side + decorative paneling on seating side!)
+    if (isIsland) {
+      const panelStyle = wall.islandDesign?.panelStyle ?? 'none';
+      const hasAnyIndividualBack = onWall.some(
+        (c) => c.backPanelTreatment && c.backPanelTreatment !== 'raw',
+      );
+      if (panelStyle === 'none' && !hasAnyIndividualBack) {
+        recs.push({
+          id: `island-wrap-${wall.id}`,
+          severity: 'recommended',
+          kind: 'island_panel_wrap',
+          wallId: wall.id,
+          wallName: wall.name,
+          locationHint: `${wall.name} · Seating Back`,
+          title: `Add decorative paneling to ${wall.name} back`,
+          reason:
+            'Most islands have functional drawers/doors on the kitchen work side and decorative Shaker wainscot or beaded V-groove paneling wrapping the exposed seating back.',
+          recommendation:
+            'Open Room & Island Studio to wrap the island back in Shaker Wainscot, Beaded V-Groove, or Wood Slats with a 12" bar-stool overhang.',
+          preview3D: {
+            wallId: wall.id,
+            side: 'back',
+            visualKind: 'island_wrap',
+            changeSummary: 'Wraps the exposed island back in continuous decorative paneling',
+          },
+        });
+      }
+    }
 
     for (const { cab, box } of boxes) {
       if (cab.type === 'undercounter_appliance_opening' || cab.type === 'floating_shelf') continue;
 
       const isWallUpper = cab.type === 'wall';
+      const friendlyName = cab.name || cab.label;
       if (isWallUpper) {
         totalUpperLightRailMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
         totalCrownMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
@@ -79,18 +132,61 @@ export function analyzeRoomTrimAndEnds(
         totalToeKickSkinMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
       }
 
+      // Check real-world 90° Inside Corner Clearance on L/U-shape return walls!
+      const neededStartCorner = isWallUpper
+        ? cornerReserves.startUpperMm
+        : cornerReserves.startBaseMm;
+      if (neededStartCorner > 0 && box.minX < neededStartCorner - 80) {
+        recs.push({
+          id: `corner-start-${cab.id}`,
+          severity: 'action',
+          kind: 'inside_corner_clearance',
+          wallId: wall.id,
+          wallName: wall.name,
+          cabinetId: cab.id,
+          cabinetLabel: cab.label,
+          cabinetName: friendlyName,
+          locationHint: `Inside 90° Corner · ${wall.name}`,
+          side: 'left',
+          title: `${friendlyName} sits inside the 90° corner depth`,
+          reason: `The intersecting perpendicular wall cabinets extend ${formatDimension(neededStartCorner - 76, u, 0)} into this corner — without a ${isWallUpper ? '2"' : '3"'} L-corner clearance, doors and drawers will crash at 90°.`,
+          recommendation: `Shift ${friendlyName} clear of the corner and add a flush ${isWallUpper ? '50mm (2")' : '76mm (3")'} corner filler strip.`,
+          preview3D: {
+            cabinetId: cab.id,
+            wallId: wall.id,
+            side: 'left',
+            visualKind: 'corner_clearance',
+            previewWidthMm: isWallUpper ? 50 : 76,
+            changeSummary: `Shifts ${friendlyName} out of the 90° corner & adds a ${isWallUpper ? '2"' : '3"'} corner filler`,
+          },
+          quickFixes: [
+            {
+              label: `Shift Clear + ${isWallUpper ? '2"' : '3"'} Corner Filler`,
+              patch: {
+                position: {
+                  ...cab.position,
+                  x: Math.max(0, neededStartCorner - (isWallUpper ? 50 : 76)),
+                },
+                leftFillerWidth: isWallUpper ? 50 : 76,
+                leftEndTreatment: 'raw',
+              },
+            },
+          ],
+        });
+      }
+
       const checkSide = (side: 'left' | 'right') => {
         const edgeX = side === 'left' ? box.minX : box.maxX;
         const fillerW = side === 'left' ? (cab.leftFillerWidth ?? 0) : (cab.rightFillerWidth ?? 0);
         const currentTreatment: ExposedEndTreatment =
           (side === 'left' ? cab.leftEndTreatment : cab.rightEndTreatment) ?? 'raw';
+        const sideLabel = side === 'left' ? 'Left' : 'Right';
 
         const againstWall =
           !isIsland &&
-          ((side === 'left' && edgeX <= tol) ||
+          ((side === 'left' && edgeX <= tol && neededStartCorner === 0) ||
             (side === 'right' && Math.abs(wall.lengthMm - edgeX) <= tol));
 
-        // Is another cabinet flush on this side covering at least this cabinet's height & depth?
         const neighbor = boxes.find(({ cab: other, box: ob }) => {
           if (other.id === cab.id) return false;
           const touchesEdge =
@@ -103,10 +199,10 @@ export function analyzeRoomTrimAndEnds(
           return coversVertically && coversDepth;
         });
 
-        // 0. REDUNDANCY & REAL-WORLD CONFLICT CHECKS (Never allow both filler + end panel on same side!)
         const fillerProp = side === 'left' ? 'leftFillerWidth' : 'rightFillerWidth';
         const endProp = side === 'left' ? 'leftEndTreatment' : 'rightEndTreatment';
 
+        // 0. REDUNDANCY & CONFLICT CHECKS (Never allow both filler + end panel on same side!)
         if (fillerW > 0 && currentTreatment !== 'raw') {
           recs.push({
             id: `conflict-both-${cab.id}-${side}`,
@@ -116,13 +212,23 @@ export function analyzeRoomTrimAndEnds(
             wallName: wall.name,
             cabinetId: cab.id,
             cabinetLabel: cab.label,
+            cabinetName: friendlyName,
+            locationHint: `${sideLabel} side · ${wall.name}`,
             side,
-            title: `Conflicting trim on ${cab.label} ${side} side: Scribe Filler + End Panel`,
+            title: `Overlapping trim on ${friendlyName} (${sideLabel} side)`,
             reason:
-              'In real cabinetmaking, a single side NEVER gets both a wall scribe filler and an applied end panel — they occupy the exact same space and conflict.',
+              'Both a scribe filler AND an applied end panel are enabled on the same side — in real cabinetry you only ever use one or the other.',
             recommendation: againstWall
-              ? 'Keep the wall scribe filler and remove the hidden end panel.'
-              : 'Keep the exposed decorative end panel and remove the redundant scribe strip.',
+              ? 'Keep the wall scribe strip and remove the hidden end panel.'
+              : 'Keep the exposed end panel and clear the redundant scribe strip.',
+            preview3D: {
+              cabinetId: cab.id,
+              wallId: wall.id,
+              side,
+              visualKind: 'remove_conflict',
+              previewWidthMm: fillerW,
+              changeSummary: `Resolves overlapping ${side} filler + end panel on ${friendlyName}`,
+            },
             quickFixes: [
               {
                 label: 'Keep Scribe Only',
@@ -150,17 +256,29 @@ export function analyzeRoomTrimAndEnds(
             wallName: wall.name,
             cabinetId: cab.id,
             cabinetLabel: cab.label,
+            cabinetName: friendlyName,
+            locationHint: `${sideLabel} side · ${wall.name}`,
             side,
-            title: `Redundant ${side} end panel on ${cab.label} is hidden`,
+            title: `Hidden ${side} end panel on ${friendlyName}`,
             reason: againstWall
-              ? `${cab.label}'s ${side} side sits against the wall — a decorative Shaker end panel or veneer skin would never be seen.`
-              : `${cab.label}'s ${side} side sits flush against ${neighbor?.cab.label} — an applied end panel between two flush boxes is wasted material and shifts alignment.`,
+              ? `This ${side} side touches drywall — a decorative end panel will never be visible.`
+              : `This ${side} side sits flush against ${neighbor?.cab.name} — an end panel between two flush boxes wastes wood.`,
             recommendation: againstWall
-              ? 'Remove the hidden end panel and use a wall scribe filler instead.'
-              : 'Remove the hidden end panel (flush boxes screw together directly).',
+              ? 'Replace with a 1½" wall scribe strip.'
+              : 'Remove the hidden end panel.',
+            preview3D: {
+              cabinetId: cab.id,
+              wallId: wall.id,
+              side,
+              visualKind: 'remove_conflict',
+              previewWidthMm: 19,
+              changeSummary: againstWall
+                ? `Removes hidden ${side} end panel & adds 1½" wall scribe`
+                : `Removes hidden ${side} end panel between flush cabinets`,
+            },
             quickFixes: [
               {
-                label: againstWall ? 'Swap to 38mm Wall Scribe' : 'Remove Hidden End Panel',
+                label: againstWall ? 'Swap to 1½" Wall Scribe' : 'Remove Hidden End Panel',
                 patch: againstWall
                   ? { [endProp]: 'raw' as ExposedEndTreatment, [fillerProp]: 38 }
                   : { [endProp]: 'raw' as ExposedEndTreatment },
@@ -170,7 +288,7 @@ export function analyzeRoomTrimAndEnds(
           return;
         }
 
-        // 1. Wall-End Scribe Filler Check (Danny Proulx / NKBA: 25–38mm against walls)
+        // 1. Wall-End Scribe Filler Check (NKBA: 25–38mm against walls)
         if (againstWall && fillerW < 25) {
           recs.push({
             id: `scribe-${cab.id}-${side}`,
@@ -180,14 +298,24 @@ export function analyzeRoomTrimAndEnds(
             wallName: wall.name,
             cabinetId: cab.id,
             cabinetLabel: cab.label,
+            cabinetName: friendlyName,
+            locationHint: `${sideLabel} wall end · ${wall.name}`,
             side,
-            title: `${cab.label} ${side} side touches ${wall.name} without a scribe filler`,
+            title: `Add wall scribe on ${friendlyName} (${sideLabel})`,
             reason:
-              'Per Danny Proulx & NKBA frameless standards, walls are rarely plumb and full-overlay doors/drawer pulls will strike adjacent walls or door trim without a 1"–1½" filler strip.',
-            recommendation: 'Add a 38mm (1½") site-scribed filler strip (never an end panel against drywall).',
+              'Walls are rarely dead-plumb; without a 1½" scribe strip, doors and drawer pulls scrape drywall or door trim.',
+            recommendation: `Adds a flush 38mm (1½") vertical wood scribe strip on the ${side} edge against the wall.`,
+            preview3D: {
+              cabinetId: cab.id,
+              wallId: wall.id,
+              side,
+              visualKind: 'add_scribe_filler',
+              previewWidthMm: 38,
+              changeSummary: `Adds 1½" (38mm) flush wall scribe strip on ${side} side of ${friendlyName}`,
+            },
             quickFixes: [
               {
-                label: `+ 38mm (1½") ${side === 'left' ? 'Left' : 'Right'} Scribe`,
+                label: `+ 1½" ${sideLabel} Wall Scribe`,
                 patch:
                   side === 'left'
                     ? { leftFillerWidth: 38, leftEndTreatment: 'raw', againstWallSide: 'left' }
@@ -198,8 +326,8 @@ export function analyzeRoomTrimAndEnds(
           return;
         }
 
-        // 2. Floating Wall Scribe Check (Wide >22mm filler sticking out into open room with no wall or neighbor!)
-        if (!againstWall && !neighbor && fillerW > 22) {
+        // 2. Floating Wall Scribe Check (Wide >22mm filler sticking out into open air!)
+        if (!againstWall && !neighbor && fillerW > 22 && !(side === 'left' && neededStartCorner > 0)) {
           recs.push({
             id: `floating-scribe-${cab.id}-${side}`,
             severity: 'recommended',
@@ -208,11 +336,21 @@ export function analyzeRoomTrimAndEnds(
             wallName: wall.name,
             cabinetId: cab.id,
             cabinetLabel: cab.label,
+            cabinetName: friendlyName,
+            locationHint: `${sideLabel} open end · ${wall.name}`,
             side,
-            title: `${cab.label} has a ${fillerW}mm ${side} filler on an open end`,
+            title: `Open-air ${formatDimension(fillerW, u, 0)} filler on ${friendlyName} (${sideLabel})`,
             reason:
-              'Wall scribe fillers belong against walls or between boxes — on an open exposed end, a decorative end panel or finished gable is standard real-world practice.',
-            recommendation: 'Clear the open-air filler or swap it for a flush Decorative Shaker End Panel.',
+              'Wide wall scribe strips belong against drywall or corners — on a freestanding open end, a decorative end panel is cleaner.',
+            recommendation: 'Swap the floating filler for a flush Shaker End Panel or clear it.',
+            preview3D: {
+              cabinetId: cab.id,
+              wallId: wall.id,
+              side,
+              visualKind: 'add_shaker_end',
+              previewWidthMm: 19,
+              changeSummary: `Replaces ${side} floating filler with a flush 3/4" Shaker End Panel`,
+            },
             quickFixes: [
               {
                 label: 'Swap to Flush Shaker End',
@@ -230,7 +368,7 @@ export function analyzeRoomTrimAndEnds(
           return;
         }
 
-        // 3. Exposed Open End Check (End of run, island end, tall cheek — ONLY if no filler & raw!)
+        // 3. Exposed Open End Check (ONLY if open end, no neighbor, no filler, and still raw!)
         if (!againstWall && !neighbor && fillerW === 0) {
           if (isWallUpper) {
             totalUpperLightRailMm += cab.depth;
@@ -250,26 +388,34 @@ export function analyzeRoomTrimAndEnds(
               wallName: wall.name,
               cabinetId: cab.id,
               cabinetLabel: cab.label,
+              cabinetName: friendlyName,
+              locationHint: `${sideLabel} exposed end · ${wall.name}`,
               side,
               title: isScrewJoinery
-                ? `Exposed ${side} end on ${cab.label} will show carcass screws/staples`
-                : `Exposed ${side} carcass gable on ${cab.label}`,
+                ? `Cover exposed ${side} side of ${friendlyName}`
+                : `Finish open ${side} end on ${friendlyName}`,
               reason: isScrewJoinery
-                ? `${cab.label} is set to Screws & Crown Staples with an open ${side} end — screw heads and raw plywood plies will be visible to the room.`
-                : `In frameless cabinetry, open end gables show raw carcass sides unless covered with a decorative panel, veneer skin, or finished veneer gable.`,
-              recommendation: specs.fauxInsetMode
-                ? `For the Faux-Inset illusion, apply a matching 3/4" Decorative Shaker End Panel cut +${roundMm(specs.shakerThickness + (specs.doorBumperGap ?? 2))}mm deeper than the box so its front edge sits dead-flush with closed doors (screwed from inside to hide fasteners).`
-                : 'Apply a matching 3/4" Decorative Shaker End Panel (screwed from inside to hide all fasteners and match your doors), apply a 1/4" veneer skin, or switch this box to concealed Lamello Zeta P2 / Domino joinery.',
+                ? `${friendlyName} uses Screws & Staples — this open ${side} side will show screw heads and raw plywood plies.`
+                : `This ${side} side is visible to the room and currently shows a raw plywood carcass gable.`,
+              recommendation: `Adds a matching 3/4" Shaker End Panel (pulled flush with closed doors, screwed from inside so zero fasteners show) or 1/4" veneer skin.`,
+              preview3D: {
+                cabinetId: cab.id,
+                wallId: wall.id,
+                side,
+                visualKind: 'add_shaker_end',
+                previewWidthMm: 19,
+                changeSummary: `Applies matching 3/4" Flush Shaker End Panel to ${side} side of ${friendlyName}`,
+              },
               quickFixes: [
                 {
-                  label: specs.fauxInsetMode ? '+ Flush Shaker End' : '+ Shaker End Panel',
+                  label: '+ Flush Shaker End',
                   patch: {
                     [fillerProp]: 0,
                     [endProp]: 'applied_shaker_panel' as ExposedEndTreatment,
                   },
                 },
                 {
-                  label: specs.fauxInsetMode ? '+ Flush 1/4" Skin' : '+ 1/4" Veneer Skin',
+                  label: '+ 1/4" Veneer Skin',
                   patch: {
                     [fillerProp]: 0,
                     [endProp]: 'veneer_skin' as ExposedEndTreatment,
@@ -278,7 +424,7 @@ export function analyzeRoomTrimAndEnds(
                 ...(isScrewJoinery
                   ? [
                       {
-                        label: 'Use Lamello + Veneer',
+                        label: 'Lamello + Veneer',
                         patch: {
                           joineryMethod: 'zeta_p2' as const,
                           [fillerProp]: 0,
@@ -298,33 +444,53 @@ export function analyzeRoomTrimAndEnds(
     }
 
     // Ledgestone backsplash note on stone walls
-    if (wall.hasLedgestoneBacksplash && onWall.some((c) => c.type === 'wall' || c.type === 'appliance_cabinet')) {
+    if (
+      wall.hasLedgestoneBacksplash &&
+      onWall.some((c) => c.type === 'wall' || c.type === 'appliance_cabinet')
+    ) {
       recs.push({
         id: `stone-${wall.id}`,
         severity: 'info',
         kind: 'ledgestone_clearance',
         wallId: wall.id,
         wallName: wall.name,
-        title: `${wall.name}: Ledgestone Backsplash Scribe Allowance (${specs.backsplashAllowance}mm)`,
+        locationHint: wall.name,
+        title: `Ledgestone backsplash clearance (${specs.backsplashAllowance}mm)`,
         reason:
-          'Natural stone ledgestone varies 15–25mm in thickness; scribing or offsetting adjacent tall/upper gables prevents uneven stone gaps.',
-        recommendation: `Hold ${specs.backsplashAllowance}mm clearance where stone meets tall appliance sides or scribe a matching filler strip.`,
+          'Natural stone ledgestone varies 15–25mm thick; keep clearance where stone meets tall appliance sides.',
+        recommendation: `Hold ${specs.backsplashAllowance}mm scribe allowance next to ledgestone on ${wall.name}.`,
       });
     }
   }
 
-  // 3. Crown Molding & Upper-to-Ceiling Gap Analysis
+  // Countertop Finished Height & Area Check (~36" NKBA standard)
+  const ctSummary = computeRoomCountertops(room, cabinets, specs);
+  if (ctSummary.segments.length > 0) {
+    recs.push({
+      id: `countertop-${room.id}`,
+      severity: ctSummary.heightStatus === 'optimal_36' ? 'info' : 'recommended',
+      kind: 'countertop_height',
+      title: `Countertops: ${ctSummary.totalAreaSqFt} sq ft · ${roundMm(ctSummary.finishedCounterHeightMm / 25.4, 1)}" finished height`,
+      reason: ctSummary.heightLabel,
+      recommendation:
+        ctSummary.heightStatus === 'optimal_36'
+          ? 'Right in the NKBA 36" sweet spot (base box + countertop slab).'
+          : 'Adjust countertop thickness or base cabinet height in Room & Countertops to hit 36" finished height.',
+    });
+  }
+
+  // Crown Molding & Upper-to-Ceiling Gap Summary
   if (totalCrownMm > 0 && maxUpperTopY > 0) {
     const ceilingGapMm = roundMm(room.ceilingHeightMm - maxUpperTopY);
     const crownFeet = Math.ceil((totalCrownMm * 1.15) / MM_PER_FOOT);
     if (ceilingGapMm >= 40 && ceilingGapMm <= 180) {
       recs.push({
         id: `crown-${room.id}`,
-        severity: 'recommended',
+        severity: 'info',
         kind: 'crown_molding',
-        title: `Crown Molding + Nailer Riser (${ceilingGapMm}mm ceiling gap · ~${crownFeet} lin. ft)`,
-        reason: `Wall uppers top out at ${maxUpperTopY}mm under your ${room.ceilingHeightMm}mm ceiling, leaving a ${ceilingGapMm}mm (${roundMm(ceilingGapMm / 25.4, 1)}") gap.`,
-        recommendation: `Install a 3/4" plywood nailer cleat on top of wall cabinets and bridge to the ceiling with flat cove/shaker crown molding (~${crownFeet} ft incl. 15% miter waste).`,
+        title: `Crown Molding (${formatDimension(ceilingGapMm, u, 1)} to ceiling · ~${crownFeet} lin. ft)`,
+        reason: `Wall uppers top out ${formatDimension(ceilingGapMm, u, 1)} below your ${formatDimension(room.ceilingHeightMm, u, 0)} ceiling.`,
+        recommendation: `Install crown starter riser + crown molding (~${crownFeet} ft incl. 15% miter waste).`,
         estimatedLinearMm: roundMm(totalCrownMm * 1.15),
       });
     } else if (ceilingGapMm > 180) {
@@ -332,59 +498,41 @@ export function analyzeRoomTrimAndEnds(
         id: `crown-tall-${room.id}`,
         severity: 'info',
         kind: 'crown_molding',
-        title: `Large Gap Above Uppers (${ceilingGapMm}mm / ${roundMm(ceilingGapMm / 25.4, 1)}" to ceiling)`,
-        reason: `Standard 36" uppers leave ${roundMm(ceilingGapMm / 25.4, 1)}" open above cabinets in a ${roundMm(room.ceilingHeightMm / 25.4, 0)}" ceiling room.`,
-        recommendation: `Either leave clean open-top with simple 2"–3" Shaker crown (~${crownFeet} lin. ft), add a stacked frieze riser, or step wall cabinets up to 42" (1056mm) tall.`,
+        title: `${formatDimension(ceilingGapMm, u, 0)} open gap above uppers`,
+        reason: `Your uppers sit ${formatDimension(ceilingGapMm, u, 0)} below your ${formatDimension(room.ceilingHeightMm, u, 0)} ceiling.`,
+        recommendation: `Open Room & Ceiling Studio to stack transom uppers or run taller uppers cleanly to the ceiling (~${crownFeet} ft crown).`,
         estimatedLinearMm: roundMm(totalCrownMm * 1.15),
       });
     }
   }
 
-  // 4. Under-Cabinet Light Rail Molding (ONLY if explicitly enabled — recessed LED grooves don't need a hanging rail!)
+  // Under-Cabinet Light Rail (ONLY when explicitly enabled)
   if (totalUpperLightRailMm > 0 && specs.showUnderCabLightRail) {
     const lrFeet = Math.ceil((totalUpperLightRailMm * 1.15) / MM_PER_FOOT);
     recs.push({
       id: `light-rail-${room.id}`,
       severity: 'info',
       kind: 'light_rail',
-      title: `Under-Cabinet Light Rail Molding (~${lrFeet} lin. ft)`,
-      reason:
-        'Under-cabinet light rail is enabled in Room / Trim settings to add a traditional bottom molding profile.',
-      recommendation: `Rip a 28mm (1-1/8") matching hardwood light rail strip (~${lrFeet} ft incl. returns & 15% waste).`,
+      title: `Under-Cabinet Light Rail (~${lrFeet} lin. ft)`,
+      reason: 'Under-cabinet light rail molding is enabled in Room / Trim settings.',
+      recommendation: `Rip a 28mm (1-1/8") matching hardwood light rail strip (~${lrFeet} ft incl. 15% waste).`,
       estimatedLinearMm: roundMm(totalUpperLightRailMm * 1.15),
     });
   }
 
-  // 5. Continuous 1/4" Toe-Kick Skin + Mitered End Returns
+  // Continuous 1/4" Toe-Kick Skin
   if (totalToeKickSkinMm > 0) {
     const tkFeet = Math.ceil((totalToeKickSkinMm * 1.15) / MM_PER_FOOT);
     recs.push({
       id: `toekick-skin-${room.id}`,
       severity: 'info',
       kind: 'toe_kick_skin',
-      title: `Continuous ${specs.toeKickHeight}mm Finished Toe-Kick Skin (~${tkFeet} lin. ft)`,
-      reason:
-        'Hides separate ladder-base seams and out-of-level floor scribed shims across base & island runs.',
-      recommendation: `Cut continuous 1/4" matching toe-kick strips (${specs.toeKickHeight}mm tall, ~${tkFeet} ft total)${
-        exposedBaseEndsCount > 0
-          ? ` with 45° mitered returns at ${exposedBaseEndsCount} exposed base/island end(s).`
-          : '.'
+      title: `Continuous Toe-Kick Skin (~${tkFeet} lin. ft)`,
+      reason: 'Covers ladder-base seams and floor-scribing shims across base & island runs.',
+      recommendation: `Cut continuous 1/4" toe-kick strips (${formatDimension(specs.toeKickHeight, u, 0)} tall, ~${tkFeet} ft)${
+        exposedBaseEndsCount > 0 ? ` with 45° mitered returns at ${exposedBaseEndsCount} exposed end(s).` : '.'
       }`,
       estimatedLinearMm: roundMm(totalToeKickSkinMm * 1.15),
-    });
-  }
-
-  // 6. Faux-Inset Hinge & Divider Stile Guidance (when Faux-Inset Mode is ON)
-  if (specs.fauxInsetMode) {
-    const pullForward = roundMm(specs.shakerThickness + (specs.doorBumperGap ?? 2));
-    recs.push({
-      id: `faux-inset-guide-${room.id}`,
-      severity: 'info',
-      kind: 'exposed_end_panel',
-      title: `Flush Inset End & Stile Trim Active (+${pullForward}mm Depth)`,
-      reason:
-        'Wall scribe fillers, optional 3/4" vertical divider stiles, and exposed end panels pull forward flush with your closed doors for a crisp custom inset look on 32mm frameless boxes (with zero fake bars around doors).',
-      recommendation: `Hold a uniform ${specs.revealGap}mm reveal between hinged door edges and flush vertical stiles/end panels (use Blum 110° Thick-Door or 155° Zero-Protrusion hinges on pull-out/tall boxes).`,
     });
   }
 

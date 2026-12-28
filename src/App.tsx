@@ -135,6 +135,10 @@ export function App() {
       ...DEFAULT_SHOP_SPECS.pricing,
       ...(settings?.shopSpecs?.pricing ?? {}),
     },
+    countertop: {
+      ...DEFAULT_SHOP_SPECS.countertop,
+      ...(settings?.shopSpecs?.countertop ?? {}),
+    },
   };
   const theme = settings?.theme ?? 'light';
   const gistToken = settings?.githubGistToken ?? '';

@@ -236,6 +236,32 @@ export interface Cabinet {
   notes?: string;
 }
 
+export type IslandPanelStyle =
+  | 'none'
+  | 'shaker_wainscot'
+  | 'vertical_v_groove'
+  | 'recessed_slat'
+  | 'flat_veneer';
+
+export interface IslandDesignConfig {
+  /** Decorative paneling wrapping the seating back & exposed ends of the island */
+  panelStyle: IslandPanelStyle;
+  /** Countertop overhang on the seating/back side of the island (mm, default 305mm / 12") */
+  seatingOverhangMm: number;
+  /** Optional mitered stone waterfall end on left/right island ends */
+  waterfallLeft?: boolean;
+  waterfallRight?: boolean;
+  /** Flush decorative end posts supporting the seating overhang */
+  endSupportColumns?: boolean;
+}
+
+export type RoomLayoutPreset =
+  | 'single_wall'
+  | 'l_shape_right'
+  | 'l_shape_left'
+  | 'u_shape'
+  | 'galley';
+
 export interface RoomWall {
   id: string;
   name: string;
@@ -245,6 +271,8 @@ export interface RoomWall {
   islandAisleMm?: number;
   /** Architectural windows mounted on this wall (checked for collisions against uppers & shelves) */
   windows?: RoomWindow[];
+  /** Island-only decorative wrap, seating overhang & waterfall styling */
+  islandDesign?: IslandDesignConfig;
 }
 
 export interface Room {
@@ -252,6 +280,8 @@ export interface Room {
   projectId: string;
   name: string;
   ceilingHeightMm: number;
+  /** Architectural room wall layout preset (joins perimeter walls flush at 90° with zero corner gaps!) */
+  layoutPreset?: RoomLayoutPreset;
   walls: RoomWall[];
   notes?: string;
   updatedAt: number;

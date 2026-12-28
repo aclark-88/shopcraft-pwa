@@ -58,10 +58,21 @@ export function buildSeedData(): {
       projectId: SEED_PROJECT_ID,
       name: 'Lakehouse Kitchen',
       ceilingHeightMm: 2743,
+      layoutPreset: 'l_shape_right',
       walls: [
         { id: 'wall-north', name: 'Range & Cooktop Wall', lengthMm: 4200, hasLedgestoneBacksplash: true },
         { id: 'wall-east', name: 'Coffee & Tall Appliance Wall', lengthMm: 2600, hasLedgestoneBacksplash: true },
-        { id: 'wall-island', name: 'Center Island Run', lengthMm: 2700, hasLedgestoneBacksplash: false },
+        {
+          id: 'wall-island',
+          name: 'Center Island Run',
+          lengthMm: 2700,
+          hasLedgestoneBacksplash: false,
+          islandDesign: {
+            panelStyle: 'vertical_v_groove',
+            seatingOverhangMm: 305,
+            endSupportColumns: true,
+          },
+        },
       ],
       notes: 'Natural stone ledgestone backsplash on perimeter walls (allow 20mm scribe clearance).',
       updatedAt: now,
@@ -174,7 +185,7 @@ export function buildSeedData(): {
       width: 660,
       height: 2148, // 100mm toe kick + 2048mm (64 x 32mm) box
       depth: 610,
-      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      position: { x: 686, y: 0, z: 0, rotationY: 0 },
       wallId: 'wall-east',
       doorConfig: { count: 2, swing: 'pair' },
       drawerStack: [

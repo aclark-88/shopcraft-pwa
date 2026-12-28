@@ -277,6 +277,38 @@ export interface OptimizeWallOptions {
   balanceEndFillers?: boolean;
   /** Maximum end filler width before leaving open counter/wall space (default 90mm) */
   maxEndFillerMm?: number;
+  /** Inside-corner dead-zone reserve at X=0 for L/U-shape return walls (default 0; e.g. 686mm base / 380mm upper) */
+  startCornerBaseReserveMm?: number;
+  startCornerUpperReserveMm?: number;
+}
+
+/**
+ * Computes inside-corner clearance reserves for a wall in a joined 90° L-shape or U-shape room.
+ * - Base L-corner needs intersecting 610mm base depth + 76mm (3") corner filler so 90° drawers/handles clear!
+ * - Upper L-corner needs intersecting 330mm upper depth + 50mm (2") corner clearance.
+ */
+export function getWallInsideCornerReserves(
+  room: Room | undefined,
+  wall: RoomWall,
+): { startBaseMm: number; startUpperMm: number; endBaseMm: number; endUpperMm: number } {
+  if (!room) return { startBaseMm: 0, startUpperMm: 0, endBaseMm: 0, endUpperMm: 0 };
+  const isIsland = wall.name.toLowerCase().includes('island');
+  if (isIsland) return { startBaseMm: 0, startUpperMm: 0, endBaseMm: 0, endUpperMm: 0 };
+  const layout = room.layoutPreset;
+  if (layout === 'single_wall' || layout === 'galley') {
+    return { startBaseMm: 0, startUpperMm: 0, endBaseMm: 0, endUpperMm: 0 };
+  }
+  const perimeter = room.walls.filter((w) => !w.name.toLowerCase().includes('island'));
+  const idx = perimeter.findIndex((w) => w.id === wall.id);
+  // Wall 1 (Right/East return) meets Back Wall at X=0!
+  if (idx === 1 && layout !== 'l_shape_left') {
+    return { startBaseMm: 686, startUpperMm: 380, endBaseMm: 0, endUpperMm: 0 };
+  }
+  // Wall 1 in L-Shape Left OR Wall 2 in U-Shape meets Back Wall at X=wall.lengthMm!
+  if ((idx === 1 && layout === 'l_shape_left') || idx === 2) {
+    return { startBaseMm: 0, startUpperMm: 0, endBaseMm: 686, endUpperMm: 380 };
+  }
+  return { startBaseMm: 0, startUpperMm: 0, endBaseMm: 0, endUpperMm: 0 };
 }
 
 /**
@@ -300,6 +332,8 @@ export function optimizeWallRun(
   const minScribe = options.minWallScribeMm ?? 38;
   const maxEndFiller = options.maxEndFillerMm ?? 90;
   const balanceEndFillers = options.balanceEndFillers ?? true;
+  const startCornerBase = options.startCornerBaseReserveMm ?? 0;
+  const startCornerUpper = options.startCornerUpperReserveMm ?? 0;
   const ledgestoneExtra = wall.hasLedgestoneBacksplash ? specs.backsplashAllowance : 0;
   const notes: string[] = [];
 
@@ -311,28 +345,40 @@ export function optimizeWallRun(
     .filter((c) => isElevatedWallUnit(c))
     .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
 
-  // 1. Pack Floor & Tall Cabinets flush left-to-right
+  // 1. Pack Floor & Tall Cabinets flush left-to-right (respecting real 90° inside-corner clearance!)
   const updatedFloor: Cabinet[] = floorCabs.map((c) => ({ ...c }));
 
-  // Ensure first floor cabinet has at least minScribe filler if against a wall (not an island)
+  // Ensure first floor cabinet has at least minScribe filler if against a wall (not an island, and not starting after an inside corner reserve)
   const isIsland = wall.name.toLowerCase().includes('island');
   if (!isIsland && updatedFloor.length > 0) {
     const first = updatedFloor[0];
     if (first.type !== 'undercounter_appliance_opening') {
-      const targetLeft = Math.max(first.leftFillerWidth ?? 0, minScribe);
-      first.leftFillerWidth = targetLeft;
-      first.leftEndTreatment = 'raw'; // Never keep a buried end panel under a wall scribe!
-      first.againstWallSide = 'left';
+      if (startCornerBase > 0) {
+        // Inside 90° corner gets a 76mm (3") corner filler on the left edge so perpendicular drawers clear!
+        first.leftFillerWidth = Math.max(first.leftFillerWidth ?? 0, 76);
+        first.leftEndTreatment = 'raw';
+        notes.push(
+          `Reserved 90° inside corner + 3" corner clearance on ${first.name} (${first.label}).`,
+        );
+      } else {
+        const targetLeft = Math.max(first.leftFillerWidth ?? 0, minScribe);
+        if ((first.leftFillerWidth ?? 0) < targetLeft) {
+          notes.push(`Added ${targetLeft}mm left wall scribe on ${first.name} (${first.label}).`);
+        }
+        first.leftFillerWidth = targetLeft;
+        first.leftEndTreatment = 'raw';
+        first.againstWallSide = 'left';
+      }
     }
   }
 
-  let floorCursor = 0;
+  let floorCursor = startCornerBase > 0 ? Math.max(0, startCornerBase - 76) : 0;
   for (const cab of updatedFloor) {
     cab.position = { ...cab.position, x: roundMm(floorCursor), y: 0 };
     floorCursor = roundMm(floorCursor + getCabinetTotalWidthMm(cab));
   }
 
-  // Optionally balance remaining small wall gap (<= 2 * maxEndFiller) across left & right scribe fillers
+  // Optionally balance remaining small wall gap (<= 2 * maxEndFiller) across right scribe filler
   const remainingFloor = roundMm(wall.lengthMm - floorCursor);
   if (
     !isIsland &&
@@ -345,12 +391,12 @@ export function optimizeWallRun(
     if (last.type !== 'undercounter_appliance_opening') {
       const addRight = Math.min(maxEndFiller, remainingFloor);
       last.rightFillerWidth = roundMm((last.rightFillerWidth ?? 0) + addRight);
-      last.rightEndTreatment = 'raw'; // Wall scribe replaces any end panel against drywall
+      last.rightEndTreatment = 'raw';
       last.againstWallSide =
         updatedFloor.length === 1 ? 'both' : 'right';
       floorCursor = roundMm(floorCursor + addRight);
       notes.push(
-        `Added ${addRight}mm right scribe filler on ${last.label} for tight wall-to-wall fit.`,
+        `Added ${addRight}mm right wall scribe on ${last.name} (${last.label}) for tight wall-to-wall fit.`,
       );
     }
   } else if (remainingFloor < 0) {
@@ -368,7 +414,7 @@ export function optimizeWallRun(
   ].sort((a, b) => a.minX - b.minX);
 
   const updatedUppers: Cabinet[] = [];
-  let upperCursor = 0;
+  let upperCursor = startCornerUpper > 0 ? Math.max(0, startCornerUpper - 50) : 0;
 
   for (let i = 0; i < upperCabs.length; i++) {
     const cab = { ...upperCabs[i] };
@@ -376,19 +422,22 @@ export function optimizeWallRun(
       cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
 
     // Account for ledgestone backsplash scribe on first wall cabinet if wall has stone backsplash
-    if (i === 0 && !isIsland) {
-      const neededLeft = Math.max(
-        cab.leftFillerWidth ?? 0,
-        ledgestoneExtra > 0 ? Math.max(minScribe, ledgestoneExtra) : minScribe,
-      );
+    if (i === 0 && !isIsland && cab.type === 'wall') {
+      const neededLeft =
+        startCornerUpper > 0
+          ? Math.max(cab.leftFillerWidth ?? 0, 50)
+          : Math.max(
+              cab.leftFillerWidth ?? 0,
+              ledgestoneExtra > 0 ? Math.max(minScribe, ledgestoneExtra) : minScribe,
+            );
       cab.leftFillerWidth = neededLeft;
-      cab.leftEndTreatment = 'raw'; // Never put a decorative end panel against the wall!
+      cab.leftEndTreatment = 'raw';
       cab.adjacentToBacksplash = Boolean(wall.hasLedgestoneBacksplash);
     }
 
     const totalW = getCabinetTotalWidthMm(cab);
 
-    // Advance upperCursor past any tall cabinet that overlaps [upperCursor, upperCursor + totalW]
+    // Advance upperCursor past any tall cabinet or window that overlaps [upperCursor, upperCursor + totalW]
     let placedX = upperCursor;
     let shifted = true;
     while (shifted) {
@@ -402,7 +451,7 @@ export function optimizeWallRun(
           placedX = roundMm(blocker.maxX);
           shifted = true;
           notes.push(
-            `Shifted upper ${cab.label} past tall cabinet ${blocker.label} to prevent 3D collision.`,
+            `Moved ${cab.name} (${cab.label}) clear of ${blocker.label} to prevent 3D overlap.`,
           );
         }
       }

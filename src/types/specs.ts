@@ -15,6 +15,108 @@ export type CrownMoldingStyle =
   | 'modern_cove'
   | 'traditional_stepped';
 
+export type CountertopMaterial =
+  | 'white_quartz'
+  | 'calacatta_marble'
+  | 'soapstone'
+  | 'butcher_block_oak'
+  | 'butcher_block_walnut';
+
+export interface CountertopSpec {
+  enabled: boolean;
+  material: CountertopMaterial;
+  /** Slab thickness (default 38mm / 1.5" or 30mm / 3cm quartz — factors into 36" finished counter height!) */
+  thicknessMm: number;
+  /** Front lip overhang past carcass front (default 38mm / 1.5" = ~17mm past closed Shaker doors) */
+  frontOverhangMm: number;
+  /** Side overhang past open exposed base ends (default 25mm / 1") */
+  sideOverhangMm: number;
+  /** Optional 4" (102mm) matching stone splash curb along back walls */
+  includeBackSplashCurb: boolean;
+}
+
+export const COUNTERTOP_MATERIAL_OPTIONS: {
+  id: CountertopMaterial;
+  label: string;
+  hex: string;
+  veinHex: string;
+  roughness: number;
+}[] = [
+  {
+    id: 'white_quartz',
+    label: 'Warm White Quartz',
+    hex: '#f5f4f0',
+    veinHex: '#dedbd2',
+    roughness: 0.28,
+  },
+  {
+    id: 'calacatta_marble',
+    label: 'Calacatta Honed Quartz',
+    hex: '#f7f6f3',
+    veinHex: '#c8c4bc',
+    roughness: 0.34,
+  },
+  {
+    id: 'soapstone',
+    label: 'Charcoal Soapstone',
+    hex: '#36393e',
+    veinHex: '#5a6069',
+    roughness: 0.52,
+  },
+  {
+    id: 'butcher_block_oak',
+    label: 'White Oak Butcher Block',
+    hex: '#cfa875',
+    veinHex: '#a37b4b',
+    roughness: 0.62,
+  },
+  {
+    id: 'butcher_block_walnut',
+    label: 'Walnut Butcher Block',
+    hex: '#6d4c34',
+    veinHex: '#4a311f',
+    roughness: 0.58,
+  },
+];
+
+export const ISLAND_PANEL_STYLE_OPTIONS: {
+  id: 'none' | 'shaker_wainscot' | 'vertical_v_groove' | 'recessed_slat' | 'flat_veneer';
+  label: string;
+  shortLabel: string;
+  detail: string;
+}[] = [
+  {
+    id: 'shaker_wainscot',
+    label: 'Shaker Wainscot Paneling',
+    shortLabel: 'Shaker Wainscot',
+    detail: 'Continuous balanced 5-piece Shaker panels across the island back & exposed ends',
+  },
+  {
+    id: 'vertical_v_groove',
+    label: 'Beaded / V-Groove Paneling',
+    shortLabel: 'Beaded / V-Groove',
+    detail: 'Classic lakehouse vertical V-groove beadboard wrap around the island seating side & ends',
+  },
+  {
+    id: 'recessed_slat',
+    label: 'Modern Fluted / Wood Slats',
+    shortLabel: 'Wood Slats',
+    detail: 'Architectural vertical slat accent paneling across the island seating back',
+  },
+  {
+    id: 'flat_veneer',
+    label: 'Seamless Flat Veneer Panel',
+    shortLabel: 'Flat Veneer',
+    detail: 'Clean grain-matched continuous plywood/veneer wrap',
+  },
+  {
+    id: 'none',
+    label: 'No Island Wrap',
+    shortLabel: 'None',
+    detail: 'Use individual cabinet backs/ends only',
+  },
+];
+
 export const CROWN_MOLDING_OPTIONS: {
   id: CrownMoldingStyle;
   label: string;
@@ -365,6 +467,9 @@ export interface ShopSpecs {
   /** Optional subtle under-cabinet light rail valance (only when explicitly desired; off by default) */
   showUnderCabLightRail: boolean;
 
+  // --- Architectural Countertops (36" Finished Height System) ---
+  countertop: CountertopSpec;
+
   // --- Blum Undermount Slide Engine ---
   /** Active Blum slide series */
   blumSlideSeries: BlumSlideSeries;
@@ -590,6 +695,16 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   crownMoldingStyle: 'shaker_fascia',
   crownMoldingHeightMm: 76,
   showUnderCabLightRail: false,
+
+  // Architectural countertop defaults (868mm base + 38mm/1.5" slab = 906mm / ~35.7"–36" NKBA standard)
+  countertop: {
+    enabled: true,
+    material: 'calacatta_marble',
+    thicknessMm: 38,
+    frontOverhangMm: 38,
+    sideOverhangMm: 25,
+    includeBackSplashCurb: false,
+  },
 
   // Blum slides
   blumSlideSeries: 'tandem_563h',

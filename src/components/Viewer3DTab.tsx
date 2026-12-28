@@ -16,7 +16,9 @@ import {
   AlertTriangle,
   BookOpen,
   Camera,
+  Check,
   Copy,
+  Eye,
   FlipHorizontal2,
   Focus,
   Grid2x2,
@@ -45,6 +47,7 @@ import { useRoomUndoRedo } from '../hooks/useRoomUndoRedo';
 import type {
   Cabinet,
   Room,
+  RoomLayoutPreset,
   RoomWall,
   RoomWindow,
   UnderCabinetLedMode,
@@ -68,20 +71,36 @@ import {
   DEFAULT_WALL_CABINET_ELEVATION_MM,
   detectWallCollisions,
   findNearestValidX,
+  getCabinetLocalBox,
   getCabinetTotalWidthMm,
   getNormalizedRotationDeg,
+  getWallInsideCornerReserves,
   isElevatedWallUnit,
   optimizeWallRun,
 } from '../engine/layoutEngine';
-import { analyzeRoomTrimAndEnds } from '../engine/trimAdvisor';
+import {
+  computeRoomCountertops,
+  getIslandWrapBounds,
+} from '../engine/countertopEngine';
+import {
+  analyzeRoomTrimAndEnds,
+  type TrimRecommendation,
+} from '../engine/trimAdvisor';
 import { validateRoomBuild } from '../engine/validator';
 import { formatDimension, roundMm } from '../utils/units';
 import { ApplianceModal } from './ApplianceModal';
 import { ArchAndLightingModal, type ArchModalTab } from './ArchAndLightingModal';
 import { Cabinet3DModel, type SelectedPartInfo } from './Cabinet3DModel';
 import { CabinetLibraryModal } from './CabinetLibraryModal';
+import {
+  CountertopSegment3D,
+  IslandDecorativeWrap3D,
+} from './CountertopAndIslandWrap3D';
 import { Elevations2DView } from './Elevations2DView';
-import { RoomDimensionsModal } from './RoomDimensionsModal';
+import {
+  RoomDimensionsModal,
+  type RoomStudioTab,
+} from './RoomDimensionsModal';
 import { StudioRightInspector } from './StudioRightInspector';
 import { Window3DModel } from './Window3DModel';
 
@@ -364,6 +383,8 @@ export function Viewer3DTab({
   const [archModalOpen, setArchModalOpen] = useState(false);
   const [archModalTab, setArchModalTab] = useState<ArchModalTab>('windows');
   const [roomDimsOpen, setRoomDimsOpen] = useState(false);
+  const [roomStudioTab, setRoomStudioTab] = useState<RoomStudioTab>('walls');
+  const [previewedRec, setPreviewedRec] = useState<TrimRecommendation | null>(null);
   const [stylePopoverOpen, setStylePopoverOpen] = useState(false);
   const [canvasKey, setCanvasKey] = useState(0);
   const [contextLost, setContextLost] = useState(false);
@@ -406,6 +427,7 @@ export function Viewer3DTab({
     setActiveWallScope('all');
     setSelectedPart(null);
     setSelectedWindowRef(null);
+    setPreviewedRec(null);
     setIsolated(false);
   }, [room?.id]);
 
@@ -441,6 +463,16 @@ export function Viewer3DTab({
     () => analyzeRoomTrimAndEnds(room, cabinets, specs),
     [room, cabinets, specs],
   );
+  const countertopSummary = useMemo(
+    () => computeRoomCountertops(room, cabinets, specs),
+    [room, cabinets, specs],
+  );
+
+  useEffect(() => {
+    if (previewedRec && !trimRecommendations.some((r) => r.id === previewedRec.id)) {
+      setPreviewedRec(null);
+    }
+  }, [previewedRec, trimRecommendations]);
   const roomValidationIssues = useMemo(
     () => (room ? validateRoomBuild(room, builds, specs) : []),
     [room, builds, specs],
@@ -511,7 +543,15 @@ export function Viewer3DTab({
 
     const placements: WallPlacement3D[] = [];
     const backWallZ = islandWalls.length > 0 || perimeterWalls.length > 1 ? -1150 : -350;
+    const layout: RoomLayoutPreset =
+      room?.layoutPreset ??
+      (perimeterWalls.length >= 3
+        ? 'u_shape'
+        : perimeterWalls.length === 2
+          ? 'l_shape_right'
+          : 'single_wall');
 
+    // Join perimeter walls dead-flush at 90° architectural corners (ZERO unrealistic open corner gaps!)
     perimeterWalls.forEach((wall, idx) => {
       if (idx === 0) {
         placements.push({
@@ -523,20 +563,44 @@ export function Viewer3DTab({
           isIsland: false,
         });
       } else if (idx === 1) {
-        placements.push({
-          wall,
-          trackLengthMm: wall.lengthMm,
-          originXMm: primaryLen / 2,
-          originZMm: backWallZ + 680,
-          rotationY: -Math.PI / 2,
-          isIsland: false,
-        });
+        if (layout === 'l_shape_left') {
+          // Left 90° return wall meets primary wall flush at (-primaryLen/2, backWallZ)
+          placements.push({
+            wall,
+            trackLengthMm: wall.lengthMm,
+            originXMm: -primaryLen / 2,
+            originZMm: backWallZ + wall.lengthMm,
+            rotationY: Math.PI / 2,
+            isIsland: false,
+          });
+        } else if (layout === 'galley') {
+          // Parallel opposite galley wall (610mm base + 1219mm 48" walkway + 610mm opposite base)
+          placements.push({
+            wall,
+            trackLengthMm: wall.lengthMm,
+            originXMm: wall.lengthMm / 2,
+            originZMm: backWallZ + 1220 + 1219,
+            rotationY: Math.PI,
+            isIsland: false,
+          });
+        } else {
+          // Right 90° return wall meets primary wall dead-flush at (+primaryLen/2, backWallZ)
+          placements.push({
+            wall,
+            trackLengthMm: wall.lengthMm,
+            originXMm: primaryLen / 2,
+            originZMm: backWallZ,
+            rotationY: -Math.PI / 2,
+            isIsland: false,
+          });
+        }
       } else if (idx === 2) {
+        // U-Shape left 90° return wall meets primary wall dead-flush at (-primaryLen/2, backWallZ)
         placements.push({
           wall,
           trackLengthMm: wall.lengthMm,
           originXMm: -primaryLen / 2,
-          originZMm: backWallZ + 680 + wall.lengthMm,
+          originZMm: backWallZ + wall.lengthMm,
           rotationY: Math.PI / 2,
           isIsland: false,
         });
@@ -569,7 +633,7 @@ export function Viewer3DTab({
     });
 
     return placements;
-  }, [walls, activeWallScope]);
+  }, [walls, activeWallScope, room?.layoutPreset]);
 
   const getWallTrackLengthMm = useCallback(
     (wall: RoomWall) => {
@@ -1005,9 +1069,16 @@ export function Viewer3DTab({
     const sameTierPeers = peers.filter(
       (p) => isElevatedWallUnit(p) === isElevatedWallUnit(current),
     );
-    const preferredStart = sameTierPeers.reduce(
-      (maxX, p) => Math.max(maxX, roundMm((p.position?.x ?? 0) + getCabinetTotalWidthMm(p))),
-      0,
+    const reserves = getWallInsideCornerReserves(room, targetWall);
+    const cornerStart = isElevatedWallUnit(current)
+      ? reserves.startUpperMm
+      : reserves.startBaseMm;
+    const preferredStart = Math.max(
+      cornerStart,
+      sameTierPeers.reduce(
+        (maxX, p) => Math.max(maxX, roundMm((p.position?.x ?? 0) + getCabinetTotalWidthMm(p))),
+        0,
+      ),
     );
 
     const candidate: Cabinet = { ...current, wallId: targetWallId };
@@ -1028,7 +1099,11 @@ export function Viewer3DTab({
         targetWall,
         [...peers, candidate],
         specs,
-        { balanceEndFillers: false },
+        {
+          balanceEndFillers: false,
+          startCornerBaseReserveMm: reserves.startBaseMm,
+          startCornerUpperReserveMm: reserves.startUpperMm,
+        },
       );
       const placed = opt.updatedCabinets.find((c) => c.id === current.id);
       if (placed) placedX = placed.position.x;
@@ -1039,7 +1114,7 @@ export function Viewer3DTab({
       position: { ...candidate.position, x: placedX },
     });
     showToast(
-      `Moved ${current.label} to ${targetWall.name} at ${formatDimension(placedX, specs.unit, 0)}.`,
+      `Moved ${current.name} to ${targetWall.name} at ${formatDimension(placedX, specs.unit, 0)}.`,
     );
   };
 
@@ -1052,18 +1127,21 @@ export function Viewer3DTab({
       return;
     }
     pushUndoSnapshot(`Optimize ${wallToOptimize.name}`);
+    const reserves = getWallInsideCornerReserves(room, wallToOptimize);
 
     const result = optimizeWallRun(wallToOptimize, onWall, specs, {
       minWallScribeMm: 38,
       balanceEndFillers: true,
       maxEndFillerMm: 90,
+      startCornerBaseReserveMm: reserves.startBaseMm,
+      startCornerUpperReserveMm: reserves.startUpperMm,
     });
 
     await db.cabinets.bulkPut(result.updatedCabinets);
     const summary =
       result.notes.length > 0
         ? result.notes[0]
-        : `Packed ${wallToOptimize.name} flush with scribe fillers (0 collisions).`;
+        : `Packed ${wallToOptimize.name} flush with scribe & corner fillers (0 collisions).`;
     showToast(summary);
   };
 
@@ -1074,32 +1152,42 @@ export function Viewer3DTab({
     for (const wall of walls) {
       if (!affectedWallIds.has(wall.id)) continue;
       const onWall = cabinets.filter((c) => (c.wallId ?? walls[0].id) === wall.id);
+      const reserves = getWallInsideCornerReserves(room, wall);
       const res = optimizeWallRun(wall, onWall, specs, {
         minWallScribeMm: 38,
         balanceEndFillers: true,
         maxEndFillerMm: 90,
+        startCornerBaseReserveMm: reserves.startBaseMm,
+        startCornerUpperReserveMm: reserves.startUpperMm,
       });
       updates.push(...res.updatedCabinets);
     }
     if (updates.length > 0) {
       await db.cabinets.bulkPut(updates);
       showToast(
-        `Resolved all 3D collisions & balanced scribe fillers across ${affectedWallIds.size} wall(s).`,
+        `Resolved all 3D collisions & balanced scribe/corner fillers across ${affectedWallIds.size} wall(s).`,
       );
     }
   };
 
   const handleAddFromLibrary = async (draftCab: Cabinet) => {
     if (!room?.id) return;
-    pushUndoSnapshot(`Add ${draftCab.label}`);
+    pushUndoSnapshot(`Add ${draftCab.name}`);
     const targetWall = walls.find((w) => w.id === draftCab.wallId) ?? walls[0];
     const peers = cabinets.filter((c) => (c.wallId ?? walls[0].id) === targetWall.id);
     const sameTier = peers.filter(
       (p) => isElevatedWallUnit(p) === isElevatedWallUnit(draftCab),
     );
-    const startX = sameTier.reduce(
-      (maxX, p) => Math.max(maxX, roundMm((p.position?.x ?? 0) + getCabinetTotalWidthMm(p))),
-      0,
+    const reserves = getWallInsideCornerReserves(room, targetWall);
+    const cornerStart = isElevatedWallUnit(draftCab)
+      ? reserves.startUpperMm
+      : reserves.startBaseMm;
+    const startX = Math.max(
+      cornerStart,
+      sameTier.reduce(
+        (maxX, p) => Math.max(maxX, roundMm((p.position?.x ?? 0) + getCabinetTotalWidthMm(p))),
+        0,
+      ),
     );
 
     const placedCheck = findNearestValidX(
@@ -1120,6 +1208,8 @@ export function Viewer3DTab({
     if (checkCol.length > 0) {
       const opt = optimizeWallRun(targetWall, [...peers, cabToSave], specs, {
         balanceEndFillers: false,
+        startCornerBaseReserveMm: reserves.startBaseMm,
+        startCornerUpperReserveMm: reserves.startUpperMm,
       });
       const safe = opt.updatedCabinets.find((c) => c.id === cabToSave.id);
       if (safe) cabToSave.position = safe.position;
@@ -1130,7 +1220,7 @@ export function Viewer3DTab({
     setSelectedPart(null);
     setInspectorTab('edit');
     setInspectorOpen(true);
-    showToast(`Added ${cabToSave.label} (${cabToSave.name}) to ${targetWall.name}.`);
+    showToast(`Added ${cabToSave.name} to ${targetWall.name}.`);
   };
 
   const handleDuplicateCabinet = async (cabToClone: Cabinet) => {
@@ -1153,10 +1243,11 @@ export function Viewer3DTab({
   ) => {
     const target = cabinets.find((c) => c.id === cabinetId);
     if (!target) return;
-    pushUndoSnapshot(`${actionLabel} on ${target.label}`);
+    pushUndoSnapshot(`${actionLabel} on ${target.name}`);
     await db.cabinets.put({ ...target, ...patch });
     setSelectedCabinetId(cabinetId);
-    showToast(`Applied "${actionLabel}" to ${target.label}.`);
+    setPreviewedRec(null);
+    showToast(`Applied "${actionLabel}" to ${target.name}.`);
   };
 
   const handleSaveWallWindows = async (wallId: string, nextWindows: RoomWindow[]) => {
@@ -1256,20 +1347,52 @@ export function Viewer3DTab({
     showToast(`Added recessed under-cabinet LED groove to ${updated.length} upper cabinet(s).`);
   };
 
-  const handleSaveRoomDimensions = async (
+  const handleSaveRoomStructure = async (
     ceilingHeightMm: number,
+    layoutPreset: RoomLayoutPreset,
     nextWalls: RoomWall[],
   ) => {
     if (!room) return;
-    pushUndoSnapshot('Update room dimensions & ceiling height');
+    pushUndoSnapshot('Update room walls, layout & island');
     await db.rooms.put({
       ...room,
       ceilingHeightMm,
+      layoutPreset,
       walls: nextWalls,
       updatedAt: Date.now(),
     });
+    if (
+      activeWallScope !== 'all' &&
+      !nextWalls.some((w) => w.id === activeWallScope)
+    ) {
+      setActiveWallScope('all');
+    }
     showToast(
-      `Saved room dimensions (Ceiling: ${formatDimension(ceilingHeightMm, specs.unit, 0)}).`,
+      `Saved room structure (${nextWalls.length} zone${nextWalls.length === 1 ? '' : 's'} · Ceiling ${formatDimension(ceilingHeightMm, specs.unit, 0)}).`,
+    );
+  };
+
+  const handleFlipAllIslandCabinets = async (targetDeg: 0 | 180) => {
+    const islandWall = walls.find((w) => w.name.toLowerCase().includes('island'));
+    if (!islandWall) return;
+    const islandCabs = cabinets.filter(
+      (c) => (c.wallId ?? walls[0].id) === islandWall.id && c.type !== 'floating_shelf',
+    );
+    if (islandCabs.length === 0) {
+      showToast('No island cabinets to rotate yet.');
+      return;
+    }
+    pushUndoSnapshot(`Flip all island cabinets to ${targetDeg}°`);
+    await db.cabinets.bulkPut(
+      islandCabs.map((c) => ({
+        ...c,
+        position: { ...c.position, rotationY: targetDeg },
+      })),
+    );
+    showToast(
+      targetDeg === 180
+        ? `Flipped ${islandCabs.length} island cabinet(s) to face the kitchen work aisle (decorative seating paneling on room side).`
+        : `Flipped ${islandCabs.length} island cabinet(s) to face the room side.`,
     );
   };
 
@@ -1512,8 +1635,11 @@ export function Viewer3DTab({
         <div className="flex shrink-0 items-center gap-1 lg:mt-auto lg:w-full lg:flex-col">
           <button
             type="button"
-            onClick={() => setRoomDimsOpen(true)}
-            title="Set Room Ceiling Height, Wall Lengths, Crown Molding & Run Cabinets to Ceiling"
+            onClick={() => {
+              setRoomStudioTab('walls');
+              setRoomDimsOpen(true);
+            }}
+            title="Structure Room Walls (L/U/Galley/Island), 36-inch Countertops, Island Paneling & Ceiling"
             className="flex min-h-11 min-w-14 flex-col items-center justify-center gap-0.5 rounded-lg border border-zinc-300 bg-white px-1.5 py-1 text-[9px] font-bold tracking-wider text-zinc-700 uppercase hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 lg:w-full"
           >
             <Ruler className="h-4 w-4" />
@@ -1623,8 +1749,16 @@ export function Viewer3DTab({
                     >
                       <div className="flex items-center gap-1.5">
                         {isCol && <AlertTriangle className="h-3 w-3 shrink-0 text-rose-500" />}
-                        <span className="font-mono font-bold">{b.cabinet.label}</span>
-                        <span className="truncate font-medium">{b.cabinet.name}</span>
+                        <span className="truncate font-bold">{b.cabinet.name}</span>
+                        <span
+                          className={`shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold ${
+                            active
+                              ? 'bg-white/15 text-white/90 dark:bg-zinc-900/15 dark:text-zinc-900'
+                              : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
+                          }`}
+                        >
+                          {b.cabinet.label}
+                        </span>
                       </div>
                       <div className={`truncate text-[10px] ${active ? 'opacity-70' : 'text-zinc-400'}`}>
                         {wallName} · {formatDimension(b.cabinet.width, specs.unit, 0)} ·{' '}
@@ -1752,18 +1886,24 @@ export function Viewer3DTab({
               )}
             </div>
 
-            {/* Right Top Utilities: Room Ceiling + Style/Crown + PNG + AI Render + Inspector Collapse */}
+            {/* Right Top Utilities: Room / Countertops + Style/Crown + PNG + AI Render + Inspector Collapse */}
             <div className="pointer-events-auto flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setRoomDimsOpen(true)}
-                title="Edit Room Ceiling Height, Wall Lengths, Crown Molding & Run to Ceiling"
-                className="flex min-h-8 items-center gap-1 rounded-md border border-zinc-300 bg-white/95 px-2.5 text-xs font-semibold text-zinc-800 shadow-2xs hover:border-zinc-900"
+                onClick={() => {
+                  setRoomStudioTab('walls');
+                  setRoomDimsOpen(true);
+                }}
+                title="Structure Room Walls (L/U/Galley), 36-inch Countertops, Island Wrap & Run to Ceiling"
+                className="flex min-h-8 items-center gap-1.5 rounded-md border border-zinc-300 bg-white/95 px-2.5 text-xs font-semibold text-zinc-800 shadow-2xs hover:border-zinc-900"
               >
                 <Ruler className="h-3.5 w-3.5 text-zinc-500" />
-                <span className="font-mono text-[11px]">
-                  {formatDimension(room?.ceilingHeightMm ?? 2743, specs.unit, 0)} Ceil
-                </span>
+                <span>Room &amp; Tops</span>
+                {specs.countertop?.enabled !== false && (
+                  <span className="hidden rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-900 sm:inline">
+                    {formatDimension(countertopSummary.finishedCounterHeightMm, specs.unit, 1)}
+                  </span>
+                )}
               </button>
 
               <div className="relative">
@@ -1938,6 +2078,7 @@ export function Viewer3DTab({
                           type="button"
                           onClick={() => {
                             setStylePopoverOpen(false);
+                            setRoomStudioTab('walls');
                             setRoomDimsOpen(true);
                           }}
                           className="text-[10px] font-bold text-zinc-600 underline hover:text-zinc-950 dark:text-zinc-400"
@@ -2065,6 +2206,74 @@ export function Viewer3DTab({
             </div>
           )}
 
+          {/* Live 3D Recommendation Preview Banner (Click any recommendation in Check Work to see it live!) */}
+          {!activeDrag && previewedRec && (
+            <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-sky-500 bg-sky-50/95 px-3 py-2 text-xs text-sky-950 shadow-md backdrop-blur-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <Eye className="h-4 w-4 shrink-0 text-sky-600" />
+                <div className="min-w-0">
+                  <div className="truncate font-bold">
+                    3D Preview: {previewedRec.title}
+                  </div>
+                  <div className="truncate text-[11px] text-sky-800">
+                    {previewedRec.preview3D?.changeSummary ?? previewedRec.recommendation}
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {previewedRec.cabinetId &&
+                  previewedRec.quickFixes &&
+                  previewedRec.quickFixes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleApplyTrimQuickFix(
+                          previewedRec.cabinetId!,
+                          previewedRec.quickFixes![0].patch,
+                          previewedRec.quickFixes![0].label,
+                        )
+                      }
+                      className="flex min-h-8 items-center gap-1 rounded bg-sky-600 px-3 text-[11px] font-bold text-white hover:bg-sky-700"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Apply: {previewedRec.quickFixes[0].label}
+                    </button>
+                  )}
+                {previewedRec.kind === 'island_panel_wrap' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoomStudioTab('island');
+                      setRoomDimsOpen(true);
+                    }}
+                    className="flex min-h-8 items-center gap-1 rounded bg-sky-600 px-3 text-[11px] font-bold text-white hover:bg-sky-700"
+                  >
+                    Open Island Designer
+                  </button>
+                )}
+                {previewedRec.kind === 'countertop_height' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoomStudioTab('countertops');
+                      setRoomDimsOpen(true);
+                    }}
+                    className="flex min-h-8 items-center gap-1 rounded bg-sky-600 px-3 text-[11px] font-bold text-white hover:bg-sky-700"
+                  >
+                    Adjust Countertop
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewedRec(null)}
+                  className="flex min-h-8 items-center justify-center rounded border border-sky-300 bg-white px-2 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Active 3D Collision Alert Banner */}
           {!activeDrag && allCollisions.length > 0 && (
             <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-400 bg-rose-50/95 px-3 py-2 text-xs text-rose-900 shadow-sm backdrop-blur-xs">
@@ -2107,7 +2316,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.position.rotationY ?? 0}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.backPanelTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${selectedWindowRef?.windowId ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.name}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.position.rotationY ?? 0}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.backPanelTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${room?.layoutPreset ?? ''}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${w.islandDesign?.panelStyle ?? ''}:${w.islandDesign?.seatingOverhangMm ?? ''}:${w.islandDesign?.waterfallLeft ?? ''}:${w.islandDesign?.waterfallRight ?? ''}:${w.islandDesign?.endSupportColumns ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${previewedRec?.id ?? 'noprev'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${selectedWindowRef?.windowId ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}-${specs.countertop?.enabled ?? true}-${specs.countertop?.material ?? ''}-${specs.countertop?.thicknessMm ?? 38}-${specs.countertop?.frontOverhangMm ?? 38}-${specs.countertop?.sideOverhangMm ?? 25}-${specs.countertop?.includeBackSplashCurb ?? false}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -2387,6 +2596,188 @@ export function Viewer3DTab({
                         />
                       );
                     })}
+
+                    {/* 3D Countertop Slabs (Continuous across base runs + 90° corner bridging + Island 12" Overhang) */}
+                    {!exploded &&
+                      countertopSummary.segments
+                        .filter((seg) => seg.wallId === wp.wall.id)
+                        .map((seg) => (
+                          <CountertopSegment3D
+                            key={seg.id}
+                            segment={seg}
+                            specs={specs}
+                            clayMode={clayMode}
+                          />
+                        ))}
+
+                    {/* 3D Decorative Island Back Paneling & Bar-Stool Overhang Support Columns */}
+                    {!exploded &&
+                      wp.isIsland &&
+                      wp.wall.islandDesign &&
+                      wp.wall.islandDesign.panelStyle !== 'none' &&
+                      (() => {
+                        const wrapBounds = getIslandWrapBounds(wp.wall, cabinets);
+                        if (!wrapBounds) return null;
+                        return (
+                          <IslandDecorativeWrap3D
+                            bounds={wrapBounds}
+                            design={wp.wall.islandDesign}
+                            specs={specs}
+                            clayMode={clayMode}
+                          />
+                        );
+                      })()}
+
+                    {/* Interactive Glowing 3D Preview Ghost for the Clicked Design Recommendation! */}
+                    {previewedRec?.preview3D &&
+                      previewedRec.preview3D.wallId === wp.wall.id &&
+                      (() => {
+                        const p = previewedRec.preview3D;
+                        if (p.visualKind === 'island_wrap') {
+                          const wb = getIslandWrapBounds(wp.wall, cabinets);
+                          if (!wb) return null;
+                          const panelZ =
+                            wb.seatingSideZ === 'positive' ? wb.depthMm + 24 : -24;
+                          return (
+                            <mesh
+                              position={[
+                                ((wb.minX + wb.maxX) / 2) * S,
+                                (wb.boxHeightMm / 2) * S,
+                                panelZ * S,
+                              ]}
+                            >
+                              <boxGeometry
+                                args={[
+                                  (wb.spanWidthMm + 20) * S,
+                                  wb.boxHeightMm * S,
+                                  36 * S,
+                                ]}
+                              />
+                              <meshStandardMaterial
+                                color="#0ea5e9"
+                                emissive="#0284c7"
+                                emissiveIntensity={0.45}
+                                transparent
+                                opacity={0.58}
+                              />
+                            </mesh>
+                          );
+                        }
+
+                        if (p.visualKind === 'corner_clearance') {
+                          const clearW = p.previewWidthMm ?? 686;
+                          return (
+                            <group>
+                              <mesh
+                                position={[(clearW / 2) * S, 434 * S, 305 * S]}
+                              >
+                                <boxGeometry args={[clearW * S, 868 * S, 610 * S]} />
+                                <meshStandardMaterial
+                                  color="#f59e0b"
+                                  emissive="#d97706"
+                                  emissiveIntensity={0.35}
+                                  transparent
+                                  opacity={0.35}
+                                />
+                              </mesh>
+                              {/* Proposed 3" (76mm) Inside-Corner Clearance Filler Strip */}
+                              <mesh
+                                position={[(clearW - 38) * S, 434 * S, 600 * S]}
+                              >
+                                <boxGeometry args={[76 * S, 868 * S, 24 * S]} />
+                                <meshStandardMaterial
+                                  color="#0ea5e9"
+                                  emissive="#0284c7"
+                                  emissiveIntensity={0.55}
+                                  transparent
+                                  opacity={0.78}
+                                />
+                              </mesh>
+                            </group>
+                          );
+                        }
+
+                        if (!p.cabinetId) return null;
+                        const targetCab = cabinets.find((c) => c.id === p.cabinetId);
+                        if (!targetCab) return null;
+                        const box = getCabinetLocalBox(targetCab);
+                        const boxH = Math.max(120, box.maxY - box.minY);
+                        const boxD = Math.max(120, box.maxZ - box.minZ);
+                        const centerY = (box.minY + box.maxY) / 2;
+                        const centerZ = (box.minZ + box.maxZ) / 2;
+                        const ghostW = Math.max(19, p.previewWidthMm ?? 38);
+                        const ghostColor =
+                          p.visualKind === 'remove_conflict'
+                            ? '#f43f5e'
+                            : p.visualKind === 'add_scribe_filler'
+                              ? '#10b981'
+                              : '#0ea5e9';
+                        const ghostEmissive =
+                          p.visualKind === 'remove_conflict'
+                            ? '#e11d48'
+                            : p.visualKind === 'add_scribe_filler'
+                              ? '#059669'
+                              : '#0284c7';
+
+                        const sideX =
+                          p.side === 'left'
+                            ? p.visualKind === 'remove_conflict'
+                              ? box.minX + ghostW / 2
+                              : box.minX - ghostW / 2
+                            : p.visualKind === 'remove_conflict'
+                              ? box.maxX - ghostW / 2
+                              : box.maxX + ghostW / 2;
+
+                        return (
+                          <group>
+                            {/* Subtle highlight shell around the affected cabinet */}
+                            <mesh
+                              position={[
+                                ((box.minX + box.maxX) / 2) * S,
+                                centerY * S,
+                                centerZ * S,
+                              ]}
+                            >
+                              <boxGeometry
+                                args={[
+                                  (box.maxX - box.minX + 16) * S,
+                                  (boxH + 16) * S,
+                                  (boxD + 20) * S,
+                                ]}
+                              />
+                              <meshStandardMaterial
+                                color={ghostColor}
+                                transparent
+                                opacity={0.14}
+                                wireframe
+                              />
+                            </mesh>
+                            {/* Crisp Glowing Proposed Trim / Filler / End Panel Ghost */}
+                            <mesh
+                              position={[
+                                sideX * S,
+                                centerY * S,
+                                (centerZ + 6) * S,
+                              ]}
+                            >
+                              <boxGeometry
+                                args={[
+                                  ghostW * S,
+                                  (boxH + 8) * S,
+                                  (boxD + 26) * S,
+                                ]}
+                              />
+                              <meshStandardMaterial
+                                color={ghostColor}
+                                emissive={ghostEmissive}
+                                emissiveIntensity={0.55}
+                                transparent
+                                opacity={0.72}
+                              />
+                            </mesh>
+                          </group>
+                        );
+                      })()}
                   </group>
                 );
               })
@@ -2484,10 +2875,10 @@ export function Viewer3DTab({
             </div>
           ) : activeBuild && !activeDrag ? (
             <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-zinc-300/90 bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-zinc-900 shadow-md backdrop-blur-md dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-100">
-              <span className="rounded-full bg-zinc-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white dark:bg-white dark:text-zinc-950">
+              <span className="max-w-40 truncate font-bold">{activeBuild.cabinet.name}</span>
+              <span className="hidden rounded-full bg-zinc-200 px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-600 sm:inline dark:bg-zinc-800 dark:text-zinc-300">
                 {activeBuild.cabinet.label}
               </span>
-              <span className="hidden max-w-32 truncate sm:inline">{activeBuild.cabinet.name}</span>
               <span className="h-3.5 w-px bg-zinc-300 dark:bg-zinc-700" />
               <button
                 type="button"
@@ -2677,6 +3068,7 @@ export function Viewer3DTab({
           activeCabinetWall={activeCabinetWall}
           activeWallMetric={activeWallMetric}
           trimRecommendations={trimRecommendations}
+          previewedRecId={previewedRec?.id ?? null}
           roomValidationIssues={roomValidationIssues}
           totalCheckCount={totalCheckCount}
           getWallTrackLengthMm={getWallTrackLengthMm}
@@ -2686,6 +3078,13 @@ export function Viewer3DTab({
             setSelectedWindowRef(null);
             setSelectedCabinetId(id);
             setSelectedPart(null);
+          }}
+          onPreviewRecommendation={(rec) => {
+            setPreviewedRec(rec);
+            if (rec?.cabinetId) {
+              setSelectedWindowRef(null);
+              setSelectedCabinetId(rec.cabinetId);
+            }
           }}
           onUpdateCabinet={updateSelectedCabinet}
           onUpdateWindow={handleUpdateWindow}
@@ -2698,7 +3097,10 @@ export function Viewer3DTab({
           onOptimizeWall={handleOptimizeWall}
           onApplyTrimQuickFix={handleApplyTrimQuickFix}
           onExtendToCeiling={handleExtendSingleToCeiling}
-          onOpenRoomDimensions={() => setRoomDimsOpen(true)}
+          onOpenRoomDimensions={(tab = 'walls') => {
+            setRoomStudioTab(tab);
+            setRoomDimsOpen(true);
+          }}
           onOpenLightingBlueprint={() => {
             setArchModalTab('lighting');
             setArchModalOpen(true);
@@ -2753,16 +3155,18 @@ export function Viewer3DTab({
         />
       )}
 
-      {/* Room Dimensions, Ceiling Height, Crown Molding & Run-to-Ceiling Studio */}
+      {/* Room Structure, 36" Countertops, Island Wrap & Run-to-Ceiling Studio */}
       {room && (
         <RoomDimensionsModal
           open={roomDimsOpen}
+          initialTab={roomStudioTab}
           onClose={() => setRoomDimsOpen(false)}
           room={room}
           cabinets={cabinets}
           specs={specs}
           onUpdateSpecs={onUpdateSpecs}
-          onSaveRoomDimensions={handleSaveRoomDimensions}
+          onSaveRoomStructure={handleSaveRoomStructure}
+          onFlipAllIslandCabinets={handleFlipAllIslandCabinets}
           onRunToCeiling={handleRunCabinetsToCeiling}
         />
       )}

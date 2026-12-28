@@ -5,10 +5,12 @@ import {
   ArrowUpToLine,
   CheckCircle2,
   Copy,
+  Eye,
   FlipHorizontal2,
   Grid2x2,
   RotateCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Wand2,
 } from 'lucide-react';
@@ -97,8 +99,10 @@ interface StudioRightInspectorProps {
     actionLabel: string,
   ) => Promise<void>;
   onExtendToCeiling: (cab: Cabinet) => Promise<void>;
-  onOpenRoomDimensions: () => void;
+  onOpenRoomDimensions: (tab?: 'walls' | 'countertops' | 'island') => void;
   onOpenLightingBlueprint: () => void;
+  previewedRecId?: string | null;
+  onPreviewRecommendation?: (rec: TrimRecommendation | null) => void;
 }
 
 export function StudioRightInspector({
@@ -130,6 +134,8 @@ export function StudioRightInspector({
   onExtendToCeiling,
   onOpenRoomDimensions,
   onOpenLightingBlueprint,
+  previewedRecId = null,
+  onPreviewRecommendation,
 }: StudioRightInspectorProps) {
   const cab = activeBuild?.cabinet;
   const perimeterWalls = walls.filter((w) => !w.name.toLowerCase().includes('island'));
@@ -182,11 +188,11 @@ export function StudioRightInspector({
           <>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white dark:bg-white dark:text-zinc-950">
-                  {cab.label}
-                </span>
                 <span className="truncate text-xs font-bold text-zinc-950 dark:text-white">
                   {cab.name}
+                </span>
+                <span className="shrink-0 rounded bg-zinc-200 px-1 py-0.5 font-mono text-[9px] font-bold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                  {cab.label}
                 </span>
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
@@ -491,21 +497,39 @@ export function StudioRightInspector({
         ) : inspectorTab === 'edit' ? (
           cab ? (
             <div className="space-y-3.5 text-xs">
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
-                  Assigned Wall
-                </label>
-                <select
-                  value={cab.wallId ?? walls[0].id}
-                  onChange={(e) => void onMoveToWall(e.target.value)}
-                  className="h-9 w-full rounded border border-zinc-300 bg-white px-2.5 text-xs font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white"
-                >
-                  {walls.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} ({formatDimension(w.lengthMm, specs.unit, 0)})
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                    Cabinet Name
+                  </label>
+                  <input
+                    type="text"
+                    value={cab.name}
+                    onChange={(e) =>
+                      void onUpdateCabinet(
+                        { name: e.target.value },
+                        { allowDirectX: true, undoLabel: `Rename ${cab.label}` },
+                      )
+                    }
+                    className="h-9 w-full rounded border border-zinc-300 bg-white px-2 text-xs font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                    Assigned Wall
+                  </label>
+                  <select
+                    value={cab.wallId ?? walls[0].id}
+                    onChange={(e) => void onMoveToWall(e.target.value)}
+                    className="h-9 w-full rounded border border-zinc-300 bg-white px-2 text-xs font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white"
+                  >
+                    {walls.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -761,7 +785,7 @@ export function StudioRightInspector({
                   </button>
                   <button
                     type="button"
-                    onClick={onOpenRoomDimensions}
+                    onClick={() => onOpenRoomDimensions('walls')}
                     className="min-h-8 rounded border border-zinc-300 bg-white px-2.5 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                   >
                     Crown / Stack
@@ -811,6 +835,14 @@ export function StudioRightInspector({
                         </button>
                       ))}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenRoomDimensions('island')}
+                      className="flex min-h-8 w-full items-center justify-center gap-1.5 rounded bg-zinc-900 px-2.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      Style Island Back Paneling &amp; 12&quot; Overhang
+                    </button>
                   </div>
                 );
               })()}
@@ -1455,60 +1487,115 @@ export function StudioRightInspector({
               </div>
             )}
 
-            {/* Exposed Ends, Fillers & Trim Advisor (with 1-Tap Undoable Quick Fixes!) */}
+            {/* Interactive Design & Trim Advisor — Tap Any Card to Highlight & Preview Change in 3D! */}
             <div className="space-y-2">
-              <div className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
-                Trim, Crown &amp; Exposed Ends ({trimRecommendations.length})
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+                  Design &amp; Trim Suggestions ({trimRecommendations.length})
+                </span>
+                <span className="text-[9.5px] font-semibold text-sky-600 dark:text-sky-400">
+                  Tap card to preview in 3D
+                </span>
               </div>
               {trimRecommendations.length === 0 ? (
                 <div className="rounded border border-emerald-200 bg-emerald-50/60 p-2.5 text-[11px] text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
-                  Zero exposed raw ends or missing wall scribes!
+                  Zero exposed raw ends, corner conflicts, or missing wall scribes!
                 </div>
               ) : (
-                trimRecommendations.map((rec) => (
-                  <div
-                    key={rec.id}
-                    className={`space-y-1.5 rounded border p-2.5 ${
-                      rec.severity === 'action'
-                        ? 'border-rose-300 bg-rose-50/60 dark:border-rose-800 dark:bg-rose-950/30'
-                        : rec.severity === 'recommended'
-                          ? 'border-amber-300 bg-amber-50/60 dark:border-amber-800 dark:bg-amber-950/30'
-                          : 'border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="font-bold text-zinc-900 dark:text-white">{rec.title}</div>
-                      {rec.cabinetId && (
+                trimRecommendations.map((rec) => {
+                  const isPreviewing = previewedRecId === rec.id;
+                  return (
+                    <div
+                      key={rec.id}
+                      onClick={() => {
+                        if (rec.cabinetId) onSelectCabinet(rec.cabinetId);
+                        onPreviewRecommendation?.(isPreviewing ? null : rec);
+                      }}
+                      className={`cursor-pointer space-y-1.5 rounded-lg border p-2.5 transition ${
+                        isPreviewing
+                          ? 'border-sky-500 bg-sky-50/90 ring-2 ring-sky-400/50 dark:border-sky-400 dark:bg-sky-950/40'
+                          : rec.severity === 'action'
+                            ? 'border-rose-300 bg-rose-50/60 hover:border-rose-500 dark:border-rose-800 dark:bg-rose-950/30'
+                            : rec.severity === 'recommended'
+                              ? 'border-amber-300 bg-amber-50/60 hover:border-amber-500 dark:border-amber-800 dark:bg-amber-950/30'
+                              : 'border-zinc-200 bg-zinc-50 hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-950'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          {rec.locationHint && (
+                            <div className="text-[9.5px] font-bold tracking-wider text-zinc-500 uppercase">
+                              {rec.locationHint}
+                            </div>
+                          )}
+                          <div className="font-bold text-zinc-900 dark:text-white">{rec.title}</div>
+                        </div>
+                        {rec.preview3D && (
+                          <span
+                            className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                              isPreviewing
+                                ? 'bg-sky-600 text-white'
+                                : 'border border-zinc-300 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                            }`}
+                          >
+                            <Eye className="h-2.5 w-2.5" />
+                            {isPreviewing ? 'In 3D' : 'Show'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
+                        {rec.reason}
+                      </p>
+                      {rec.preview3D?.changeSummary && (
+                        <div className="rounded bg-white/80 px-2 py-1 text-[10px] font-semibold text-sky-900 dark:bg-zinc-900/80 dark:text-sky-300">
+                          Proposed: {rec.preview3D.changeSummary}
+                        </div>
+                      )}
+                      {rec.quickFixes && rec.cabinetId && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {rec.quickFixes.map((fix) => (
+                            <button
+                              key={fix.label}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onPreviewRecommendation?.(null);
+                                void onApplyTrimQuickFix(rec.cabinetId!, fix.patch, fix.label);
+                              }}
+                              className="rounded bg-zinc-900 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                            >
+                              {fix.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {rec.kind === 'island_panel_wrap' && (
                         <button
                           type="button"
-                          onClick={() => onSelectCabinet(rec.cabinetId!)}
-                          className="shrink-0 rounded border border-zinc-300 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold dark:border-zinc-700 dark:bg-zinc-900"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenRoomDimensions('island');
+                          }}
+                          className="rounded bg-zinc-900 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
                         >
-                          {rec.cabinetLabel}
+                          Open Island Paneling Designer
+                        </button>
+                      )}
+                      {rec.kind === 'countertop_height' && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenRoomDimensions('countertops');
+                          }}
+                          className="rounded border border-zinc-300 bg-white px-2.5 py-1 text-[10px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                        >
+                          Configure Countertops
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
-                      {rec.reason}
-                    </p>
-                    {rec.quickFixes && rec.cabinetId && (
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {rec.quickFixes.map((fix) => (
-                          <button
-                            key={fix.label}
-                            type="button"
-                            onClick={() =>
-                              void onApplyTrimQuickFix(rec.cabinetId!, fix.patch, fix.label)
-                            }
-                            className="rounded bg-zinc-900 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
-                          >
-                            {fix.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

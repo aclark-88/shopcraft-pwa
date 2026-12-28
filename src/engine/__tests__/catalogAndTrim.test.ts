@@ -18,7 +18,13 @@ import {
   detectWallCollisions,
   getCabinetLocalBox,
   getNormalizedRotationDeg,
+  getWallInsideCornerReserves,
+  optimizeWallRun,
 } from '../layoutEngine';
+import {
+  computeRoomCountertops,
+  getIslandWrapBounds,
+} from '../countertopEngine';
 import { analyzeRoomTrimAndEnds } from '../trimAdvisor';
 import type { Cabinet } from '../../types/cabinet';
 
@@ -453,5 +459,64 @@ describe('Panel-Ready Appliances, Home Depot/Lowes URL Parser & Door Style Modes
     const box90 = getCabinetLocalBox(islandCab);
     expect(box90.maxX - box90.minX).toBe(610);
     expect(box90.maxZ - box90.minZ).toBe(914);
+  });
+});
+
+describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview Recommendations', () => {
+  it('merges contiguous base runs into continuous 36" countertops with 12" island seating overhang & sq ft', () => {
+    const seed = buildSeedData();
+    const kitchen = seed.rooms[0];
+    const kitchenCabs = seed.cabinets.filter((c) => c.roomId === kitchen.id);
+
+    const summary = computeRoomCountertops(kitchen, kitchenCabs, DEFAULT_SHOP_SPECS);
+    // 868mm base + 38mm (1.5") slab = 906mm (~35.7"), right inside NKBA 35.5"–36.5" standard
+    expect(summary.finishedCounterHeightMm).toBe(906);
+    expect(summary.heightStatus).toBe('optimal_36');
+    expect(summary.totalAreaSqFt).toBeGreaterThan(20);
+    // Should include at least perimeter + island continuous slabs
+    expect(summary.segments.some((s) => !s.isIsland)).toBe(true);
+    const islandTop = summary.segments.find((s) => s.isIsland);
+    expect(islandTop).toBeDefined();
+    // Island countertop depth includes 305mm (12") seating overhang + front overhang
+    expect(islandTop!.maxZMm - islandTop!.minZMm).toBeGreaterThanOrEqual(610 + 305);
+
+    // Island wrap bounds detect seating side cleanly
+    const islandWall = kitchen.walls.find((w) => w.name.toLowerCase().includes('island'))!;
+    const bounds = getIslandWrapBounds(islandWall, kitchenCabs);
+    expect(bounds).not.toBeNull();
+    expect(bounds!.spanWidthMm).toBeGreaterThanOrEqual(610);
+  });
+
+  it('reserves 90° inside corner clearance on joined L-shape return walls and packs cabinets cleanly past it', () => {
+    const seed = buildSeedData();
+    const kitchen = seed.rooms[0];
+    const returnWall = kitchen.walls.find((w) => w.id === 'wall-east')!;
+    const reserves = getWallInsideCornerReserves(kitchen, returnWall);
+    expect(reserves.startBaseMm).toBe(686); // 610mm base + 76mm (3") corner clearance
+    expect(reserves.startUpperMm).toBe(380); // 330mm upper + 50mm (2") corner clearance
+
+    const eastCabs = seed.cabinets.filter((c) => c.wallId === 'wall-east');
+    const opt = optimizeWallRun(returnWall, eastCabs, DEFAULT_SHOP_SPECS, {
+      startCornerBaseReserveMm: reserves.startBaseMm,
+      startCornerUpperReserveMm: reserves.startUpperMm,
+    });
+    // Corner filler starts at 610mm (depth of intersecting base) with 76mm (3") filler -> cabinet box clears 686mm!
+    const first = opt.updatedCabinets[0];
+    expect(first.position.x).toBe(610);
+    expect(first.leftFillerWidth).toBeGreaterThanOrEqual(76);
+    expect(first.position.x + (first.leftFillerWidth ?? 0)).toBeGreaterThanOrEqual(686);
+  });
+
+  it('provides plain-English cabinet names and interactive 3D preview payloads on recommendations', () => {
+    const seed = buildSeedData();
+    const kitchen = seed.rooms[0];
+    const kitchenCabs = seed.cabinets.filter((c) => c.roomId === kitchen.id);
+
+    const recs = analyzeRoomTrimAndEnds(kitchen, kitchenCabs, DEFAULT_SHOP_SPECS);
+    const withPreview = recs.filter((r) => Boolean(r.preview3D));
+    expect(withPreview.length).toBeGreaterThan(0);
+    expect(withPreview[0].cabinetName).toBeTruthy();
+    expect(withPreview[0].locationHint).toBeTruthy();
+    expect(withPreview[0].preview3D?.changeSummary).toBeTruthy();
   });
 });
