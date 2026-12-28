@@ -382,14 +382,17 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       : 'Scribe to wall on site';
 
     if (cabinet.leftFillerWidth && cabinet.leftFillerWidth > 0) {
+      const isCornerFiller = cabinet.leftFillerWidth >= 70;
       parts.push(
         makePart({
           id: `${cabinet.id}-filler-left`,
           cabinetId: cabinet.id,
           cabinetLabel: cabinet.label,
-          name: specs.fauxInsetMode
-            ? 'Left Flush Faux-Inset Stile / Scribe Filler'
-            : 'Left Wall/Scribe Filler',
+          name: isCornerFiller
+            ? 'Left 90° Corner / Clearance Filler Strip'
+            : specs.fauxInsetMode
+              ? 'Left Flush Faux-Inset Stile / Scribe Filler'
+              : 'Left Wall/Scribe Filler',
           category: 'filler_panel',
           materialGroup: 'shaker_frame_hardwood',
           materialLabel: `Filler / Scribe Stock (${specs.shakerThickness}mm)`,
@@ -402,16 +405,40 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
           finishTags: specs.fauxInsetMode ? ['Faux-Inset Flush Trim'] : [],
         }),
       );
+      // Recessed 3/4" ply backing/return cleat behind filler strip (counted in sheet goods!)
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-filler-left-cleat`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: isCornerFiller
+            ? 'Left Corner Filler Mounting Return Cleat'
+            : 'Left Filler Mounting Cleat',
+          category: 'filler_panel',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${T}mm)`,
+          length: roundMm(Math.max(50, fillerHeight - 4)),
+          width: 65,
+          thickness: T,
+          quantity: 1,
+          grainLocked: false,
+          millingNotes: ['Pocket-screw or Domino flush behind filler face & fasten through cabinet side'],
+          finishTags: [],
+        }),
+      );
     }
     if (cabinet.rightFillerWidth && cabinet.rightFillerWidth > 0) {
+      const isCornerFiller = cabinet.rightFillerWidth >= 70;
       parts.push(
         makePart({
           id: `${cabinet.id}-filler-right`,
           cabinetId: cabinet.id,
           cabinetLabel: cabinet.label,
-          name: specs.fauxInsetMode
-            ? 'Right Flush Faux-Inset Stile / Scribe Filler'
-            : 'Right Wall/Scribe Filler',
+          name: isCornerFiller
+            ? 'Right 90° Corner / Clearance Filler Strip'
+            : specs.fauxInsetMode
+              ? 'Right Flush Faux-Inset Stile / Scribe Filler'
+              : 'Right Wall/Scribe Filler',
           category: 'filler_panel',
           materialGroup: 'shaker_frame_hardwood',
           materialLabel: `Filler / Scribe Stock (${specs.shakerThickness}mm)`,
@@ -422,6 +449,27 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
           grainLocked: true,
           millingNotes: [fillerNote],
           finishTags: specs.fauxInsetMode ? ['Faux-Inset Flush Trim'] : [],
+        }),
+      );
+      // Recessed 3/4" ply backing/return cleat behind filler strip (counted in sheet goods!)
+      parts.push(
+        makePart({
+          id: `${cabinet.id}-filler-right-cleat`,
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          name: isCornerFiller
+            ? 'Right Corner Filler Mounting Return Cleat'
+            : 'Right Filler Mounting Cleat',
+          category: 'filler_panel',
+          materialGroup: 'carcass_ply',
+          materialLabel: `3/4" Carcass Ply (${T}mm)`,
+          length: roundMm(Math.max(50, fillerHeight - 4)),
+          width: 65,
+          thickness: T,
+          quantity: 1,
+          grainLocked: false,
+          millingNotes: ['Pocket-screw or Domino flush behind filler face & fasten through cabinet side'],
+          finishTags: [],
         }),
       );
     }

@@ -1280,4 +1280,83 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     expect(solved.updatedCabinets[0].position.x).toBe(1810); // stayed at exact X!
     expect(solved.updatedCabinets[0].leftEndTreatment).toBe('raw');
   });
+
+  it('proposes real left-corner gap-sealing filler strips on BOTH sides that extend flush to (610,610) & bills hardwood + ply cleat in Cut List', () => {
+    const basePreset = CABINET_CATALOG.find((p) => p.id === 'std-base-single')!;
+    // Back Wall left corner cabinet sits at x=700 with 0 filler -> leaves a 90mm open gap to Left Return Wall (610mm)!
+    const backCorner = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r-lc',
+      wallId: 'w-back',
+      label: 'B1',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'none',
+      joineryMethod: 'domino',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    backCorner.position.x = 700;
+
+    // Left Return Wall (2400mm): cabinet ends at 1680 (720mm from corner wall -> 110mm open gap to Back Wall's 610mm front!)
+    const leftCorner = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r-lc',
+      wallId: 'w-left',
+      label: 'B2',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'none',
+      joineryMethod: 'domino',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    leftCorner.position.x = 1070; // ends at 1680 -> 720mm from 2400
+
+    const uRoom = {
+      id: 'r-lc',
+      projectId: 'p1',
+      name: 'Left Corner Gap Test',
+      ceilingHeightMm: 2743,
+      layoutPreset: 'u_shape' as const,
+      walls: [
+        { id: 'w-back', name: 'Back Wall', zone: 'perimeter_wall' as const, lengthMm: 3600 },
+        { id: 'w-right', name: 'Right Wall', zone: 'perimeter_wall' as const, lengthMm: 2400 },
+        { id: 'w-left', name: 'Left Wall', zone: 'perimeter_wall' as const, lengthMm: 2400 },
+      ],
+      updatedAt: Date.now(),
+    };
+
+    const recs = analyzeRoomTrimAndEnds(uRoom, [backCorner, leftCorner], DEFAULT_SHOP_SPECS);
+    const backSeal = recs.find((r) => r.id === `corner-gap-seal-${backCorner.id}-${leftCorner.id}`);
+    const leftSeal = recs.find((r) => r.id === `corner-gap-seal-${leftCorner.id}-${backCorner.id}`);
+    expect(backSeal).toBeDefined();
+    expect(leftSeal).toBeDefined();
+
+    // Applying backSeal extends a REAL 90mm filler anchored at x=610 (reaching 610..700 — dead-flush to Left Wall!)
+    const backPatch = backSeal!.quickFixes![0].patch;
+    expect(backPatch.position?.x).toBe(610);
+    expect(backPatch.leftFillerWidth).toBe(90);
+
+    // Applying leftSeal extends a REAL 110mm filler ending at 2400 - 610 = 1790 (dead-flush to Back Wall!)
+    const leftPatch = leftSeal!.quickFixes![0].patch;
+    expect(leftPatch.rightFillerWidth).toBe(110);
+    expect((leftPatch.position?.x ?? 0) + leftCorner.width + (leftPatch.rightFillerWidth ?? 0)).toBe(2400 - 610);
+
+    // Real corner filler emits BOTH Hardwood Filler Face AND 3/4" Ply Mounting Cleat in Cut List!
+    const builtWithFiller = buildCabinet(
+      { ...backCorner, ...backPatch, position: { ...backCorner.position, ...(backPatch.position ?? {}) } },
+      DEFAULT_SHOP_SPECS,
+    );
+    expect(
+      builtWithFiller.parts.some(
+        (p) => p.id.endsWith('-filler-left') && p.materialGroup === 'shaker_frame_hardwood' && p.width === 90,
+      ),
+    ).toBe(true);
+    expect(
+      builtWithFiller.parts.some(
+        (p) => p.id.endsWith('-filler-left-cleat') && p.materialGroup === 'carcass_ply',
+      ),
+    ).toBe(true);
+  });
 });

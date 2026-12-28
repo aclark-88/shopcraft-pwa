@@ -3353,16 +3353,8 @@ export function Viewer3DTab({
                   });
 
                   const includeBase = Boolean(aCornerBase && bCornerBase);
-                  const aBaseFiller = aCornerBase
-                    ? isLeftCorner
-                      ? (aCornerBase.leftFillerWidth ?? 0)
-                      : (aCornerBase.rightFillerWidth ?? 0)
-                    : 0;
-                  const bBaseFiller = bCornerBase
-                    ? isLeftCorner
-                      ? (bCornerBase.rightFillerWidth ?? 0)
-                      : (bCornerBase.leftFillerWidth ?? 0)
-                    : 0;
+                  if (!includeBase) return null;
+
                   const cornerBaseCabs = [aCornerBase, bCornerBase].filter(Boolean) as Cabinet[];
                   const hasAppAtCorner = cornerBaseCabs.some(
                     (cab) =>
@@ -3370,32 +3362,6 @@ export function Viewer3DTab({
                       cab.type === 'induction_cooktop_base' ||
                       cab.type === 'appliance_cabinet',
                   );
-
-                  const aUpper = cabinets.find((cab) => {
-                    if ((cab.wallId ?? walls[0]?.id) !== c.wallAId || cab.type !== 'wall') return false;
-                    const start = cab.position?.x ?? 0;
-                    const end = start + getCabinetTotalWidthMm(cab);
-                    return isLeftCorner ? start <= 650 : wallA.lengthMm - end <= 650;
-                  });
-                  const bUpper = cabinets.find((cab) => {
-                    if ((cab.wallId ?? walls[0]?.id) !== c.wallBId || cab.type !== 'wall') return false;
-                    const start = cab.position?.x ?? 0;
-                    const end = start + getCabinetTotalWidthMm(cab);
-                    return isLeftCorner ? wallB.lengthMm - end <= 650 : start <= 650;
-                  });
-                  const includeUpper = Boolean(aUpper && bUpper);
-                  const aUpperFiller = aUpper
-                    ? isLeftCorner
-                      ? (aUpper.leftFillerWidth ?? 0)
-                      : (aUpper.rightFillerWidth ?? 0)
-                    : 0;
-                  const bUpperFiller = bUpper
-                    ? isLeftCorner
-                      ? (bUpper.rightFillerWidth ?? 0)
-                      : (bUpper.leftFillerWidth ?? 0)
-                    : 0;
-
-                  if (!includeBase && !includeUpper) return null;
 
                   return (
                     <InsideCornerTrim3D
@@ -3405,15 +3371,7 @@ export function Viewer3DTab({
                       xDir={c.xDir}
                       zDir={c.zDir}
                       baseClearanceMm={hasAppAtCorner ? 102 : 76}
-                      upperClearanceMm={50}
                       includeBase={includeBase}
-                      renderBaseLegA={aBaseFiller < 25}
-                      renderBaseLegB={bBaseFiller < 25}
-                      includeUpper={includeUpper}
-                      renderUpperLegA={aUpperFiller < 25}
-                      renderUpperLegB={bUpperFiller < 25}
-                      upperElevationMm={aUpper?.position?.y || 1372}
-                      upperHeightMm={aUpper?.height || 928}
                       specs={specs}
                       clayMode={clayMode}
                     />

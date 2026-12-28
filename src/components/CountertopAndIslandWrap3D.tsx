@@ -686,9 +686,9 @@ export const IslandDecorativeWrap3D = memo(function IslandDecorativeWrap3D({
 });
 
 /**
- * Renders a finished 90° Architectural Inside-Corner Trim / Appliance Clearance Filler Post
- * (both base L-corner filler with toe-kick return + optional upper L-corner filler) so joined
- * L-shape and U-shape kitchen corners look sealed, crisp, and appliance-handle-safe!
+ * Renders ONLY the recessed 90° inside-corner toe-kick base return under a blind corner.
+ * Actual visible corner filler faces are ALWAYS real, clickable `leftFillerWidth` / `rightFillerWidth`
+ * cabinet parts emitted into the Cut List & Material Calculator (never fake unclickable 3D boards!).
  */
 export const InsideCornerTrim3D = memo(function InsideCornerTrim3D({
   cornerXMm,
@@ -696,17 +696,8 @@ export const InsideCornerTrim3D = memo(function InsideCornerTrim3D({
   xDir,
   zDir,
   baseClearanceMm,
-  upperClearanceMm,
   includeBase = true,
-  renderBaseLegA = true,
-  renderBaseLegB = true,
-  includeUpper,
-  renderUpperLegA = true,
-  renderUpperLegB = true,
-  baseBoxHeightMm = 768,
   toeKickHeightMm = 100,
-  upperElevationMm = 1372,
-  upperHeightMm = 928,
   specs,
   clayMode,
 }: {
@@ -718,126 +709,30 @@ export const InsideCornerTrim3D = memo(function InsideCornerTrim3D({
   zDir: 1 | -1;
   /** 76mm (3") standard L-corner filler or 102mm (4") appliance handle-clearance corner filler */
   baseClearanceMm: number;
-  upperClearanceMm: number;
   includeBase?: boolean;
-  /** Set false when the flanking cabinet on Wall A already renders its own left/right corner filler */
-  renderBaseLegA?: boolean;
-  /** Set false when the flanking cabinet on Wall B already renders its own left/right corner filler */
-  renderBaseLegB?: boolean;
-  includeUpper: boolean;
-  renderUpperLegA?: boolean;
-  renderUpperLegB?: boolean;
-  baseBoxHeightMm?: number;
   toeKickHeightMm?: number;
-  upperElevationMm?: number;
-  upperHeightMm?: number;
   specs: ShopSpecs;
   clayMode: boolean;
 }) {
-  const isPainted = specs.finishType === 'painted';
-  const woodMeta =
-    WOOD_SPECIES_OPTIONS.find((w) => w.id === (specs.woodSpecies ?? 'rift_white_oak')) ??
-    WOOD_SPECIES_OPTIONS[0];
-  const trimColor = clayMode
-    ? '#f4f4f5'
-    : isPainted
-      ? specs.paintColorHex || '#f3f1ea'
-      : woodMeta.frameHex;
+  if (!includeBase) return null;
   const toeKickColor = clayMode ? '#d4d4d8' : '#78716c';
-  const fillerThick = specs.shakerThickness || 19;
   const baseDepth = 610;
-  const upperDepth = 330;
-  const baseCenterY = toeKickHeightMm + baseBoxHeightMm / 2;
-
-  // Base L-corner filler faces meet cleanly at (baseDepth, baseDepth) from the corner wall!
-  const legA_X = cornerXMm + xDir * (baseDepth + baseClearanceMm / 2);
-  const legA_Z = cornerZMm + zDir * (baseDepth + fillerThick / 2);
-  const legB_X = cornerXMm + xDir * (baseDepth + fillerThick / 2);
-  const legB_Z = cornerZMm + zDir * (baseDepth + baseClearanceMm / 2);
 
   return (
     <group>
-      {includeBase && (
-        <group>
-          {/* Base 90° Inside-Corner L-Filler (Leg 1 along X — omitted if cabinet already has its own filler) */}
-          {renderBaseLegA && (
-            <SharedBoxMm
-              posMm={[legA_X, baseCenterY, legA_Z]}
-              sizeMm={[baseClearanceMm, baseBoxHeightMm, fillerThick]}
-              color={trimColor}
-              roughness={0.6}
-              edgeColor="#52525b"
-            />
-          )}
-          {/* Base 90° Inside-Corner L-Filler (Leg 2 along Z — omitted if cabinet already has its own filler) */}
-          {renderBaseLegB && (
-            <SharedBoxMm
-              posMm={[legB_X, baseCenterY, legB_Z]}
-              sizeMm={[fillerThick, baseBoxHeightMm, baseClearanceMm]}
-              color={trimColor}
-              roughness={0.6}
-              edgeColor="#52525b"
-            />
-          )}
-          {/* Corner Miter Joiner Post (seals the 19×19mm seam where the two perpendicular fillers meet) */}
-          <SharedBoxMm
-            posMm={[
-              cornerXMm + xDir * (baseDepth + fillerThick / 2),
-              baseCenterY,
-              cornerZMm + zDir * (baseDepth + fillerThick / 2),
-            ]}
-            sizeMm={[fillerThick, baseBoxHeightMm, fillerThick]}
-            color={trimColor}
-            roughness={0.6}
-            edgeColor="#52525b"
-          />
-          {/* Recessed Inside-Corner Toe-Kick Return */}
-          <SharedBoxMm
-            posMm={[
-              cornerXMm + xDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
-              toeKickHeightMm / 2,
-              cornerZMm + zDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
-            ]}
-            sizeMm={[baseClearanceMm, toeKickHeightMm, baseClearanceMm]}
-            color={toeKickColor}
-            roughness={0.75}
-            edgeColor={null}
-            castShadow={false}
-          />
-        </group>
-      )}
-
-      {/* Upper 90° Inside-Corner L-Filler (ONLY when upper cabinets actually flank BOTH sides of this corner) */}
-      {includeUpper && (
-        <group>
-          {renderUpperLegA && (
-            <SharedBoxMm
-              posMm={[
-                cornerXMm + xDir * (upperDepth + upperClearanceMm / 2),
-                upperElevationMm + upperHeightMm / 2,
-                cornerZMm + zDir * (upperDepth + fillerThick / 2),
-              ]}
-              sizeMm={[upperClearanceMm, upperHeightMm, fillerThick]}
-              color={trimColor}
-              roughness={0.6}
-              edgeColor="#52525b"
-            />
-          )}
-          {renderUpperLegB && (
-            <SharedBoxMm
-              posMm={[
-                cornerXMm + xDir * (upperDepth + fillerThick / 2),
-                upperElevationMm + upperHeightMm / 2,
-                cornerZMm + zDir * (upperDepth + upperClearanceMm / 2),
-              ]}
-              sizeMm={[fillerThick, upperHeightMm, upperClearanceMm]}
-              color={trimColor}
-              roughness={0.6}
-              edgeColor="#52525b"
-            />
-          )}
-        </group>
-      )}
+      {/* Recessed Inside-Corner Toe-Kick Return (seals the shadow box beneath real cabinet corner fillers) */}
+      <SharedBoxMm
+        posMm={[
+          cornerXMm + xDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
+          toeKickHeightMm / 2,
+          cornerZMm + zDir * (baseDepth - specs.toeKickDepth / 2 + baseClearanceMm / 2),
+        ]}
+        sizeMm={[baseClearanceMm, toeKickHeightMm, baseClearanceMm]}
+        color={toeKickColor}
+        roughness={0.75}
+        edgeColor={null}
+        castShadow={false}
+      />
     </group>
   );
 });

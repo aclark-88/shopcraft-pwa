@@ -1468,7 +1468,7 @@ export function analyzeRoomTrimAndEnds(
         });
       }
 
-      // Check 2: Does Primary Wall's corner cabinet (drawer/door) open straight into Return Wall's cabinet/appliance handles?
+      // Check 2: Primary Wall's corner cabinet — check BOTH handle/drawer clearance AND sealing the 90° corner gap to meet Return Wall!
       const pDistFromCornerWall =
         primarySide === 'right'
           ? roundMm(primaryWall.lengthMm - pCorner.box.maxX)
@@ -1481,30 +1481,41 @@ export function analyzeRoomTrimAndEnds(
         rReturnDepth + Math.max(76, rProfile.handleProjectionMm + 32),
       );
       const pActualFaceDistFromCorner = roundMm(pDistFromCornerWall + pCornerFiller);
+      const pTotalWithoutCornerFiller =
+        pCorner.cab.width +
+        (primarySide === 'right' ? (pCorner.cab.leftFillerWidth ?? 0) : (pCorner.cab.rightFillerWidth ?? 0));
 
-      if (
+      const pHasClash =
         (hasActiveDrawers(pCorner.cab) || pCorner.cab.doorConfig.count > 0) &&
         (pActualFaceDistFromCorner < pNeededClearanceMm ||
-          (hasActiveDrawers(pCorner.cab) && hasActiveDrawers(rCorner.cab) && pCornerFiller < 76))
-      ) {
-        const recFillerMm = rProfile.handleProjectionMm >= 60 ? 102 : 76;
+          (hasActiveDrawers(pCorner.cab) && hasActiveDrawers(rCorner.cab) && pCornerFiller < 76));
+      // Also flag if there is an open visible gap between Return Wall's front (610mm) and Primary Wall's corner cabinet/filler!
+      const pHasUnsealedCornerGap =
+        !pHasClash &&
+        pDistFromCornerWall > rReturnDepth + 6 &&
+        pActualFaceDistFromCorner <= rReturnDepth + 420;
+
+      if (pHasClash || pHasUnsealedCornerGap) {
+        const minRecFiller = rProfile.handleProjectionMm >= 60 ? 102 : 76;
+        // Exact filler width to bridge dead-flush from cabinet box all the way to Return Wall's 610mm front!
+        const exactBridgeFiller = roundMm(
+          Math.max(minRecFiller, Math.min(305, pActualFaceDistFromCorner - rReturnDepth)),
+        );
+        const recFillerMm = pHasUnsealedCornerGap ? exactBridgeFiller : minRecFiller;
         const pName = pCorner.cab.name || pCorner.cab.label;
         const rName = rCorner.cab.name || rCorner.cab.label;
-        const pTotalWithoutCornerFiller =
-          pCorner.cab.width +
-          (primarySide === 'right' ? (pCorner.cab.leftFillerWidth ?? 0) : (pCorner.cab.rightFillerWidth ?? 0));
+        // Anchor the outer edge of the filler dead-flush at `rReturnDepth` (610mm from corner wall) so BOTH sides meet cleanly!
         const safePShiftX =
           primarySide === 'right'
-            ? Math.min(
-                pCorner.cab.position.x,
-                Math.max(0, roundMm(primaryWall.lengthMm - rReturnDepth - recFillerMm - pTotalWithoutCornerFiller)),
-              )
-            : Math.max(pCorner.cab.position.x, rReturnDepth);
+            ? Math.max(0, roundMm(primaryWall.lengthMm - rReturnDepth - recFillerMm - pTotalWithoutCornerFiller))
+            : roundMm(rReturnDepth);
 
         recs.push({
-          id: `corner-pull-clash-${pCorner.cab.id}-${rCorner.cab.id}`,
+          id: pHasClash
+            ? `corner-pull-clash-${pCorner.cab.id}-${rCorner.cab.id}`
+            : `corner-gap-seal-${pCorner.cab.id}-${rCorner.cab.id}`,
           severity: 'action',
-          kind: 'handle_clearance',
+          kind: pHasClash ? 'handle_clearance' : 'inside_corner_clearance',
           wallId: primaryWall.id,
           wallName: primaryWall.name,
           cabinetId: pCorner.cab.id,
@@ -1512,20 +1523,26 @@ export function analyzeRoomTrimAndEnds(
           cabinetName: pName,
           locationHint: `90° Corner next to ${rName}`,
           side: primarySide,
-          title: `${pName} ${hasActiveDrawers(pCorner.cab) ? 'pull-out/drawers' : 'door'} will hit ${rName} at 90° corner`,
-          reason: `${rName} on ${returnWall.name} extends ${formatDimension(rReturnDepth, u, 0)} deep plus ~${formatDimension(rProfile.handleProjectionMm, u, 1)} handle projection. Pulling out ${pName} with only ${formatDimension(pActualFaceDistFromCorner, u, 0)} corner offset will collide with ${rName}'s front/handles.`,
-          recommendation: `Add a ${recFillerMm >= 100 ? '4"' : '3"'} (${recFillerMm}mm) inside-corner clearance filler on the ${primarySide} side of ${pName}.`,
+          title: pHasClash
+            ? `${pName} ${hasActiveDrawers(pCorner.cab) ? 'pull-out/drawers' : 'door'} will hit ${rName} at 90° corner`
+            : `Extend ${primarySide} corner filler on ${pName} to seal 90° gap`,
+          reason: pHasClash
+            ? `${rName} on ${returnWall.name} extends ${formatDimension(rReturnDepth, u, 0)} deep plus ~${formatDimension(rProfile.handleProjectionMm, u, 1)} handle projection. Pulling out ${pName} with only ${formatDimension(pActualFaceDistFromCorner, u, 0)} corner offset will collide with ${rName}'s front/handles.`
+            : `There is an open ${formatDimension(roundMm(pDistFromCornerWall - rReturnDepth), u, 0)} gap between ${pName} and ${returnWall.name}'s front edge — without a real ${formatDimension(recFillerMm, u, 0)} corner filler strip here, the dead corner stays exposed and isn't counted in your Cut List.`,
+          recommendation: `Add a real ${formatDimension(recFillerMm, u, 0)} corner filler strip on the ${primarySide} side of ${pName} extending flush to ${returnWall.name} (clickable in 3D & included in Cut List / Material Calculator).`,
           preview3D: {
             cabinetId: pCorner.cab.id,
             wallId: primaryWall.id,
             side: primarySide,
             visualKind: 'handle_clearance',
             previewWidthMm: recFillerMm,
-            changeSummary: `Adds ${recFillerMm >= 100 ? '4"' : '3"'} (${recFillerMm}mm) corner pull-clearance filler so ${pName} clears ${rName}`,
+            changeSummary: `Extends real ${formatDimension(recFillerMm, u, 0)} corner filler on ${pName} flush to ${returnWall.name}`,
           },
           quickFixes: [
             {
-              label: `+ ${recFillerMm >= 100 ? '4"' : '3"'} Corner Handle Filler`,
+              label: pHasClash
+                ? `+ ${recFillerMm >= 100 ? '4"' : '3"'} Corner Filler (Flush to Corner)`
+                : `+ Seal Corner with ${formatDimension(recFillerMm, u, 0)} Filler`,
               patch: {
                 position: { ...pCorner.cab.position, x: safePShiftX },
                 ...(primarySide === 'right'
@@ -1537,7 +1554,7 @@ export function analyzeRoomTrimAndEnds(
         });
       }
 
-      // Check 2B: Does Return Wall's corner cabinet (drawer, trash pull-out, or door) collide with Primary Wall's corner cabinet/appliance?
+      // Check 2B: Return Wall's corner cabinet — check BOTH handle/drawer clearance AND sealing the 90° corner gap to meet Primary Wall!
       const rDistFromCornerWall = returnAtStart
         ? roundMm(rCorner.box.minX)
         : roundMm(returnWall.lengthMm - rCorner.box.maxX);
@@ -1552,26 +1569,38 @@ export function analyzeRoomTrimAndEnds(
         (hasActiveDrawers(rCorner.cab) || rCorner.cab.doorConfig.count > 0) &&
         (rActualFaceDistFromCorner < rNeededClearanceMm ||
           (hasActiveDrawers(rCorner.cab) && hasActiveDrawers(pCorner.cab) && rCornerFiller < 76));
+      const rHasUnsealedCornerGap =
+        !rNeedsPullClearance &&
+        rDistFromCornerWall > pPrimaryDepth + 6 &&
+        rActualFaceDistFromCorner <= pPrimaryDepth + 420;
 
-      if (rNeedsPullClearance) {
+      if (rNeedsPullClearance || rHasUnsealedCornerGap) {
         const isDeepApp = pProfile.isAppliance && pProfile.handleProjectionMm >= 55;
-        const recFillerMm = isDeepApp ? 102 : 76;
+        const minRecFiller = isDeepApp ? 102 : 76;
+        const exactBridgeFiller = roundMm(
+          Math.max(minRecFiller, Math.min(305, rActualFaceDistFromCorner - pPrimaryDepth)),
+        );
+        const recFillerMm = rHasUnsealedCornerGap ? exactBridgeFiller : minRecFiller;
         const rName = rCorner.cab.name || rCorner.cab.label;
         const pName = pCorner.cab.name || pCorner.cab.label;
         const rSide: 'left' | 'right' = returnAtStart ? 'left' : 'right';
         const rTotalWithoutCornerFiller =
           rCorner.cab.width + (returnAtStart ? (rCorner.cab.rightFillerWidth ?? 0) : (rCorner.cab.leftFillerWidth ?? 0));
+        // Anchor outer edge of the filler dead-flush at `pPrimaryDepth` (610mm from corner wall) so BOTH sides meet cleanly!
         const safeShiftX = returnAtStart
-          ? Math.max(rCorner.cab.position.x, pPrimaryDepth)
-          : Math.min(
-              rCorner.cab.position.x,
-              Math.max(0, roundMm(returnWall.lengthMm - pPrimaryDepth - recFillerMm - rTotalWithoutCornerFiller)),
-            );
+          ? roundMm(pPrimaryDepth)
+          : Math.max(0, roundMm(returnWall.lengthMm - pPrimaryDepth - recFillerMm - rTotalWithoutCornerFiller));
 
         recs.push({
-          id: `${isDeepApp ? 'corner-app-clash' : 'corner-pull-clash'}-${rCorner.cab.id}-${pCorner.cab.id}`,
+          id: rNeedsPullClearance
+            ? `${isDeepApp ? 'corner-app-clash' : 'corner-pull-clash'}-${rCorner.cab.id}-${pCorner.cab.id}`
+            : `corner-gap-seal-${rCorner.cab.id}-${pCorner.cab.id}`,
           severity: 'action',
-          kind: isDeepApp ? 'appliance_clearance' : 'handle_clearance',
+          kind: rNeedsPullClearance
+            ? isDeepApp
+              ? 'appliance_clearance'
+              : 'handle_clearance'
+            : 'inside_corner_clearance',
           wallId: returnWall.id,
           wallName: returnWall.name,
           cabinetId: rCorner.cab.id,
@@ -1579,22 +1608,28 @@ export function analyzeRoomTrimAndEnds(
           cabinetName: rName,
           locationHint: `90° Corner facing ${pName}`,
           side: rSide,
-          title: `${rName} ${hasActiveDrawers(rCorner.cab) ? 'pull-out/drawers' : 'door'} will hit ${pName} at 90° corner`,
-          reason: isDeepApp
-            ? `${pName} has a deep ~${formatDimension(pProfile.handleProjectionMm, u, 1)} handle projecting past the 90° corner — standard 3" corner clearance isn't enough when opening ${rName}.`
-            : `${rName} and ${pName} meet at a 90° inside corner — without a ${recFillerMm >= 100 ? '4"' : '3"'} (${recFillerMm}mm) corner filler strip on both sides, pulling out drawers/trash bins will smash into the perpendicular pulls.`,
-          recommendation: `Add a ${recFillerMm >= 100 ? '4"' : '3"'} (${recFillerMm}mm) corner filler strip on the ${rSide} side of ${rName} so it clears ${pName} cleanly.`,
+          title: rNeedsPullClearance
+            ? `${rName} ${hasActiveDrawers(rCorner.cab) ? 'pull-out/drawers' : 'door'} will hit ${pName} at 90° corner`
+            : `Extend ${rSide} corner filler on ${rName} to seal 90° gap`,
+          reason: rNeedsPullClearance
+            ? isDeepApp
+              ? `${pName} has a deep ~${formatDimension(pProfile.handleProjectionMm, u, 1)} handle projecting past the 90° corner — standard 3" corner clearance isn't enough when opening ${rName}.`
+              : `${rName} and ${pName} meet at a 90° inside corner — without a ${recFillerMm >= 100 ? '4"' : '3"'} (${recFillerMm}mm) corner filler strip on both sides, pulling out drawers/trash bins will smash into the perpendicular pulls.`
+            : `There is an open ${formatDimension(roundMm(rDistFromCornerWall - pPrimaryDepth), u, 0)} gap between ${rName} and ${primaryWall.name}'s front edge — add a real ${formatDimension(recFillerMm, u, 0)} corner filler strip so both sides meet cleanly and the lumber is counted in your Cut List.`,
+          recommendation: `Add a real ${formatDimension(recFillerMm, u, 0)} corner filler strip on the ${rSide} side of ${rName} extending flush to ${primaryWall.name} (clickable in 3D & included in Cut List / Material Calculator).`,
           preview3D: {
             cabinetId: rCorner.cab.id,
             wallId: returnWall.id,
             side: rSide,
             visualKind: 'handle_clearance',
             previewWidthMm: recFillerMm,
-            changeSummary: `Adds ${recFillerMm >= 100 ? '4"' : '3"'} (${recFillerMm}mm) corner filler strip so ${rName} clears ${pName}`,
+            changeSummary: `Extends real ${formatDimension(recFillerMm, u, 0)} corner filler on ${rName} flush to ${primaryWall.name}`,
           },
           quickFixes: [
             {
-              label: `+ ${recFillerMm >= 100 ? '4"' : '3"'} Corner Filler Strip`,
+              label: rNeedsPullClearance
+                ? `+ ${recFillerMm >= 100 ? '4"' : '3"'} Corner Filler (Flush to Corner)`
+                : `+ Seal Corner with ${formatDimension(recFillerMm, u, 0)} Filler`,
               patch: {
                 position: { ...rCorner.cab.position, x: safeShiftX },
                 ...(rSide === 'left'
