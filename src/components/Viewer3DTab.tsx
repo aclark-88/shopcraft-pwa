@@ -2067,7 +2067,7 @@ export function Viewer3DTab({
                 <span>Room &amp; Tops</span>
                 {specs.countertop?.enabled !== false && (
                   <span className="hidden rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-900 sm:inline">
-                    {formatDimension(countertopSummary.finishedCounterHeightMm, specs.unit, 1)}
+                    {formatDimension(countertopSummary.finishedCounterHeightMm, specs.unit, 0)}
                   </span>
                 )}
               </button>

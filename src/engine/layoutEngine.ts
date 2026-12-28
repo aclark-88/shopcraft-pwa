@@ -670,14 +670,14 @@ export function calculateDragDropX(
 
   if (closestSnap) {
     return {
-      x: closestSnap.x,
+      x: Math.round(closestSnap.x),
       mode: 'place',
       snapReason: closestSnap.label,
     };
   }
 
   return {
-    x: bestX,
+    x: Math.round(bestX),
     mode: 'place',
   };
 }
@@ -745,9 +745,9 @@ export function calculateDragDropY(
   }
 
   if (best) {
-    return { y: best.y, snapReason: best.label };
+    return { y: Math.round(best.y), snapReason: best.label };
   }
-  return { y: clamped };
+  return { y: Math.round(clamped) };
 }
 
 /**

@@ -15,6 +15,8 @@ interface DimensionInputProps {
   maxMm?: number;
   stepMm?: number;
   compact?: boolean;
+  /** Allow fractional mm (e.g. 18.5mm plywood thickness). Defaults to false in compact layout inputs (whole 1mm min!). */
+  allowDecimalMm?: boolean;
   onChangeMm: (nextMm: number) => void;
 }
 
@@ -27,47 +29,55 @@ export function DimensionInput({
   maxMm = 5000,
   stepMm = 0.5,
   compact = false,
+  allowDecimalMm,
   onChangeMm,
 }: DimensionInputProps) {
-  const [draft, setDraft] = useState(() => formatDimensionCompact(valueMm, unit, compact ? 1 : 2));
+  const allowDec = allowDecimalMm ?? !compact;
+  const mmDecimals = allowDec ? 2 : 0;
+  const normalizeMm = (v: number) => {
+    const clamped = Math.min(maxMm, Math.max(minMm, v));
+    return allowDec ? Math.round(clamped * 100) / 100 : Math.round(clamped);
+  };
+
+  const [draft, setDraft] = useState(() => formatDimensionCompact(valueMm, unit, mmDecimals));
   const [focused, setFocused] = useState(false);
 
   useEffect(() => {
     if (!focused) {
-      setDraft(formatDimensionCompact(valueMm, unit, compact ? 1 : 2));
+      setDraft(formatDimensionCompact(valueMm, unit, mmDecimals));
     }
-  }, [valueMm, unit, focused, compact]);
+  }, [valueMm, unit, focused, mmDecimals]);
 
   const commit = () => {
     const parsed = parseDimensionInput(draft, unit);
     if (parsed !== null) {
-      const clamped = Math.min(maxMm, Math.max(minMm, parsed));
-      onChangeMm(clamped);
-      setDraft(formatDimensionCompact(clamped, unit, compact ? 1 : 2));
+      const next = normalizeMm(parsed);
+      onChangeMm(next);
+      setDraft(formatDimensionCompact(next, unit, mmDecimals));
     } else {
-      setDraft(formatDimensionCompact(valueMm, unit, compact ? 1 : 2));
+      setDraft(formatDimensionCompact(valueMm, unit, mmDecimals));
     }
   };
 
   const bump = (deltaMm: number) => {
-    const next = Math.min(maxMm, Math.max(minMm, Math.round((valueMm + deltaMm) * 100) / 100));
+    const next = normalizeMm(valueMm + deltaMm);
     onChangeMm(next);
   };
 
   const altUnit: UnitSystem = unit === 'mm' ? 'in' : 'mm';
 
   if (compact) {
-    const compactStep = stepMm !== 0.5 ? stepMm : unit === 'in' ? 12.7 : 10;
+    // Whole-number 1mm minimum step in Metric (never 25.4 -> .4/.8/.2mm noise!)
+    const rawStep = stepMm !== 0.5 ? stepMm : unit === 'in' ? 25.4 : 10;
+    const compactStep =
+      unit === 'mm'
+        ? Math.max(1, Math.round(rawStep === 25.4 ? 25 : rawStep === 6.35 ? 5 : rawStep))
+        : rawStep;
     return (
       <div className="min-w-0">
-        <div className="mb-1 flex items-baseline justify-between gap-1">
-          <label className="truncate text-[10px] font-semibold text-zinc-600 dark:text-zinc-400">
-            {label}
-          </label>
-          <span className="shrink-0 font-mono text-[9px] text-zinc-400">
-            {formatDimension(valueMm, altUnit, 1)}
-          </span>
-        </div>
+        <label className="mb-1 block truncate text-[10px] font-semibold text-zinc-600 dark:text-zinc-400">
+          {label}
+        </label>
         <div className="flex items-center overflow-hidden rounded-md border border-zinc-300 bg-white focus-within:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-within:border-zinc-400">
           <button
             type="button"
@@ -81,7 +91,7 @@ export function DimensionInput({
           <div className="relative min-w-0 flex-1">
             <input
               type="text"
-              inputMode="decimal"
+              inputMode={allowDec || unit === 'in' ? 'decimal' : 'numeric'}
               value={draft}
               onFocus={(e) => {
                 setFocused(true);

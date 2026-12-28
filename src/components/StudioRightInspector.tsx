@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowLeftRight,
   ArrowUpToLine,
   CheckCircle2,
   Copy,
@@ -589,142 +588,155 @@ export function StudioRightInspector({
               <div className="grid grid-cols-2 gap-2">
                 <DimensionInput
                   compact
-                  label="Distance From Left"
-                  valueMm={cab.position?.x ?? 0}
+                  label="From Left"
+                  valueMm={Math.round(cab.position?.x ?? 0)}
                   unit={specs.unit}
-                  stepMm={25.4}
+                  stepMm={specs.unit === 'in' ? 25.4 : 25}
                   minMm={0}
-                  maxMm={getWallTrackLengthMm(activeCabinetWall)}
+                  maxMm={Math.round(getWallTrackLengthMm(activeCabinetWall))}
                   onChangeMm={(v) =>
                     void onUpdateCabinet(
-                      { position: { ...cab.position, x: v } },
-                      { undoLabel: `Move ${cab.label}` },
+                      { position: { ...cab.position, x: Math.round(v) } },
+                      { undoLabel: `Move ${cab.name}` },
                     )
                   }
                 />
                 <DimensionInput
                   compact
                   label="Width"
-                  valueMm={cab.width}
+                  valueMm={Math.round(cab.width)}
                   unit={specs.unit}
                   stepMm={specs.unit === 'in' ? 25.4 : 25}
                   minMm={200}
                   maxMm={2400}
                   onChangeMm={(v) =>
-                    void onUpdateCabinet({ width: v }, { undoLabel: `Resize ${cab.label} width` })
+                    void onUpdateCabinet(
+                      { width: Math.round(v) },
+                      { undoLabel: `Resize ${cab.name} width` },
+                    )
                   }
                 />
                 <DimensionInput
                   compact
-                  label={cab.type === 'floating_shelf' ? 'Slab Thickness' : 'Height'}
-                  valueMm={cab.height}
+                  label={cab.type === 'floating_shelf' ? 'Thickness' : 'Height'}
+                  valueMm={Math.round(cab.height)}
                   unit={specs.unit}
-                  stepMm={cab.type === 'floating_shelf' ? 6.35 : 32}
+                  stepMm={cab.type === 'floating_shelf' ? 5 : 32}
                   minMm={cab.type === 'floating_shelf' ? 32 : 300}
                   maxMm={2600}
-                  onChangeMm={(v) =>
+                  onChangeMm={(v) => {
+                    const wholeH = Math.round(v);
                     void onUpdateCabinet(
                       cab.type === 'floating_shelf' && cab.floatingShelfConfig
                         ? {
-                            height: v,
+                            height: wholeH,
                             floatingShelfConfig: {
                               ...cab.floatingShelfConfig,
-                              shelfThicknessMm: v,
+                              shelfThicknessMm: wholeH,
                             },
                           }
-                        : { height: v },
-                      { allowDirectX: true, undoLabel: `Resize ${cab.label} height` },
-                    )
-                  }
+                        : { height: wholeH },
+                      { allowDirectX: true, undoLabel: `Resize ${cab.name} height` },
+                    );
+                  }}
                 />
                 <DimensionInput
                   compact
                   label="Depth"
-                  valueMm={cab.depth}
+                  valueMm={Math.round(cab.depth)}
                   unit={specs.unit}
-                  stepMm={25.4}
+                  stepMm={specs.unit === 'in' ? 25.4 : 25}
                   minMm={150}
                   maxMm={900}
                   onChangeMm={(v) =>
                     void onUpdateCabinet(
-                      { depth: v },
-                      { allowDirectX: true, undoLabel: `Resize ${cab.label} depth` },
+                      { depth: Math.round(v) },
+                      { allowDirectX: true, undoLabel: `Resize ${cab.name} depth` },
                     )
                   }
                 />
               </div>
 
-              {/* 1-Tap Precision Nudge & Flush Snap Bar (Idiot-proof iPad positioning without hunting!) */}
-              <div className="grid grid-cols-4 gap-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void onUpdateCabinet(
-                      { position: { ...cab.position, x: 0 } },
-                      { undoLabel: `Snap ${cab.label} flush left` },
-                    )
-                  }
-                  className="h-7 rounded border border-zinc-300 bg-white text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
-                >
-                  ⇤ Left
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void onUpdateCabinet(
-                      {
-                        position: {
-                          ...cab.position,
-                          x: Math.max(0, (cab.position?.x ?? 0) - 25.4),
-                        },
-                      },
-                      { undoLabel: `Nudge ${cab.label} left` },
-                    )
-                  }
-                  className="h-7 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
-                >
-                  ← 1&quot;
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void onUpdateCabinet(
-                      {
-                        position: {
-                          ...cab.position,
-                          x: (cab.position?.x ?? 0) + 25.4,
-                        },
-                      },
-                      { undoLabel: `Nudge ${cab.label} right` },
-                    )
-                  }
-                  className="h-7 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
-                >
-                  1&quot; →
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void onUpdateCabinet(
-                      {
-                        position: {
-                          ...cab.position,
-                          x: Math.max(
-                            0,
-                            getWallTrackLengthMm(activeCabinetWall) - getCabinetTotalWidthMm(cab),
-                          ),
-                        },
-                      },
-                      { undoLabel: `Snap ${cab.label} flush right` },
-                    )
-                  }
-                  className="h-7 rounded border border-zinc-300 bg-white text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
-                >
-                  Right ⇥
-                </button>
-              </div>
+              {/* Clean 1-Row Nudge Bar (whole-mm 25mm in Metric, 1" in Imperial!) */}
+              {(() => {
+                const nudgeStep = specs.unit === 'in' ? 25 : 25;
+                const nudgeLabel = specs.unit === 'in' ? '1"' : '25mm';
+                return (
+                  <div className="grid grid-cols-4 gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onUpdateCabinet(
+                          { position: { ...cab.position, x: 0 } },
+                          { undoLabel: `Snap ${cab.name} flush left` },
+                        )
+                      }
+                      className="h-8 rounded border border-zinc-300 bg-white text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                    >
+                      ⇤ Left
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onUpdateCabinet(
+                          {
+                            position: {
+                              ...cab.position,
+                              x: Math.max(0, Math.round((cab.position?.x ?? 0) - nudgeStep)),
+                            },
+                          },
+                          { undoLabel: `Nudge ${cab.name} left` },
+                        )
+                      }
+                      className="h-8 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                    >
+                      ← {nudgeLabel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onUpdateCabinet(
+                          {
+                            position: {
+                              ...cab.position,
+                              x: Math.round((cab.position?.x ?? 0) + nudgeStep),
+                            },
+                          },
+                          { undoLabel: `Nudge ${cab.name} right` },
+                        )
+                      }
+                      className="h-8 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                    >
+                      {nudgeLabel} →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onUpdateCabinet(
+                          {
+                            position: {
+                              ...cab.position,
+                              x: Math.max(
+                                0,
+                                Math.round(
+                                  getWallTrackLengthMm(activeCabinetWall) -
+                                    getCabinetTotalWidthMm(cab),
+                                ),
+                              ),
+                            },
+                          },
+                          { undoLabel: `Snap ${cab.name} flush right` },
+                        )
+                      }
+                      className="h-8 rounded border border-zinc-300 bg-white text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                    >
+                      Right ⇥
+                    </button>
+                  </div>
+                );
+              })()}
 
-              {/* Freestanding Island Orientation Controls — ONLY shown for Island cabinets (NEVER perimeter walls!) */}
+              {/* Compact Freestanding Island Orientation Bar — ONLY on Islands! */}
               {isIslandCab && cab.type !== 'floating_shelf' && (() => {
                 const rotDeg = getNormalizedRotationDeg(cab);
                 const setRot = (nextDeg: 0 | 90 | 180 | 270) =>
@@ -733,58 +745,38 @@ export function StudioRightInspector({
                     { undoLabel: `Rotate ${cab.name} to ${nextDeg}°` },
                   );
                 return (
-                  <div className="space-y-1.5 rounded border border-emerald-200 bg-emerald-50/40 p-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold tracking-wider text-emerald-900 uppercase dark:text-emerald-300">
-                        Island Orientation ({rotDeg}°)
-                      </span>
-                      <div className="flex gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setRot(((rotDeg + 180) % 360) as 0 | 90 | 180 | 270)}
-                          className="flex h-6 items-center gap-1 rounded border border-zinc-300 bg-white px-2 text-[10px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                        >
-                          <FlipHorizontal2 className="h-3 w-3" />
-                          Flip 180°
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRot(((rotDeg + 90) % 360) as 0 | 90 | 180 | 270)}
-                          className="flex h-6 items-center gap-1 rounded border border-zinc-300 bg-white px-2 text-[10px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                        >
-                          <RotateCw className="h-3 w-3" />
-                          90°
-                        </button>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/40 px-2.5 py-2 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                    <div>
+                      <div className="text-[10px] font-bold text-emerald-900 dark:text-emerald-300">
+                        Island Facing ({rotDeg}°)
+                      </div>
+                      <div className="text-[10px] text-zinc-500">
+                        {rotDeg === 180 ? 'Faces kitchen aisle' : rotDeg === 0 ? 'Faces room' : 'End-cap'}
                       </div>
                     </div>
-                    <div className="grid grid-cols-4 gap-1">
-                      {(
-                        [
-                          [0, '0° Room'],
-                          [180, '180° Aisle'],
-                          [90, '90° R'],
-                          [270, '270° L'],
-                        ] as const
-                      ).map(([deg, lbl]) => (
-                        <button
-                          key={deg}
-                          type="button"
-                          onClick={() => setRot(deg)}
-                          className={`h-7 rounded border font-mono text-[10px] font-bold transition ${
-                            rotDeg === deg
-                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                              : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
-                          }`}
-                        >
-                          {lbl}
-                        </button>
-                      ))}
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setRot(((rotDeg + 180) % 360) as 0 | 90 | 180 | 270)}
+                        className="flex h-8 items-center gap-1 rounded border border-zinc-300 bg-white px-2.5 text-[10px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                      >
+                        <FlipHorizontal2 className="h-3 w-3" />
+                        Flip 180°
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRot(((rotDeg + 90) % 360) as 0 | 90 | 180 | 270)}
+                        className="flex h-8 items-center gap-1 rounded border border-zinc-300 bg-white px-2 text-[10px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                      >
+                        <RotateCw className="h-3 w-3" />
+                        90°
+                      </button>
                     </div>
                   </div>
                 );
               })()}
 
-              {/* Kitchen Sink & Countertop Cutout Configurator (Shown cleanly on any Sink Base cabinet!) */}
+              {/* Collapsible Kitchen Sink & Countertop Cutout Card (Sink Bases Only) */}
               {cab.type === 'sink_base' && (() => {
                 const maxSinkW = Math.max(
                   380,
@@ -806,42 +798,46 @@ export function StudioRightInspector({
                   );
 
                 return (
-                  <div className="space-y-2.5 rounded border border-sky-200 bg-sky-50/50 p-2.5 dark:border-sky-900/60 dark:bg-sky-950/20">
-                    <label className="flex cursor-pointer items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] font-bold text-sky-950 dark:text-sky-200">
-                          Kitchen Sink &amp; Countertop Cutout
-                        </div>
-                        <div className="text-[10px] text-sky-800/80 dark:text-sky-300/80">
-                          Cuts real opening in 3D countertop + adds basin &amp; faucet
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={curSink.enabled}
-                        onChange={(e) =>
-                          updateSink(
-                            { enabled: e.target.checked },
-                            e.target.checked ? 'Add sink' : 'Remove sink',
-                          )
-                        }
-                        className="h-4 w-4 accent-sky-600"
-                      />
-                    </label>
+                  <details
+                    open={curSink.enabled}
+                    className="rounded-lg border border-sky-200 bg-sky-50/40 dark:border-sky-900/60 dark:bg-sky-950/20"
+                  >
+                    <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[11px] font-bold text-sky-950 dark:text-sky-200">
+                      <span>
+                        Sink &amp; Cutout ·{' '}
+                        <span className="font-normal opacity-80">
+                          {curSink.enabled
+                            ? `${curSink.style === 'apron_farmhouse' ? 'Farmhouse' : curSink.style === 'undermount_double' ? 'Double' : 'Undermount'} · ${formatDimension(curSink.widthMm, specs.unit, 0)}`
+                            : 'Off'}
+                        </span>
+                      </span>
+                      <span className="text-[10px] opacity-60">▾</span>
+                    </summary>
+                    <div className="space-y-2 border-t border-sky-200/70 p-2.5 dark:border-sky-900/50">
+                      <label className="flex cursor-pointer items-center justify-between">
+                        <span className="text-[11px] font-semibold">Show Sink &amp; Cutout</span>
+                        <input
+                          type="checkbox"
+                          checked={curSink.enabled}
+                          onChange={(e) =>
+                            updateSink(
+                              { enabled: e.target.checked },
+                              e.target.checked ? 'Add sink' : 'Remove sink',
+                            )
+                          }
+                          className="h-4 w-4 accent-sky-600"
+                        />
+                      </label>
 
-                    {curSink.enabled && (
-                      <div className="space-y-2 border-t border-sky-200/70 pt-2 dark:border-sky-900/50">
-                        <div>
-                          <div className="mb-1 text-[10px] font-semibold text-zinc-500">
-                            Sink Style
-                          </div>
+                      {curSink.enabled && (
+                        <>
                           <div className="grid grid-cols-2 gap-1">
                             {(
                               [
                                 ['undermount_single', 'Single Undermount'],
                                 ['undermount_double', '50/50 Double'],
                                 ['apron_farmhouse', 'Farmhouse Apron'],
-                                ['prep_bar', 'Prep / Bar Sink'],
+                                ['prep_bar', 'Prep / Bar'],
                               ] as [SinkStyle, string][]
                             ).map(([sid, lbl]) => (
                               <button
@@ -869,12 +865,7 @@ export function StudioRightInspector({
                               </button>
                             ))}
                           </div>
-                        </div>
 
-                        <div>
-                          <div className="mb-1 text-[10px] font-semibold text-zinc-500">
-                            Basin Width (Max {formatDimension(maxSinkW, specs.unit, 0)})
-                          </div>
                           <div className="grid grid-cols-4 gap-1">
                             {[
                               { label: '18"', mm: 457 },
@@ -905,30 +896,22 @@ export function StudioRightInspector({
                               );
                             })}
                           </div>
-                        </div>
 
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
-                              Sink Finish
-                            </label>
+                          <div className="grid grid-cols-2 gap-1.5">
                             <select
+                              aria-label="Sink Finish"
                               value={curSink.finish}
                               onChange={(e) =>
                                 updateSink({ finish: e.target.value as SinkFinish }, 'Sink finish')
                               }
                               className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold dark:border-zinc-700 dark:bg-zinc-900"
                             >
-                              <option value="stainless">Brushed Stainless</option>
+                              <option value="stainless">Stainless Sink</option>
                               <option value="white_fireclay">White Fireclay</option>
-                              <option value="matte_black">Matte Black Composite</option>
+                              <option value="matte_black">Matte Black</option>
                             </select>
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
-                              Faucet Finish
-                            </label>
                             <select
+                              aria-label="Faucet Finish"
                               value={curSink.faucetFinish ?? 'brushed_nickel'}
                               onChange={(e) =>
                                 updateSink(
@@ -938,23 +921,27 @@ export function StudioRightInspector({
                               }
                               className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold dark:border-zinc-700 dark:bg-zinc-900"
                             >
-                              <option value="brushed_nickel">Brushed Nickel</option>
-                              <option value="matte_black">Matte Black</option>
-                              <option value="brushed_brass">Brushed Brass</option>
-                              <option value="chrome">Polished Chrome</option>
+                              <option value="brushed_nickel">Nickel Faucet</option>
+                              <option value="matte_black">Black Faucet</option>
+                              <option value="brushed_brass">Brass Faucet</option>
+                              <option value="chrome">Chrome Faucet</option>
                             </select>
                           </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                        </>
+                      )}
+                    </div>
+                  </details>
                 );
               })()}
 
+              {/* Wall Upper / Floating Shelf Vertical Elevation (Whole-mm!) */}
               {(cab.type === 'wall' || cab.type === 'floating_shelf') && (() => {
-                const mountY =
-                  cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
-                const counterGapMm = mountY - 914; // 36" standard finished countertop
+                const mountY = Math.round(
+                  cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM,
+                );
+                const counterGapMm = Math.max(0, Math.round(mountY - 914));
+                const vStep = 25;
+                const vLbl = specs.unit === 'in' ? '1"' : '25mm';
                 const setY = (nextY: number, lbl: string) =>
                   void onUpdateCabinet(
                     {
@@ -966,31 +953,31 @@ export function StudioRightInspector({
                     { allowDirectX: true, undoLabel: lbl },
                   );
                 return (
-                  <div className="space-y-2 rounded border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                  <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
                     <DimensionInput
                       compact
                       label="Height Off Floor (Up / Down)"
                       valueMm={mountY}
                       unit={specs.unit}
-                      stepMm={25.4}
+                      stepMm={specs.unit === 'in' ? 25.4 : 25}
                       minMm={1016}
                       maxMm={2500}
                       onChangeMm={(v) => setY(v, `Move ${cab.name} vertically`)}
                     />
-                    <div className="grid grid-cols-4 gap-1">
+                    <div className="grid grid-cols-3 gap-1">
                       <button
                         type="button"
-                        onClick={() => setY(mountY - 25.4, `Lower ${cab.name} 1"`)}
+                        onClick={() => setY(mountY - vStep, `Lower ${cab.name}`)}
                         className="h-7 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                       >
-                        ↓ 1&quot;
+                        ↓ {vLbl}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setY(mountY + 25.4, `Raise ${cab.name} 1"`)}
+                        onClick={() => setY(mountY + vStep, `Raise ${cab.name}`)}
                         className="h-7 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                       >
-                        ↑ 1&quot;
+                        ↑ {vLbl}
                       </button>
                       <button
                         type="button"
@@ -1003,117 +990,75 @@ export function StudioRightInspector({
                       >
                         54&quot; Std
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setY(1422, `Snap ${cab.name} to 56" (20" gap)`)}
-                        className={`h-7 rounded border text-[10px] font-bold ${
-                          Math.abs(mountY - 1422) <= 10
-                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                            : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
-                        }`}
-                      >
-                        56&quot; (20&quot;)
-                      </button>
                     </div>
                     {mountY < 2000 && (
-                      <div
-                        className={`text-[10px] font-medium ${
-                          counterGapMm < 380
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-zinc-500'
-                        }`}
-                      >
-                        Backsplash gap above 36&quot; counter:{' '}
+                      <div className="text-[10px] text-zinc-500">
+                        Backsplash gap:{' '}
                         <strong className="font-mono">
-                          {formatDimension(Math.max(0, counterGapMm), specs.unit, 1)}
+                          {formatDimension(counterGapMm, specs.unit, 0)}
                         </strong>
-                        {counterGapMm >= 445 && counterGapMm <= 470 ? ' (NKBA 18" Std ✓)' : ''} ·
-                        Tip: drag up/down right in 3D!
+                        {counterGapMm >= 445 && counterGapMm <= 470 ? ' (18" Std ✓)' : ''}
                       </div>
                     )}
                   </div>
                 );
               })()}
 
-              {/* Quick Run-to-Ceiling & Crown Shortcut (Perimeter Wall Uppers & Tall Cabinets ONLY) */}
-              {!isIslandCab &&
-                (cab.type === 'wall' ||
-                  cab.type === 'tall' ||
-                  cab.type === 'appliance_cabinet') && (
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void onExtendToCeiling(cab)}
-                      className="flex min-h-8 flex-1 items-center justify-center gap-1 rounded border border-zinc-900 bg-zinc-50 px-2 text-[10px] font-bold text-zinc-900 hover:bg-zinc-900 hover:text-white dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
-                    >
-                      <ArrowUpToLine className="h-3.5 w-3.5" />
-                      Extend to Ceiling
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenRoomDimensions('walls')}
-                      className="min-h-8 rounded border border-zinc-300 bg-white px-2.5 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-                    >
-                      Crown / Stack
-                    </button>
-                  </div>
-                )}
-
-              {/* Perpendicular Island Alleyway (ONLY when an island item is selected) */}
+              {/* Collapsible Island Alleyway & Paneling Card (Islands Only) */}
               {isIslandCab && (() => {
-                const curAisle = activeCabinetWall.islandAisleMm ?? DEFAULT_ISLAND_AISLE_MM;
+                const curAisle = Math.round(activeCabinetWall.islandAisleMm ?? DEFAULT_ISLAND_AISLE_MM);
                 return (
-                  <div className="space-y-2 rounded border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
-                        Island Alleyway
+                  <details className="rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
+                    <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[11px] font-bold text-zinc-800 dark:text-zinc-200">
+                      <span>
+                        Island Alleyway &amp; Wrap ·{' '}
+                        <span className="font-mono font-normal text-zinc-500">
+                          {formatDimension(curAisle, specs.unit, 0)}
+                        </span>
                       </span>
-                      <span
-                        className={`font-mono text-[10px] font-bold ${
-                          curAisle < 914 ? 'text-rose-600' : 'text-emerald-700 dark:text-emerald-400'
-                        }`}
+                      <span className="text-[10px] opacity-60">▾</span>
+                    </summary>
+                    <div className="space-y-2 border-t border-zinc-200 p-2.5 dark:border-zinc-800">
+                      <DimensionInput
+                        compact
+                        label="Clear Walkway"
+                        valueMm={curAisle}
+                        unit={specs.unit}
+                        stepMm={25}
+                        minMm={MIN_ISLAND_AISLE_MM}
+                        maxMm={MAX_ISLAND_AISLE_MM}
+                        onChangeMm={(v) => void onUpdateIslandAisleMm(activeCabinetWall.id, Math.round(v))}
+                      />
+                      <div className="grid grid-cols-5 gap-1">
+                        {NKBA_AISLE_PRESETS.map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => void onUpdateIslandAisleMm(activeCabinetWall.id, p.mm)}
+                            className={`min-h-7 rounded border font-mono text-[10px] font-bold ${
+                              Math.abs(curAisle - p.mm) <= 8
+                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenRoomDimensions('island')}
+                        className="flex min-h-8 w-full items-center justify-center gap-1.5 rounded bg-zinc-900 px-2.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
                       >
-                        {curAisle < 914 ? '<36" Tight' : curAisle >= 1219 ? '≥48" 2-Cook' : '42"+ NKBA'}
-                      </span>
+                        <Sparkles className="h-3 w-3" />
+                        Style Island Paneling &amp; 12&quot; Overhang
+                      </button>
                     </div>
-                    <DimensionInput
-                      compact
-                      label="Clear Walkway"
-                      valueMm={curAisle}
-                      unit={specs.unit}
-                      minMm={MIN_ISLAND_AISLE_MM}
-                      maxMm={MAX_ISLAND_AISLE_MM}
-                      onChangeMm={(v) => void onUpdateIslandAisleMm(activeCabinetWall.id, v)}
-                    />
-                    <div className="grid grid-cols-5 gap-1">
-                      {NKBA_AISLE_PRESETS.map((p) => (
-                        <button
-                          key={p.label}
-                          type="button"
-                          onClick={() => void onUpdateIslandAisleMm(activeCabinetWall.id, p.mm)}
-                          className={`min-h-7 rounded border font-mono text-[10px] font-bold ${
-                            Math.abs(curAisle - p.mm) <= 8
-                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                              : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
-                          }`}
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenRoomDimensions('island')}
-                      className="flex min-h-8 w-full items-center justify-center gap-1.5 rounded bg-zinc-900 px-2.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      Style Island Back Paneling &amp; 12&quot; Overhang
-                    </button>
-                  </div>
+                  </details>
                 );
               })()}
 
-              {/* Panel-Ready Toggle (only when an appliance is selected) */}
+              {/* Panel-Ready Toggle (Appliances Only) */}
               {(cab.type === 'undercounter_appliance_opening' ||
                 cab.type === 'appliance_cabinet') && (() => {
                 const isOpening = cab.type === 'undercounter_appliance_opening';
@@ -1126,14 +1071,9 @@ export function StudioRightInspector({
                     : cab.applianceConfig?.panelLayout) ?? 'single';
 
                 return (
-                  <div className="space-y-2 rounded border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                  <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
                     <label className="flex cursor-pointer items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] font-bold">Panel-Ready Custom Front</div>
-                        <div className="text-[10px] text-zinc-500">
-                          Matches door style &amp; adds overlay cuts
-                        </div>
-                      </div>
+                      <span className="text-[11px] font-bold">Panel-Ready Custom Front</span>
                       <input
                         type="checkbox"
                         checked={isPaneled}
@@ -1146,7 +1086,7 @@ export function StudioRightInspector({
                                   panelReady: e.target.checked,
                                 },
                               },
-                              { allowDirectX: true, undoLabel: `Toggle panel-ready on ${cab.label}` },
+                              { allowDirectX: true, undoLabel: `Toggle panel-ready on ${cab.name}` },
                             );
                           } else if (cab.applianceConfig) {
                             void onUpdateCabinet(
@@ -1156,7 +1096,7 @@ export function StudioRightInspector({
                                   panelReady: e.target.checked,
                                 },
                               },
-                              { allowDirectX: true, undoLabel: `Toggle panel-ready on ${cab.label}` },
+                              { allowDirectX: true, undoLabel: `Toggle panel-ready on ${cab.name}` },
                             );
                           }
                         }}
@@ -1185,7 +1125,7 @@ export function StudioRightInspector({
                                     panelLayout: lid,
                                   },
                                 },
-                                { allowDirectX: true, undoLabel: `Change ${cab.label} panel layout` },
+                                { allowDirectX: true, undoLabel: `Change ${cab.name} panel layout` },
                               )
                             }
                             className={`h-7 rounded border text-[10px] font-bold ${
@@ -1203,44 +1143,70 @@ export function StudioRightInspector({
                 );
               })()}
 
-              {/* Joinery Method */}
+              {/* Collapsible Construction & Ceiling Options (Keeps Edit Panel Ultra-Clean!) */}
               {cab.type !== 'undercounter_appliance_opening' &&
                 cab.type !== 'floating_shelf' && (
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
-                      Carcass Joinery
-                    </label>
-                    <div className="grid grid-cols-3 gap-1">
-                      {JOINERY_OPTIONS.map((opt) => {
-                        const active = cab.joineryMethod === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() =>
-                              void onUpdateCabinet(
-                                { joineryMethod: opt.id },
-                                { allowDirectX: true, undoLabel: `Change ${cab.label} joinery` },
-                              )
-                            }
-                            className={`min-h-8 rounded border px-1.5 text-[10px] font-bold transition ${
-                              active
-                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                                : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
-                            }`}
-                          >
-                            {opt.shortLabel}
-                          </button>
-                        );
-                      })}
+                  <details className="rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
+                    <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[11px] font-bold text-zinc-700 dark:text-zinc-300">
+                      <span>
+                        Joinery &amp; Ceiling ·{' '}
+                        <span className="font-normal text-zinc-500">
+                          {JOINERY_OPTIONS.find((j) => j.id === cab.joineryMethod)?.shortLabel ??
+                            'Screws/Staples'}
+                        </span>
+                      </span>
+                      <span className="text-[10px] opacity-60">▾</span>
+                    </summary>
+                    <div className="space-y-2.5 border-t border-zinc-200 p-2.5 dark:border-zinc-800">
+                      <div className="grid grid-cols-3 gap-1">
+                        {JOINERY_OPTIONS.map((opt) => {
+                          const active = cab.joineryMethod === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() =>
+                                void onUpdateCabinet(
+                                  { joineryMethod: opt.id },
+                                  { allowDirectX: true, undoLabel: `Change ${cab.name} joinery` },
+                                )
+                              }
+                              className={`min-h-8 rounded border px-1.5 text-[10px] font-bold transition ${
+                                active
+                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                  : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                              }`}
+                            >
+                              {opt.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {!isIslandCab &&
+                        (cab.type === 'wall' ||
+                          cab.type === 'tall' ||
+                          cab.type === 'appliance_cabinet') && (
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void onExtendToCeiling(cab)}
+                              className="flex min-h-8 flex-1 items-center justify-center gap-1 rounded border border-zinc-900 bg-white px-2 text-[10px] font-bold text-zinc-900 hover:bg-zinc-900 hover:text-white dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+                            >
+                              <ArrowUpToLine className="h-3.5 w-3.5" />
+                              Extend to Ceiling
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenRoomDimensions('walls')}
+                              className="min-h-8 rounded border border-zinc-300 bg-white px-2.5 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                            >
+                              Crown
+                            </button>
+                          </div>
+                        )}
                     </div>
-                  </div>
+                  </details>
                 )}
-
-              <div className="flex items-center gap-1.5 pt-1 text-[11px] text-zinc-400">
-                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
-                <span>Tap any individual 3D panel to inspect its cut specs.</span>
-              </div>
             </div>
           ) : (
             <p className="text-xs text-zinc-400">Tap any cabinet in 3D or add one from the left bar.</p>
@@ -1298,31 +1264,7 @@ export function StudioRightInspector({
                         />
                       </div>
 
-                      <div className="flex flex-wrap gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void onUpdateCabinet(
-                              { leftFillerWidth: 19, leftEndTreatment: 'raw' },
-                              { undoLabel: `Add 3/4" left stile on ${cab.name}` },
-                            )
-                          }
-                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-                        >
-                          +3/4&quot; Stile L
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void onUpdateCabinet(
-                              { rightFillerWidth: 19, rightEndTreatment: 'raw' },
-                              { undoLabel: `Add 3/4" right stile on ${cab.name}` },
-                            )
-                          }
-                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-                        >
-                          +3/4&quot; Stile R
-                        </button>
+                      <div className="grid grid-cols-3 gap-1">
                         <button
                           type="button"
                           onClick={() =>
@@ -1331,9 +1273,9 @@ export function StudioRightInspector({
                               { undoLabel: `Add 1.5" wall scribe L on ${cab.name}` },
                             )
                           }
-                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                          className="h-7 rounded border border-zinc-300 bg-white text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                         >
-                          +1.5&quot; Wall L
+                          +1½&quot; Left
                         </button>
                         <button
                           type="button"
@@ -1343,9 +1285,9 @@ export function StudioRightInspector({
                               { undoLabel: `Add 1.5" wall scribe R on ${cab.name}` },
                             )
                           }
-                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                          className="h-7 rounded border border-zinc-300 bg-white text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                         >
-                          +1.5&quot; Wall R
+                          +1½&quot; Right
                         </button>
                         <button
                           type="button"
@@ -1355,7 +1297,7 @@ export function StudioRightInspector({
                               { undoLabel: `Clear fillers on ${cab.name}` },
                             )
                           }
-                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-500 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900"
+                          className="h-7 rounded border border-zinc-300 bg-white text-[10px] font-semibold text-zinc-500 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900"
                         >
                           Clear
                         </button>
