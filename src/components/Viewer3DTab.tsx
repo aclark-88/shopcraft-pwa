@@ -17,6 +17,7 @@ import {
   BookOpen,
   Camera,
   Copy,
+  FlipHorizontal2,
   Focus,
   Grid2x2,
   Layers,
@@ -28,6 +29,7 @@ import {
   PanelRightOpen,
   Redo2,
   Refrigerator,
+  RotateCw,
   Rows3,
   Ruler,
   ShieldCheck,
@@ -66,6 +68,7 @@ import {
   detectWallCollisions,
   findNearestValidX,
   getCabinetTotalWidthMm,
+  getNormalizedRotationDeg,
   isElevatedWallUnit,
   optimizeWallRun,
 } from '../engine/layoutEngine';
@@ -1984,7 +1987,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.position.rotationY ?? 0}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.backPanelTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -2325,6 +2328,38 @@ export function Viewer3DTab({
               </span>
               <span className="hidden max-w-36 truncate sm:inline">{activeBuild.cabinet.name}</span>
               <span className="h-3.5 w-px bg-zinc-300 dark:bg-zinc-700" />
+              <button
+                type="button"
+                onClick={() => {
+                  const cur = getNormalizedRotationDeg(activeBuild.cabinet);
+                  const next = ((cur + 180) % 360) as 0 | 90 | 180 | 270;
+                  void updateSelectedCabinet(
+                    { position: { ...activeBuild.cabinet.position, rotationY: next } },
+                    { undoLabel: `Flip ${activeBuild.cabinet.label} 180°` },
+                  );
+                }}
+                title="Flip cabinet 180° (face kitchen work aisle vs. room side)"
+                className="flex min-h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                <FlipHorizontal2 className="h-3 w-3" />
+                <span>Flip</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cur = getNormalizedRotationDeg(activeBuild.cabinet);
+                  const next = ((cur + 90) % 360) as 0 | 90 | 180 | 270;
+                  void updateSelectedCabinet(
+                    { position: { ...activeBuild.cabinet.position, rotationY: next } },
+                    { undoLabel: `Rotate ${activeBuild.cabinet.label} 90°` },
+                  );
+                }}
+                title="Rotate cabinet 90° (great for island end-cap niches & side panels)"
+                className="flex min-h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                <RotateCw className="h-3 w-3" />
+                <span>90°</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleDuplicateCabinet(activeBuild.cabinet)}

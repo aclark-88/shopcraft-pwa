@@ -217,6 +217,8 @@ export interface Cabinet {
   /** End panel / finish treatment on exposed left or right carcass gable */
   leftEndTreatment?: ExposedEndTreatment;
   rightEndTreatment?: ExposedEndTreatment;
+  /** Decorative finished back panel treatment (essential for exposed island cabinet backs!) */
+  backPanelTreatment?: ExposedEndTreatment;
   /** Optional per-cabinet material / finish override labels */
   carcassMaterialNote?: string;
   frontMaterialNote?: string;

@@ -548,6 +548,48 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
 
     addEndPanelTreatment('left', cabinet.leftEndTreatment);
     addEndPanelTreatment('right', cabinet.rightEndTreatment);
+
+    // Applied Island / Exposed Back Panel Treatment (Decorative 3/4" Shaker Wainscot Back or 1/4" Veneer Back Skin)
+    if (
+      cabinet.backPanelTreatment === 'applied_shaker_panel' ||
+      cabinet.backPanelTreatment === 'veneer_skin'
+    ) {
+      const backSpanW = totalSpanWithFillers;
+      if (cabinet.backPanelTreatment === 'applied_shaker_panel') {
+        const backCalc = calculateShakerFront({
+          id: 'back-shaker-panel',
+          label: 'Decorative Shaker Island Back Panel',
+          kind: 'door',
+          frontWidth: backSpanW,
+          frontHeight: fillerHeight,
+          specs,
+        });
+        shakerFronts.push(backCalc);
+        appendShakerParts(parts, cabinet, backCalc, specs, 1);
+      } else {
+        parts.push(
+          makePart({
+            id: `${cabinet.id}-back-veneer-skin`,
+            cabinetId: cabinet.id,
+            cabinetLabel: cabinet.label,
+            name: '1/4" Finished Veneer Island Back Skin',
+            category: 'filler_panel',
+            materialGroup: 'shaker_panel',
+            materialLabel: `1/4" Matching Veneer Ply (${specs.shakerPanelThickness}mm)`,
+            length: fillerHeight,
+            width: backSpanW,
+            thickness: specs.shakerPanelThickness,
+            quantity: 1,
+            grainLocked: true,
+            edgeBanding: { length1: false, length2: false, width1: false, width2: false },
+            millingNotes: [
+              'Glue & 23ga pin onto exposed rear of island cabinet (covers raw carcass back)',
+            ],
+            finishTags: ['Finished Island Back'],
+          }),
+        );
+      }
+    }
   };
 
   // --- Special Case: Undercounter Appliance Opening (Zero Carcass Box) ---

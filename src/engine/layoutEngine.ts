@@ -60,12 +60,44 @@ export interface WallRunMetrics {
 export const DEFAULT_WALL_CABINET_ELEVATION_MM = 1372; // 54" from finished floor
 
 /**
- * Total horizontal footprint of a cabinet including its left & right fillers/scribes.
+ * Normalizes a cabinet's Y-axis rotation to clean 90° architectural increments (0, 90, 180, 270 degrees).
+ * - 0°: Facing outward (+Z) toward the room
+ * - 180°: Flipped inward (-Z) facing the kitchen work aisle (standard for island base cabinets!)
+ * - 90°: Facing right (+X) — right island end-cap (e.g., feeding niche / bookshelf)
+ * - 270°: Facing left (-X) — left island end-cap
+ */
+export function getNormalizedRotationDeg(cab: Pick<Cabinet, 'position'>): 0 | 90 | 180 | 270 {
+  const raw = cab.position?.rotationY ?? 0;
+  const snapped = ((Math.round(raw / 90) * 90) % 360 + 360) % 360;
+  if (snapped === 90 || snapped === 180 || snapped === 270) return snapped;
+  return 0;
+}
+
+/**
+ * Total horizontal footprint of a cabinet along its wall/island X axis.
+ * When rotated 90° or 270° (island end-cap), its depth runs along X and its width runs along Z!
  */
 export function getCabinetTotalWidthMm(cab: Cabinet): number {
+  const rot = getNormalizedRotationDeg(cab);
+  if (rot === 90 || rot === 270) {
+    return roundMm(cab.depth);
+  }
   return roundMm(
     cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0),
   );
+}
+
+/**
+ * Total Z depth footprint of a cabinet in its wall/island coordinate frame.
+ */
+export function getCabinetFootprintDepthMm(cab: Cabinet): number {
+  const rot = getNormalizedRotationDeg(cab);
+  if (rot === 90 || rot === 270) {
+    return roundMm(
+      cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0),
+    );
+  }
+  return roundMm(cab.depth);
 }
 
 /**
@@ -94,7 +126,7 @@ export function getCabinetLocalBox(cab: Cabinet): CabinetBox3D {
     minY,
     maxY,
     minZ: 0,
-    maxZ: cab.depth,
+    maxZ: getCabinetFootprintDepthMm(cab),
   };
 }
 

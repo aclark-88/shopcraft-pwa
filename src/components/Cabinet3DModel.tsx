@@ -10,6 +10,7 @@ import {
   type WoodSpecies,
 } from '../types/specs';
 import { getCustomGeometryMetrics } from '../engine/cabinetEngine';
+import { getNormalizedRotationDeg } from '../engine/layoutEngine';
 import { getLedColorHex } from '../engine/lightingEngine';
 
 const woodTextureCache = new Map<string, THREE.CanvasTexture>();
@@ -580,8 +581,15 @@ export function Cabinet3DModel({
   const ledGlowHex = getLedColorHex(specs.ledColorTempK);
   const grooveW = specs.ledChannelProfile === 'corner_45' ? 14 : (specs.ledGrooveWidthMm ?? 17.5);
 
-  // Outer wall-aligned group: local origin (0, 0, 0) = left outer edge (incl. left filler) flush at back wall.
-  // Inner carcass group shifts right by (leftFiller + W/2) and forward by (D/2) so all depths align flush to wall Z=0!
+  // Outer wall-aligned group: local origin (0, 0, 0) = left outer edge flush at back wall/island line.
+  // Exact 90° increment rotation (0° Room | 180° Kitchen Work Side | 90° Right End | 270° Left End)
+  // pivots around the exact footprint center so cabinets stay dead-aligned on islands!
+  const cabRotDeg = getNormalizedRotationDeg(cabinet);
+  const cabRotRad = (cabRotDeg * Math.PI) / 180;
+  const isQuarterTurn = cabRotDeg === 90 || cabRotDeg === 270;
+  const footprintX = isQuarterTurn ? D : totalSpanW;
+  const footprintZ = isQuarterTurn ? totalSpanW : D;
+  const spanOffsetX = (rightFiller - leftFiller) / 2;
   const carcassCenterX = leftFiller + W / 2;
   const carcassCenterZ = D / 2;
 
@@ -702,7 +710,8 @@ export function Cabinet3DModel({
         rotation={[0, rotationY, 0]}
         onPointerDown={handleGroupPointerDown}
       >
-        <group position={[carcassCenterX * S, 0, carcassCenterZ * S]}>
+        <group position={[(footprintX / 2) * S, 0, (footprintZ / 2) * S]} rotation={[0, cabRotRad, 0]}>
+        <group position={[-spanOffsetX * S, 0, 0]}>
           {cfg?.leftEndPanel && (
             <BoxPart
               id={`${cabinet.id}-end-panel-left`}
@@ -1039,6 +1048,7 @@ export function Cabinet3DModel({
             </group>
           )}
         </group>
+        </group>
       </group>
     );
   }
@@ -1343,7 +1353,8 @@ export function Cabinet3DModel({
       rotation={[0, rotationY, 0]}
       onPointerDown={handleGroupPointerDown}
     >
-      <group position={[carcassCenterX * S, 0, carcassCenterZ * S]}>
+      <group position={[(footprintX / 2) * S, 0, (footprintZ / 2) * S]} rotation={[0, cabRotRad, 0]}>
+      <group position={[-spanOffsetX * S, 0, 0]}>
         {/* Subtle Architectural Selection Outline on Floor (or Drag / Swap / Collision Alert) */}
         {(selected || isColliding || isDragging || isSwapTarget) && (
           <mesh
@@ -1785,6 +1796,67 @@ export function Cabinet3DModel({
                     'Right 1/4" Finished Veneer Skin',
                     boxH,
                     skinDepth,
+                    specs.shakerPanelThickness,
+                  )}
+                />
+              )}
+
+              {/* 3D Applied Decorative Island Back Panel (3/4" Shaker Wainscot Back OR 1/4" Veneer Skin) */}
+              {cabinet.backPanelTreatment === 'applied_shaker_panel' && (
+                <group
+                  position={[
+                    spanCenterX * S,
+                    0,
+                    (-D / 2 - specs.shakerThickness / 2 - ex * 1.3) * S,
+                  ]}
+                  rotation={[0, Math.PI, 0]}
+                >
+                  <ShakerPanel3D
+                    idPrefix={`${cabinet.id}-back-shaker-panel-stiles`}
+                    centerX={0}
+                    centerY={boxCenterY}
+                    centerZ={0}
+                    width={totalSpanW}
+                    height={boxH}
+                    thickness={specs.shakerThickness}
+                    stileWidth={specs.shakerStileWidth}
+                    railWidth={specs.shakerRailWidth}
+                    panelThickness={specs.shakerPanelThickness}
+                    colorFrame={shakerFrameColor}
+                    colorPanel={shakerPanelColor}
+                    doorStyle={activeDoorStyle}
+                    woodMap={frontWoodMap}
+                    roughness={frontRoughness}
+                    selectedPartId={selectedPartId}
+                    onSelect={makeClick(
+                      `${cabinet.id}-back-shaker-panel-stiles`,
+                      'Decorative Shaker Island Back Panel',
+                      boxH,
+                      totalSpanW,
+                      specs.shakerThickness,
+                    )}
+                  />
+                </group>
+              )}
+              {cabinet.backPanelTreatment === 'veneer_skin' && (
+                <BoxPart
+                  id={`${cabinet.id}-back-veneer-skin`}
+                  pos={[
+                    spanCenterX,
+                    boxCenterY,
+                    -D / 2 - specs.shakerPanelThickness / 2 - ex * 1.25,
+                  ]}
+                  size={[totalSpanW, boxH, specs.shakerPanelThickness]}
+                  color={shakerPanelColor}
+                  map={frontWoodMap}
+                  roughness={frontRoughness}
+                  edgeColor={edgeTint}
+                  selected={selectedPartId === `${cabinet.id}-back-veneer-skin`}
+                  onClick={makeClick(
+                    `${cabinet.id}-back-veneer-skin`,
+                    '1/4" Finished Veneer Island Back Skin',
+                    boxH,
+                    totalSpanW,
                     specs.shakerPanelThickness,
                   )}
                 />
@@ -2484,6 +2556,7 @@ export function Cabinet3DModel({
           })()}
         </group>
       )}
+      </group>
       </group>
     </group>
   );

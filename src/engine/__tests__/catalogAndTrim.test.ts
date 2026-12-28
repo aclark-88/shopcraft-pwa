@@ -13,7 +13,12 @@ import {
 } from '../applianceService';
 import { calculateProjectLightingBom, getCabinetLedGrooves } from '../lightingEngine';
 import { buildRunToCeilingUpdates, calculateCeilingRunPlan } from '../ceilingEngine';
-import { calculateDragDropX, detectWallCollisions } from '../layoutEngine';
+import {
+  calculateDragDropX,
+  detectWallCollisions,
+  getCabinetLocalBox,
+  getNormalizedRotationDeg,
+} from '../layoutEngine';
 import { analyzeRoomTrimAndEnds } from '../trimAdvisor';
 import type { Cabinet } from '../../types/cabinet';
 
@@ -413,5 +418,40 @@ describe('Panel-Ready Appliances, Home Depot/Lowes URL Parser & Door Style Modes
       DEFAULT_SHOP_SPECS,
     );
     expect(recs.some((r) => r.id === 'conflict-both-' + cab.id + '-left')).toBe(true);
+  });
+
+  it('swaps X/Z footprint on 90°/270° island rotation and emits decorative Shaker island back panel parts', () => {
+    const basePreset = CABINET_CATALOG.find((p) => p.id === 'std-base-double')!;
+    const islandCab = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r1',
+      wallId: 'wall-island',
+      label: 'IB1',
+      widthMm: 914,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'one_top_drawer',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+
+    // At 180° (flipped to face kitchen work aisle): footprint remains 914 X × 610 Z
+    islandCab.position.rotationY = 180;
+    islandCab.backPanelTreatment = 'applied_shaker_panel';
+    expect(getNormalizedRotationDeg(islandCab)).toBe(180);
+    const box180 = getCabinetLocalBox(islandCab);
+    expect(box180.maxX - box180.minX).toBe(914);
+    expect(box180.maxZ - box180.minZ).toBe(610);
+
+    // Emits 5-piece Decorative Shaker Island Back Panel parts in cut list
+    const built = buildCabinet(islandCab, DEFAULT_SHOP_SPECS);
+    expect(built.parts.some((p) => p.name.includes('Decorative Shaker Island Back Panel — Stiles'))).toBe(true);
+    expect(built.parts.some((p) => p.name.includes('Decorative Shaker Island Back Panel — Center Panel'))).toBe(true);
+
+    // At 90° (end-cap orientation): X footprint swaps to depth (610), Z footprint swaps to width (914)
+    islandCab.position.rotationY = 90;
+    const box90 = getCabinetLocalBox(islandCab);
+    expect(box90.maxX - box90.minX).toBe(610);
+    expect(box90.maxZ - box90.minZ).toBe(914);
   });
 });

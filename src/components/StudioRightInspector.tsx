@@ -5,6 +5,8 @@ import {
   ArrowUpToLine,
   CheckCircle2,
   Copy,
+  FlipHorizontal2,
+  RotateCw,
   ShieldCheck,
   Trash2,
   Wand2,
@@ -24,6 +26,7 @@ import { JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
 import {
   DEFAULT_WALL_CABINET_ELEVATION_MM,
   getCabinetTotalWidthMm,
+  getNormalizedRotationDeg,
   type WallRunMetrics,
 } from '../engine/layoutEngine';
 import { getCabinetLedGrooves } from '../engine/lightingEngine';
@@ -362,6 +365,66 @@ export function StudioRightInspector({
                   }
                 />
               </div>
+
+              {/* Orientation & Island Rotation Controls (0° Room · 180° Kitchen · 90°/270° Island End-Caps) */}
+              {cab.type !== 'floating_shelf' && (() => {
+                const rotDeg = getNormalizedRotationDeg(cab);
+                const setRot = (nextDeg: 0 | 90 | 180 | 270) =>
+                  void onUpdateCabinet(
+                    { position: { ...cab.position, rotationY: nextDeg } },
+                    { undoLabel: `Rotate ${cab.label} to ${nextDeg}°` },
+                  );
+                return (
+                  <div className="space-y-1.5 rounded border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
+                        Cabinet Orientation ({rotDeg}°)
+                      </span>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setRot(((rotDeg + 180) % 360) as 0 | 90 | 180 | 270)}
+                          className="flex h-6 items-center gap-1 rounded border border-zinc-300 bg-white px-2 text-[10px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                        >
+                          <FlipHorizontal2 className="h-3 w-3" />
+                          Flip 180°
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRot(((rotDeg + 90) % 360) as 0 | 90 | 180 | 270)}
+                          className="flex h-6 items-center gap-1 rounded border border-zinc-300 bg-white px-2 text-[10px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                        >
+                          <RotateCw className="h-3 w-3" />
+                          90°
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          [0, '0° Out'],
+                          [180, '180° In'],
+                          [90, '90° R'],
+                          [270, '270° L'],
+                        ] as const
+                      ).map(([deg, lbl]) => (
+                        <button
+                          key={deg}
+                          type="button"
+                          onClick={() => setRot(deg)}
+                          className={`h-7 rounded border font-mono text-[10px] font-bold transition ${
+                            rotDeg === deg
+                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                              : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {(cab.type === 'wall' || cab.type === 'floating_shelf') && (
                 <DimensionInput
@@ -745,6 +808,30 @@ export function StudioRightInspector({
                         ))}
                       </select>
                     </div>
+                  </div>
+                  <div className="border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                    <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                      Island / Exposed Back Panel (Rear Face)
+                    </label>
+                    <select
+                      value={cab.backPanelTreatment ?? 'raw'}
+                      onChange={(e) =>
+                        void onUpdateCabinet(
+                          { backPanelTreatment: e.target.value as ExposedEndTreatment },
+                          { allowDirectX: true, undoLabel: `Set ${cab.label} island back panel` },
+                        )
+                      }
+                      className="h-8 w-full rounded border border-zinc-300 bg-white px-2 text-[10px] font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                    >
+                      <option value="raw">Raw Carcass Back (Against Wall)</option>
+                      <option value="applied_shaker_panel">
+                        3/4&quot; Decorative Shaker Island Back Panel
+                      </option>
+                      <option value="veneer_skin">
+                        1/4&quot; Finished Veneer Island Back Skin
+                      </option>
+                      <option value="finished_veneer">Finished Veneer Rear Face</option>
+                    </select>
                   </div>
                   <p className="text-[10px] leading-snug text-zinc-500">
                     Each side uses either a <strong>Wall/Divider Scribe</strong> OR an{' '}
