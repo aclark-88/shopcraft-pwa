@@ -19,6 +19,10 @@ import {
 } from 'lucide-react';
 import { getBlumSlideSpec, JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
 import { calculateDoorOverlay } from '../engine/math';
+import {
+  testGeminiConnection,
+  type GeminiConnectionTestResult,
+} from '../engine/geminiService';
 import { formatDimension } from '../utils/units';
 import {
   applyJoineryToAllCabinets,
@@ -77,6 +81,8 @@ export function ShopSpecsDrawer({
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [joineryApplyMsg, setJoineryApplyMsg] = useState<string | null>(null);
   const [gistBusy, setGistBusy] = useState(false);
+  const [geminiTesting, setGeminiTesting] = useState(false);
+  const [geminiTestResult, setGeminiTestResult] = useState<GeminiConnectionTestResult | null>(null);
   const [newToolName, setNewToolName] = useState('');
   const [storageInfo, setStorageInfo] = useState<{
     persisted: boolean;
@@ -1058,20 +1064,71 @@ export function ShopSpecsDrawer({
                 </div>
               )}
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
-              <label className="mb-1.5 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-100">
-                <KeyRound className="h-4 w-4 text-amber-500" />
-                Gemini API Key (Stored Locally Only)
-              </label>
-              <input
-                type="password"
-                value={geminiApiKey}
-                onChange={(e) => onUpdateGeminiKey(e.target.value)}
-                placeholder="AIza..."
-                className="h-11 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-sm text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
-              />
-              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                Saved only in your iPad/browser IndexedDB. Never included in JSON exports.
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                  <KeyRound className="h-4 w-4 text-amber-500" />
+                  Gemini API Key (Stored Locally Only)
+                </label>
+                {geminiApiKey.trim() ? (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    Saved · {geminiApiKey.trim().slice(0, 6)}…{geminiApiKey.trim().slice(-4)}
+                  </span>
+                ) : (
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 underline dark:text-amber-400"
+                  >
+                    Get API Key
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={geminiApiKey}
+                  onChange={(e) => {
+                    setGeminiTestResult(null);
+                    onUpdateGeminiKey(e.target.value);
+                  }}
+                  placeholder="AIza..."
+                  className="h-11 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-sm text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  disabled={geminiTesting || !geminiApiKey.trim()}
+                  onClick={async () => {
+                    setGeminiTesting(true);
+                    const res = await testGeminiConnection(geminiApiKey, 'gemini-helium');
+                    setGeminiTestResult(res);
+                    setGeminiTesting(false);
+                  }}
+                  className="min-h-11 shrink-0 rounded-lg bg-slate-900 px-3.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-slate-950"
+                >
+                  {geminiTesting ? 'Testing...' : 'Test Key'}
+                </button>
+              </div>
+              {geminiTestResult && (
+                <div
+                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-semibold ${
+                    geminiTestResult.ok
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                      : 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
+                  }`}
+                >
+                  {geminiTestResult.ok ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+                  )}
+                  <span>{geminiTestResult.message}</span>
+                </div>
+              )}
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Saved only in this device/app&apos;s IndexedDB (never exported to GitHub Gist or JSON backups). If you use the iPad Home Screen app, paste your key once inside the Home Screen app and tap <strong>Test Key</strong>.
               </p>
             </div>
 

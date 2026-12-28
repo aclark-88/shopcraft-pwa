@@ -12,8 +12,79 @@ export interface AiArchitectResponse {
   deterministicIssues: ValidationIssue[];
 }
 
-export type GeminiArchitectModel = 'gemini-4-hydrogen' | 'gemini-4-neon';
+export type GeminiArchitectModel = 'gemini-helium' | 'gemini-4-neon' | 'gemini-4-carbon';
 export type GeminiImageModel = 'gemini-nano-banana-3' | 'gemini-nano-banana-2.1';
+
+export interface GeminiConnectionTestResult {
+  ok: boolean;
+  model: string;
+  latencyMs: number;
+  message: string;
+}
+
+/**
+ * Fires a lightweight real ping to Gemini using the user's saved API key
+ * so they can confirm 100% that Gemini is connected and responding.
+ */
+export async function testGeminiConnection(
+  apiKey: string,
+  model: GeminiArchitectModel = 'gemini-helium',
+): Promise<GeminiConnectionTestResult> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) {
+    return {
+      ok: false,
+      model,
+      latencyMs: 0,
+      message: 'No Gemini API key entered yet. Paste your AIza... key from Google AI Studio.',
+    };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      model,
+      latencyMs: 0,
+      message: 'Device is currently offline. Connect to Wi-Fi to test Gemini.',
+    };
+  }
+
+  const startedAt = performance.now();
+  try {
+    const ai = new GoogleGenAI({ apiKey: cleanKey });
+    const interaction = await ai.interactions.create({
+      model,
+      input: 'Reply with exactly the two words: ShopCraft Ready',
+      store: false,
+    });
+    const latencyMs = Math.round(performance.now() - startedAt);
+    const replyText = (interaction.output_text ?? '').trim();
+    return {
+      ok: true,
+      model,
+      latencyMs,
+      message: replyText
+        ? `Connected to ${model} (${latencyMs}ms) — "${replyText.slice(0, 60)}"`
+        : `Connected to ${model} (${latencyMs}ms).`,
+    };
+  } catch (err) {
+    const latencyMs = Math.round(performance.now() - startedAt);
+    const raw = err instanceof Error ? err.message : String(err);
+    let friendly = raw;
+    if (/401|403|API_KEY_INVALID|permission/i.test(raw)) {
+      friendly = 'API key was rejected (401/403). Double-check your key in Google AI Studio.';
+    } else if (/404|not found/i.test(raw)) {
+      friendly = `Model "${model}" was not found for this key (404). Try switching models.`;
+    } else if (/429|quota|RESOURCE_EXHAUSTED/i.test(raw)) {
+      friendly = 'Rate limit or quota reached (429). Check your Google AI Studio billing/quota.';
+    }
+    return {
+      ok: false,
+      model,
+      latencyMs,
+      message: friendly,
+    };
+  }
+}
 
 const CABINET_ARCHITECT_RESPONSE_SCHEMA = {
   type: 'object',
@@ -54,6 +125,7 @@ const CABINET_ARCHITECT_RESPONSE_SCHEMA = {
               'appliance_cabinet',
               'island_feeding_niche',
               'undercounter_appliance_opening',
+              'floating_shelf',
             ],
           },
           width: { type: 'number' },
@@ -325,13 +397,25 @@ CRITICAL RULES:
     },
   });
 
-  const rawText = response.output_text ?? '{}';
-  const parsed = JSON.parse(rawText) as {
+  const rawText = (response.output_text ?? '').trim();
+  let parsed: {
     reply?: string;
     action?: AiArchitectResponse['action'];
     cabinets?: RawAiCabinet[];
     aiWarnings?: string[];
   };
+  try {
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    parsed = JSON.parse(cleaned || '{}');
+  } catch {
+    // Graceful conversational fallback if model replied in natural prose
+    parsed = {
+      reply: rawText || 'Design analysis complete.',
+      action: 'advice_only',
+      cabinets: [],
+      aiWarnings: [],
+    };
+  }
 
   const normalizedCabinets = normalizeAiCabinets(parsed.cabinets ?? [], room.id);
 

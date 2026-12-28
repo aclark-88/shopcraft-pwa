@@ -331,13 +331,12 @@ Return ONLY a single raw JSON object (no markdown fences, no commentary) with th
 }`;
 
   const interaction = await ai.interactions.create({
-    model: 'gemini-4-hydrogen',
+    model: 'gemini-helium',
     input: prompt,
     tools: [{ type: 'google_search' }],
   });
 
-  const outputs = (interaction as { outputs?: Array<{ type?: string; text?: string }> }).outputs ?? [];
-  const textOutput = [...outputs].reverse().find((o) => o.type === 'text' && o.text)?.text ?? '';
+  const textOutput = interaction.output_text ?? '';
 
   // Extract JSON object cleanly even if search grounding wrapped it in text or fences
   const jsonMatch = textOutput.match(/\{[\s\S]*\}/);

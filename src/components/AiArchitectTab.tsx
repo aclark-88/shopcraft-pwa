@@ -1,14 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Download,
   Image as ImageIcon,
   KeyRound,
+  Mic,
+  MicOff,
   Send,
   Sparkles,
   Trash2,
+  Volume2,
+  VolumeX,
   Wand2,
+  Wifi,
 } from 'lucide-react';
 import { db } from '../db/database';
 import type { Cabinet, Room } from '../types/cabinet';
@@ -16,10 +21,32 @@ import type { ShopSpecs } from '../types/specs';
 import {
   askCabinetArchitect,
   generatePhotorealisticRender,
+  testGeminiConnection,
   type AiArchitectResponse,
   type GeminiArchitectModel,
+  type GeminiConnectionTestResult,
   type GeminiImageModel,
 } from '../engine/geminiService';
+
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }> }) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+function getSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: new () => BrowserSpeechRecognition;
+    webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
 
 interface ChatMessage {
   id: string;
@@ -63,7 +90,7 @@ export function AiArchitectTab({
   const [mode, setMode] = useState<'chat' | 'render'>(() =>
     attachedClayPng ? 'render' : 'chat',
   );
-  const [model, setModel] = useState<GeminiArchitectModel>('gemini-4-hydrogen');
+  const [model, setModel] = useState<GeminiArchitectModel>('gemini-helium');
   const [imageModel, setImageModel] = useState<GeminiImageModel>('gemini-nano-banana-3');
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -71,6 +98,84 @@ export function AiArchitectTab({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastInteractionId, setLastInteractionId] = useState<string | undefined>(undefined);
+
+  // Live API Key Connection Status & Hands-Free Voice Talk-to-Gemini State
+  const [testingKey, setTestingKey] = useState(false);
+  const [testResult, setTestResult] = useState<GeminiConnectionTestResult | null>(null);
+  const [isListening, setIsListening] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(false);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const speechSupported = Boolean(getSpeechRecognitionCtor());
+  const hasApiKey = geminiApiKey.trim().length > 0;
+  const maskedKey = hasApiKey
+    ? `${geminiApiKey.trim().slice(0, 6)}…${geminiApiKey.trim().slice(-4)}`
+    : '';
+
+  useEffect(() => {
+    setTestResult(null);
+  }, [geminiApiKey, model]);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const handleTestConnection = async () => {
+    setTestingKey(true);
+    setErrorMsg(null);
+    const res = await testGeminiConnection(geminiApiKey, model);
+    setTestResult(res);
+    setTestingKey(false);
+  };
+
+  const toggleVoiceListening = () => {
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setErrorMsg('Voice dictation is not supported in this browser. Use iPad keyboard dictation or Safari.');
+      return;
+    }
+    setErrorMsg(null);
+    const rec = new Ctor();
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.lang = 'en-US';
+    let finalTranscript = '';
+
+    rec.onresult = (ev) => {
+      let combined = '';
+      for (let i = 0; i < ev.results.length; i++) {
+        const res = ev.results[i];
+        const txt = res[0]?.transcript ?? '';
+        combined += txt;
+        if (res.isFinal) finalTranscript = combined.trim();
+      }
+      setInputText(combined);
+    };
+    rec.onerror = (ev) => {
+      setIsListening(false);
+      if (ev.error && ev.error !== 'no-speech' && ev.error !== 'aborted') {
+        setErrorMsg(`Microphone dictation error (${ev.error}). Check iPad Safari microphone permission.`);
+      }
+    };
+    rec.onend = () => {
+      setIsListening(false);
+      if (finalTranscript && geminiApiKey.trim()) {
+        void handleSend(finalTranscript);
+      }
+    };
+    recognitionRef.current = rec;
+    setIsListening(true);
+    rec.start();
+  };
 
   // Photorealistic Clay-to-Render studio state
   const [paintColor, setPaintColor] = useState('Sherwin-Williams Evergreen Fog (muted sage green) satin Shaker');
@@ -125,6 +230,13 @@ export function AiArchitectTab({
           proposal: result,
         },
       ]);
+
+      if (speakReplies && result.reply && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(result.reply);
+        utter.rate = 1.04;
+        window.speechSynthesis.speak(utter);
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Gemini API call failed. Check your API key and network.',
@@ -223,8 +335,9 @@ export function AiArchitectTab({
               onChange={(e) => setModel(e.target.value as GeminiArchitectModel)}
               className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
             >
-              <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Fast &amp; Balanced)</option>
+              <option value="gemini-helium">Gemini Helium (Fast &amp; Smart Default)</option>
               <option value="gemini-4-neon">Gemini 4 Neon (Deep Layout Reasoning)</option>
+              <option value="gemini-4-carbon">Gemini 4 Carbon (Frontier Reasoning)</option>
             </select>
           ) : (
             <select
@@ -238,18 +351,85 @@ export function AiArchitectTab({
             </select>
           )}
 
-          {!geminiApiKey.trim() && (
+          {hasApiKey ? (
+            <button
+              type="button"
+              disabled={testingKey}
+              onClick={() => void handleTestConnection()}
+              className={`flex min-h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
+                testResult?.ok
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                  : testResult && !testResult.ok
+                    ? 'border-rose-500 bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300'
+                    : 'border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:border-emerald-600 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
+              }`}
+            >
+              <Wifi className={`h-3.5 w-3.5 ${testingKey ? 'animate-pulse' : ''}`} />
+              {testingKey
+                ? 'Testing...'
+                : testResult?.ok
+                  ? `Connected (${testResult.latencyMs}ms)`
+                  : `Key Saved (${maskedKey}) · Test`}
+            </button>
+          ) : (
             <button
               type="button"
               onClick={onOpenSpecs}
               className="flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-500 bg-amber-500/15 px-3 text-xs font-bold text-amber-700 dark:text-amber-300"
             >
               <KeyRound className="h-3.5 w-3.5" />
-              Set Gemini API Key
+              Add Gemini API Key
             </button>
           )}
         </div>
       </div>
+
+      {/* Live API Connection Test Result Banner */}
+      {testResult && (
+        <div
+          className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+            testResult.ok
+              ? 'border-emerald-400 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+              : 'border-rose-400 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {testResult.ok ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+            )}
+            <span>{testResult.message}</span>
+          </div>
+          {!testResult.ok && (
+            <button
+              type="button"
+              onClick={onOpenSpecs}
+              className="shrink-0 rounded bg-rose-600 px-2.5 py-1 text-[10px] font-bold text-white uppercase"
+            >
+              Edit Key
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Helpful Local-Key Notice when no key is detected in THIS browser / PWA container */}
+      {!hasApiKey && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          <div>
+            <strong>No Gemini API key detected on this device/app container yet.</strong> Note: iPad
+            Safari and your Home Screen ShopCraft app store local keys separately for security —
+            paste your key once in Shop Specs and tap <em>Test</em>.
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSpecs}
+            className="min-h-8 shrink-0 rounded-lg bg-amber-500 px-3 text-xs font-bold text-slate-950"
+          >
+            Enter Key Now
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="flex items-center gap-2 rounded-xl border border-rose-500/50 bg-rose-500/10 p-3 text-xs font-semibold text-rose-800 dark:text-rose-200">
@@ -382,8 +562,46 @@ export function AiArchitectTab({
             )}
           </div>
 
-          {/* Chat Input Bar */}
-          <div className="flex gap-2">
+          {/* Chat Input Bar + Hands-Free Voice Talk-to-Gemini Microphone */}
+          <div className="flex items-center gap-2">
+            {speechSupported && (
+              <button
+                type="button"
+                onClick={toggleVoiceListening}
+                title={
+                  isListening
+                    ? 'Stop listening and send'
+                    : 'Tap and talk to Gemini (iPad & Desktop voice input)'
+                }
+                className={`flex h-12 shrink-0 items-center gap-1.5 rounded-2xl border px-3.5 text-xs font-bold transition ${
+                  isListening
+                    ? 'animate-pulse border-rose-600 bg-rose-600 text-white shadow-md'
+                    : 'border-slate-300 bg-white text-slate-800 hover:border-zinc-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'
+                }`}
+              >
+                {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                <span className="hidden sm:inline">{isListening ? 'Listening...' : 'Talk'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSpeakReplies((v) => {
+                  if (v && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                  }
+                  return !v;
+                });
+              }}
+              title={speakReplies ? 'Mute spoken Gemini replies' : 'Read Gemini replies aloud'}
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition ${
+                speakReplies
+                  ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                  : 'border-slate-300 bg-white text-slate-500 hover:border-zinc-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+              }`}
+            >
+              {speakReplies ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
             <input
               type="text"
               value={inputText}
@@ -391,7 +609,11 @@ export function AiArchitectTab({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !loading) void handleSend();
               }}
-              placeholder="Describe cabinets to design, resize, or check against your shop specs..."
+              placeholder={
+                isListening
+                  ? 'Listening... speak your cabinet design question or request'
+                  : 'Ask Gemini anything about your kitchen, cabinets, clearances, or tap Talk...'
+              }
               className="h-12 flex-1 rounded-2xl border border-slate-300 bg-white px-4 text-sm focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
             />
             <button

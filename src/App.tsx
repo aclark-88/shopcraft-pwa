@@ -537,13 +537,25 @@ export function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative flex h-11 shrink-0 items-center px-2 text-[11px] font-bold tracking-[0.09em] uppercase transition ${
+                className={`relative flex h-11 shrink-0 items-center gap-1.5 px-2 text-[11px] font-bold tracking-[0.09em] uppercase transition ${
                   active
                     ? 'text-zinc-950 dark:text-white'
                     : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
                 }`}
               >
                 {tab.label}
+                {tab.id === 'ai' && (
+                  <span
+                    title={
+                      settings?.geminiApiKey?.trim()
+                        ? 'Gemini API key saved on this device'
+                        : 'Gemini API key not set on this device yet'
+                    }
+                    className={`h-2 w-2 rounded-full ${
+                      settings?.geminiApiKey?.trim() ? 'bg-emerald-500' : 'bg-amber-400'
+                    }`}
+                  />
+                )}
                 {active && (
                   <span className="absolute right-0 bottom-0 left-0 h-[2.5px] bg-zinc-950 dark:bg-white" />
                 )}
@@ -643,7 +655,7 @@ export function App() {
               onClearSketch={() => setAttachedSketchPng(null)}
               onClearClay={() => setAttachedClayPng(null)}
               onOpenSpecs={() => {
-                setFocusSyncSection(false);
+                setFocusSyncSection(true);
                 setSpecsOpen(true);
               }}
             />
