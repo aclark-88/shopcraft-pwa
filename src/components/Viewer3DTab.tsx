@@ -25,6 +25,7 @@ import {
   Layers,
   Lightbulb,
   List,
+  Mic,
   MoveHorizontal,
   Palette,
   PanelRightClose,
@@ -89,6 +90,10 @@ import {
   analyzeRoomTrimAndEnds,
   type TrimRecommendation,
 } from '../engine/trimAdvisor';
+import {
+  executeStudioCommands,
+  type Studio3DCommand,
+} from '../engine/studioCommandEngine';
 import { validateRoomBuild } from '../engine/validator';
 import { formatDimension, roundMm } from '../utils/units';
 import { ApplianceModal } from './ApplianceModal';
@@ -117,6 +122,7 @@ interface Viewer3DTabProps {
   forcedMode?: '3d' | 'elevations';
   onUpdateSpecs?: (patch: Partial<ShopSpecs>) => void;
   onSendClayToRender: (pngDataUrl: string) => void;
+  onOpenApiKeySettings?: () => void;
 }
 
 interface WallPlacement3D {
@@ -372,6 +378,7 @@ export function Viewer3DTab({
   forcedMode = '3d',
   onUpdateSpecs,
   onSendClayToRender,
+  onOpenApiKeySettings,
 }: Viewer3DTabProps) {
   const [selectedCabinetId, setSelectedCabinetId] = useState<string | null>(
     () => cabinets[0]?.id ?? null,
@@ -381,7 +388,7 @@ export function Viewer3DTab({
     windowId: string;
   } | null>(null);
   const [selectedPart, setSelectedPart] = useState<SelectedPartInfo | null>(null);
-  const [inspectorTab, setInspectorTab] = useState<'edit' | 'trim_light' | 'check'>('edit');
+  const [inspectorTab, setInspectorTab] = useState<'edit' | 'trim_light' | 'check' | 'ai'>('edit');
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [itemsDrawerOpen, setItemsDrawerOpen] = useState(false);
   const [activeWallScope, setActiveWallScope] = useState<string>('all');
@@ -1557,6 +1564,45 @@ export function Viewer3DTab({
     }
   };
 
+  const handleExecuteAiCommands = async (
+    commands: Studio3DCommand[],
+    undoLabel: string,
+  ): Promise<string[]> => {
+    if (!room || commands.length === 0) return [];
+    pushUndoSnapshot(undoLabel);
+
+    const exec = executeStudioCommands({
+      room,
+      cabinets,
+      specs,
+      commands,
+    });
+
+    await db.transaction('rw', [db.rooms, db.cabinets], async () => {
+      await db.rooms.put(exec.nextRoom);
+      if (exec.deletedCabinetIds.length > 0) {
+        await db.cabinets.bulkDelete(exec.deletedCabinetIds);
+      }
+      if (exec.nextCabinets.length > 0) {
+        await db.cabinets.bulkPut(exec.nextCabinets);
+      }
+    });
+
+    if (Object.keys(exec.specsPatch).length > 0) {
+      onUpdateSpecs?.(exec.specsPatch);
+    }
+    if (exec.selectedWindowRef) {
+      setSelectedWindowRef(exec.selectedWindowRef);
+    } else if (exec.selectedCabinetId) {
+      setSelectedWindowRef(null);
+      setSelectedCabinetId(exec.selectedCabinetId);
+    }
+    if (exec.appliedSummaries.length > 0) {
+      showToast(`AI applied: ${exec.appliedSummaries.join(' · ')}`);
+    }
+    return exec.appliedSummaries;
+  };
+
   const handleDeleteCabinet = async (cabToDelete?: Cabinet) => {
     const target = cabToDelete ?? activeBuild?.cabinet;
     if (!target) return;
@@ -1729,8 +1775,30 @@ export function Viewer3DTab({
 
         <div className="mx-1 h-7 w-px shrink-0 bg-zinc-200 dark:bg-zinc-800 lg:my-1 lg:h-px lg:w-full" />
 
-        {/* Room Items List & Pre-Build Check Work Shortcut */}
+        {/* Room Items List, Check Work & 1-Tap AI Talk Shortcut */}
         <div className="flex shrink-0 items-center gap-1 lg:mt-auto lg:w-full lg:flex-col">
+          <button
+            type="button"
+            onClick={() => {
+              setInspectorTab('ai');
+              setInspectorOpen(true);
+              setSelectedPart(null);
+            }}
+            title="Talk directly to Gemini to edit your 3D kitchen (flip island, add sink, windows, paint)"
+            className={`relative flex min-h-11 min-w-14 flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1 text-[9px] font-bold tracking-wider uppercase transition lg:w-full ${
+              inspectorOpen && inspectorTab === 'ai'
+                ? 'border-sky-600 bg-sky-600 text-white shadow-xs'
+                : 'border-sky-300 bg-sky-50 text-sky-900 hover:border-sky-600 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200'
+            }`}
+          >
+            <Mic className="h-4 w-4" />
+            <span>AI Talk</span>
+            <span
+              className={`absolute top-1 right-1 h-1.5 w-1.5 rounded-full ${
+                geminiApiKey.trim() ? 'bg-emerald-500' : 'bg-amber-400'
+              }`}
+            />
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -3348,13 +3416,40 @@ export function Viewer3DTab({
             >
               Clay
             </button>
+
+            <span className="mx-0.5 h-5 w-px shrink-0 bg-zinc-300 dark:bg-zinc-700" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setInspectorTab('ai');
+                setInspectorOpen(true);
+                setSelectedPart(null);
+              }}
+              title="Talk directly to your 3D model with Gemini"
+              className={`flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition ${
+                inspectorOpen && inspectorTab === 'ai'
+                  ? 'bg-sky-600 text-white'
+                  : 'bg-sky-50 text-sky-900 hover:bg-sky-100 dark:bg-sky-950/60 dark:text-sky-200'
+              }`}
+            >
+              <Mic className="h-3.5 w-3.5" />
+              <span>AI Talk</span>
+            </button>
           </div>
         </div>
       </div>
 
-      {/* FOCUSED, COLLAPSIBLE RIGHT INSPECTOR (3 Calm Tabs: Edit | Trim & LED | Check Work) */}
+      {/* FOCUSED, COLLAPSIBLE RIGHT INSPECTOR (4 Calm Tabs: Edit | Trim | Check | AI Talk) */}
       {inspectorOpen && (
         <StudioRightInspector
+          room={room}
+          allCabinets={cabinets}
+          geminiApiKey={geminiApiKey}
+          canUndo={canUndo}
+          onUndo={undo}
+          onExecuteAiCommands={handleExecuteAiCommands}
+          onOpenApiKeySettings={onOpenApiKeySettings}
           activeBuild={activeBuild}
           selectedWindow={selectedWindow}
           selectedPart={selectedPart}

@@ -1,7 +1,13 @@
 import { GoogleGenAI } from '@google/genai';
 import type { Cabinet, Room, ValidationIssue } from '../types/cabinet';
-import type { ShopSpecs } from '../types/specs';
+import {
+  COUNTERTOP_MATERIAL_OPTIONS,
+  PAINT_COLOR_PRESETS,
+  type ShopSpecs,
+} from '../types/specs';
 import { buildCabinet } from './cabinetEngine';
+import { getWallPlacementZone } from './layoutEngine';
+import type { Studio3DCommand } from './studioCommandEngine';
 import { validateRoomBuild } from './validator';
 
 export interface AiArchitectResponse {
@@ -507,4 +513,294 @@ Photorealistic architectural digest photography, natural shadows, crisp 3mm fram
     imageDataUrl: `data:${mime};base64,${outImg.data}`,
     caption: interaction.output_text ?? undefined,
   };
+}
+
+export interface Studio3DCopilotResponse {
+  reply: string;
+  commands: Studio3DCommand[];
+}
+
+const STUDIO_3D_COPILOT_SCHEMA = {
+  type: 'object',
+  properties: {
+    reply: {
+      type: 'string',
+      description:
+        'Friendly, concise 1-3 sentence confirmation of the exact changes made to the 3D kitchen model, or helpful answer if the user asked a question.',
+    },
+    commands: {
+      type: 'array',
+      description:
+        'Ordered list of concrete 3D edit commands to execute immediately on the live 3D model. Return [] if the user only asked a question.',
+      items: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            enum: [
+              'flip_island_cabinets',
+              'update_cabinet',
+              'add_window',
+              'delete_window',
+              'add_cabinet',
+              'delete_cabinet',
+              'update_specs',
+              'update_island_design',
+              'update_room_structure',
+              'optimize_wall',
+              'run_to_ceiling',
+            ],
+          },
+          rotationDeg: { type: 'number', enum: [0, 180] },
+          cabinetId: { type: 'string' },
+          wallId: { type: 'string' },
+          behindCabinetId: { type: 'string' },
+          windowId: { type: 'string' },
+          presetType: {
+            type: 'string',
+            enum: [
+              'base_door',
+              'base_drawer_bank',
+              'sink_base',
+              'wall',
+              'tall',
+              'induction_cooktop_base',
+              'appliance_cabinet',
+              'island_feeding_niche',
+              'undercounter_appliance_opening',
+              'floating_shelf',
+            ],
+          },
+          name: { type: 'string' },
+          widthMm: { type: 'number' },
+          heightMm: { type: 'number' },
+          depthMm: { type: 'number' },
+          xMm: { type: 'number' },
+          yMm: { type: 'number' },
+          sillElevationMm: { type: 'number' },
+          casingWidthMm: { type: 'number' },
+          style: { type: 'string', enum: ['picture', 'double_hung', 'casement_pair'] },
+          drawerPattern: {
+            type: 'string',
+            enum: [
+              'none',
+              'one_top_drawer',
+              'three_drawer',
+              'four_drawer',
+              'two_deep',
+              'false_apron',
+              'induction_three',
+              'coffee_two_lower',
+              'feeding_niche',
+            ],
+          },
+          aisleMm: { type: 'number' },
+          ceilingHeightMm: { type: 'number' },
+          layoutPreset: {
+            type: 'string',
+            enum: ['single_wall', 'l_shape_right', 'l_shape_left', 'u_shape', 'galley'],
+          },
+          mode: {
+            type: 'string',
+            enum: ['single_tall_upper', 'stacked_transom_uppers'],
+          },
+          glassBacklitTransoms: { type: 'boolean' },
+          includeTallCabinets: { type: 'boolean' },
+          sinkConfig: {
+            type: 'object',
+            properties: {
+              enabled: { type: 'boolean' },
+              style: {
+                type: 'string',
+                enum: ['undermount_single', 'undermount_double', 'apron_farmhouse', 'prep_bar'],
+              },
+              finish: { type: 'string', enum: ['stainless', 'white_fireclay', 'matte_black'] },
+              widthMm: { type: 'number' },
+              depthMm: { type: 'number' },
+              bowlDepthMm: { type: 'number' },
+              faucetFinish: {
+                type: 'string',
+                enum: ['brushed_nickel', 'matte_black', 'brushed_brass', 'chrome'],
+              },
+            },
+          },
+          patch: {
+            type: 'object',
+            description:
+              'Patch payload for update_cabinet, update_specs, or update_island_design.',
+          },
+          wallLengthUpdates: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                wallId: { type: 'string' },
+                lengthMm: { type: 'number' },
+              },
+              required: ['wallId', 'lengthMm'],
+            },
+          },
+        },
+        required: ['type'],
+      },
+    },
+  },
+  required: ['reply', 'commands'],
+};
+
+/**
+ * Live 3D Studio Voice & Chat Copilot powered by Gemini Interactions API.
+ * Understands natural speech ("flip the island cabinets 180", "add a white farmhouse sink",
+ * "put a 48-inch window behind the sink", "paint cabinets sage green") and returns typed
+ * deterministic commands executed immediately on the live 3D model!
+ */
+export async function askStudio3DCopilot(params: {
+  apiKey: string;
+  model?: GeminiArchitectModel;
+  userMessage: string;
+  room: Room;
+  cabinets: Cabinet[];
+  specs: ShopSpecs;
+  selectedCabinetId?: string | null;
+  previousInteractionId?: string;
+}): Promise<{ result: Studio3DCopilotResponse; interactionId?: string }> {
+  const {
+    apiKey,
+    model = 'gemini-helium',
+    userMessage,
+    room,
+    cabinets,
+    specs,
+    selectedCabinetId,
+    previousInteractionId,
+  } = params;
+
+  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
+
+  const paintRef = PAINT_COLOR_PRESETS.map((p) => `${p.name}=${p.hex}`).join(', ');
+  const ctRef = COUNTERTOP_MATERIAL_OPTIONS.map((m) => `${m.id} (${m.label})`).join(', ');
+
+  const systemInstruction = `You are ShopCraft's Live 3D Kitchen Studio Copilot. The user is talking to you directly while looking at their live 3D frameless kitchen model on an iPad or computer.
+
+YOUR JOB:
+Translate the user's plain-English or spoken request into exact, safe, immediate 3D edit commands in the \`commands\` array — and confirm clearly in \`reply\`.
+
+COMMAND RULES & EXACT PAYLOAD FORMATS:
+1. \`flip_island_cabinets\`: { type: "flip_island_cabinets", rotationDeg: 180 | 0 }.
+   - 180° = doors/drawers face the kitchen perimeter work aisle (standard kitchen island, seating paneling on room side).
+   - 0° = doors/drawers face outward toward the living room.
+   - NEVER rotate or flip perimeter_wall cabinets! Only freestanding_island cabinets can rotate.
+2. \`update_cabinet\`: { type: "update_cabinet", cabinetId: "<exact id from state>", patch: { name?, width?, height?, depth?, x?, y?, rotationY?, leftFillerWidth?, rightFillerWidth?, leftEndTreatment?, rightEndTreatment?, backPanelTreatment?, joineryMethod?, sinkConfig?, lightingConfig? } }.
+   - For moving wall upper cabinets or floating shelves UP/DOWN: set \`patch.y\` in millimeters from finished floor (e.g. +2 inches = current y + 51; standard 18" backsplash = 1372mm / 54").
+   - For adding/changing a sink on a sink_base: set \`patch.sinkConfig\` = { enabled: true, style: "undermount_single" | "undermount_double" | "apron_farmhouse" | "prep_bar", finish: "stainless" | "white_fireclay" | "matte_black", widthMm?: 762, faucetFinish?: "brushed_nickel" | "matte_black" | "brushed_brass" | "chrome" }.
+   - For end panels: leftEndTreatment / rightEndTreatment = "applied_shaker_panel" | "veneer_skin" | "finished_veneer" | "raw".
+   - For LED lighting: patch.lightingConfig = { underCabinet?: "front_task" | "back_wash" | "none", interiorBacklit?: "rear_vertical_pair" | "none", glassDoorInsert?: boolean, toeKickAccent?: boolean }.
+3. \`add_window\`: { type: "add_window", wallId?: "<perimeter wall id>", behindCabinetId?: "<sink cabinet id>", name?: "Sink Window", widthMm?: 1219, heightMm?: 1219, sillElevationMm?: 1067, style?: "casement_pair" | "double_hung" | "picture" }.
+   - Whenever the user says "behind the sink" or "above the sink", ALWAYS pass \`behindCabinetId\` set to the sink_base cabinet's id so it centers dead-on behind the sink!
+4. \`delete_window\`: { type: "delete_window", windowId: "<id or label>" }.
+5. \`add_cabinet\`: { type: "add_cabinet", wallId: "<wall id>", presetType: "base_door"|"base_drawer_bank"|"sink_base"|"wall"|"tall"|"induction_cooktop_base"|"appliance_cabinet"|"island_feeding_niche"|"undercounter_appliance_opening"|"floating_shelf", name?: string, widthMm?: number, heightMm?: number, depthMm?: number, drawerPattern?: "three_drawer"|"four_drawer"|"one_top_drawer"|"two_deep"|"none", sinkConfig?: {...} }.
+6. \`delete_cabinet\`: { type: "delete_cabinet", cabinetId: "<exact id>" }.
+7. \`update_specs\`: { type: "update_specs", patch: { doorStyle?: "shaker"|"inset"|"beaded_inset"|"flat_panel", finishType?: "wood_grain"|"painted", woodSpecies?: "rift_white_oak"|"walnut"|"natural_maple"|"lakehouse_pine", paintColorHex?: "#hex", crownMoldingStyle?: "none"|"shaker_fascia"|"modern_cove"|"traditional_stepped", crownMoldingHeightMm?: number, ledPreviewOn?: boolean, countertop?: { enabled?: boolean, material?: "<material id>", customColorHex?: string, thicknessMm?: number, includeBackSplashCurb?: boolean } } }.
+   - Designer paint hex reference: ${paintRef} (or any valid 6-digit hex color the user asks for!).
+   - Countertop material IDs: ${ctRef}.
+8. \`update_island_design\`: { type: "update_island_design", patch?: { panelStyle?: "shaker_wainscot"|"vertical_v_groove"|"recessed_slat"|"flat_veneer"|"none", seatingOverhangMm?: number, waterfallLeft?: boolean, waterfallRight?: boolean, endSupportColumns?: boolean }, aisleMm?: number }.
+9. \`update_room_structure\`: { type: "update_room_structure", ceilingHeightMm?: number, layoutPreset?: "single_wall"|"l_shape_right"|"l_shape_left"|"u_shape"|"galley", wallLengthUpdates?: [{ wallId, lengthMm }] }.
+10. \`optimize_wall\`: { type: "optimize_wall", wallId?: "<wall id or omit for all>" }.
+11. \`run_to_ceiling\`: { type: "run_to_ceiling", mode?: "single_tall_upper"|"stacked_transom_uppers", glassBacklitTransoms?: boolean }.
+
+UNITS: All dimensions in JSON MUST be in millimeters (1" = 25.4mm, 12" = 305mm, 24" = 610mm, 30" = 762mm, 36" = 914mm, 42" = 1067mm, 48" = 1219mm, 8ft = 2438mm, 9ft = 2743mm, 10ft = 3048mm).
+If the user refers to "this cabinet" or "the selected one", use \`selectedCabinetId\`.
+Keep \`reply\` crisp, practical, and friendly (1-2 sentences).`;
+
+  const liveState = JSON.stringify(
+    {
+      selectedCabinetId: selectedCabinetId ?? null,
+      room: {
+        id: room.id,
+        name: room.name,
+        ceilingHeightMm: room.ceilingHeightMm,
+        layoutPreset: room.layoutPreset ?? 'l_shape_right',
+        walls: room.walls.map((w) => ({
+          id: w.id,
+          name: w.name,
+          zone: getWallPlacementZone(w),
+          lengthMm: w.lengthMm,
+          islandAisleMm: w.islandAisleMm,
+          islandDesign: w.islandDesign,
+          windows: (w.windows ?? []).map((win) => ({
+            id: win.id,
+            label: win.label,
+            name: win.name,
+            xMm: win.xMm,
+            widthMm: win.widthMm,
+            heightMm: win.heightMm,
+            sillElevationMm: win.sillElevationMm,
+          })),
+        })),
+      },
+      cabinets: cabinets.map((c) => ({
+        id: c.id,
+        label: c.label,
+        name: c.name,
+        type: c.type,
+        wallId: c.wallId,
+        width: c.width,
+        height: c.height,
+        depth: c.depth,
+        x: c.position.x,
+        y: c.position.y,
+        rotationY: c.position.rotationY ?? 0,
+        sinkConfig: c.sinkConfig,
+        leftEndTreatment: c.leftEndTreatment,
+        rightEndTreatment: c.rightEndTreatment,
+        lightingConfig: c.lightingConfig,
+      })),
+      finishes: {
+        doorStyle: specs.doorStyle,
+        finishType: specs.finishType,
+        woodSpecies: specs.woodSpecies,
+        paintColorHex: specs.paintColorHex,
+        crownMoldingStyle: specs.crownMoldingStyle,
+        countertop: specs.countertop,
+      },
+    },
+    null,
+    2,
+  );
+
+  const response = await ai.interactions.create({
+    model,
+    system_instruction: systemInstruction,
+    previous_interaction_id: previousInteractionId,
+    input: `LIVE 3D MODEL STATE:\n${liveState}\n\nUSER SPOKEN/TYPED REQUEST:\n${userMessage}`,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: STUDIO_3D_COPILOT_SCHEMA,
+    },
+  });
+
+  const rawText = (response.output_text ?? '').trim();
+  try {
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    const parsed = JSON.parse(cleaned || '{}') as {
+      reply?: string;
+      commands?: Studio3DCommand[];
+    };
+    return {
+      interactionId: response.id,
+      result: {
+        reply: parsed.reply || 'Updated your 3D model.',
+        commands: Array.isArray(parsed.commands) ? parsed.commands : [],
+      },
+    };
+  } catch {
+    return {
+      interactionId: response.id,
+      result: {
+        reply: rawText || 'Done.',
+        commands: [],
+      },
+    };
+  }
 }

@@ -28,6 +28,7 @@ import {
   computeRoomCountertops,
   getIslandWrapBounds,
 } from '../countertopEngine';
+import { executeStudioCommands } from '../studioCommandEngine';
 import { analyzeRoomTrimAndEnds } from '../trimAdvisor';
 import type { Cabinet } from '../../types/cabinet';
 
@@ -563,5 +564,74 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
 
     const clampedLow = calculateDragDropY(wallUpper, 600, kitchenCabs, 2743, 76, 914);
     expect(clampedLow.y).toBeGreaterThanOrEqual(1064); // never drops into 36" countertop!
+  });
+
+  it('executes live 3D AI voice commands: flips island 180°, adds sink, centers window behind sink, and updates paint/quartz', () => {
+    const seed = buildSeedData();
+    const kitchen = seed.rooms[0];
+    const kitchenCabs = seed.cabinets.filter((c) => c.roomId === kitchen.id);
+
+    const exec = executeStudioCommands({
+      room: kitchen,
+      cabinets: kitchenCabs,
+      specs: DEFAULT_SHOP_SPECS,
+      commands: [
+        { type: 'flip_island_cabinets', rotationDeg: 180 },
+        // Attempt to rotate a perimeter cabinet — executor must refuse for safety!
+        { type: 'update_cabinet', cabinetId: 'cab-db1', patch: { rotationY: 180 } },
+        {
+          type: 'update_cabinet',
+          cabinetId: 'cab-sb1',
+          patch: {
+            sinkConfig: {
+              enabled: true,
+              style: 'undermount_double',
+              finish: 'stainless',
+              widthMm: 762,
+              faucetFinish: 'brushed_brass',
+            },
+          },
+        },
+        {
+          type: 'add_window',
+          behindCabinetId: 'cab-sb1',
+          widthMm: 1219,
+          heightMm: 1219,
+          style: 'casement_pair',
+        },
+        {
+          type: 'update_specs',
+          patch: {
+            finishType: 'painted',
+            paintColorHex: '#869784',
+            countertop: { material: 'calacatta_gold_quartz', enabled: true },
+          },
+        },
+      ],
+    });
+
+    // Island cabinet flipped to 180°; perimeter cabinet DB1 stayed 0°
+    const islandCab = exec.nextCabinets.find((c) => c.wallId === 'wall-island')!;
+    const perimCab = exec.nextCabinets.find((c) => c.id === 'cab-db1')!;
+    expect(islandCab.position.rotationY).toBe(180);
+    expect(perimCab.position.rotationY).toBe(0);
+
+    // Sink base updated cleanly
+    const sinkCab = exec.nextCabinets.find((c) => c.id === 'cab-sb1')!;
+    expect(sinkCab.sinkConfig?.style).toBe('undermount_double');
+    expect(sinkCab.sinkConfig?.faucetFinish).toBe('brushed_brass');
+
+    // Window centered directly behind SB1 on wall-north!
+    const northWall = exec.nextRoom.walls.find((w) => w.id === 'wall-north')!;
+    expect(northWall.windows?.length).toBe(1);
+    const win = northWall.windows![0];
+    const sbCenter = sinkCab.position.x + sinkCab.width / 2;
+    const winCenter = win.xMm + win.widthMm / 2;
+    expect(Math.abs(winCenter - sbCenter)).toBeLessThanOrEqual(2);
+
+    // Finishes updated to Sage Green paint + Calacatta Gold Quartz countertop
+    expect(exec.specsPatch.finishType).toBe('painted');
+    expect(exec.specsPatch.paintColorHex).toBe('#869784');
+    expect(exec.specsPatch.countertop?.material).toBe('calacatta_gold_quartz');
   });
 });

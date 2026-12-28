@@ -608,6 +608,10 @@ export function App() {
               setAttachedClayPng(png);
               setActiveTab('ai');
             }}
+            onOpenApiKeySettings={() => {
+              setFocusSyncSection(true);
+              setSpecsOpen(true);
+            }}
           />
         )}
 

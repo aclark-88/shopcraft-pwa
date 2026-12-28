@@ -8,6 +8,7 @@ import {
   Eye,
   FlipHorizontal2,
   Grid2x2,
+  Mic,
   RotateCw,
   ShieldCheck,
   Sparkles,
@@ -21,6 +22,7 @@ import type {
   ExposedEndTreatment,
   FaucetFinish,
   InteriorBacklitMode,
+  Room,
   RoomWall,
   RoomWindow,
   ShelfLedZone,
@@ -41,11 +43,13 @@ import {
 } from '../engine/layoutEngine';
 import { getCabinetLedGrooves } from '../engine/lightingEngine';
 import type { TrimRecommendation } from '../engine/trimAdvisor';
+import type { Studio3DCommand } from '../engine/studioCommandEngine';
 import { formatDimension } from '../utils/units';
 import { DimensionInput } from './DimensionInput';
 import type { SelectedPartInfo } from './Cabinet3DModel';
+import { StudioAiCopilotPanel } from './StudioAiCopilotPanel';
 
-export type InspectorTabId = 'edit' | 'trim_light' | 'check';
+export type InspectorTabId = 'edit' | 'trim_light' | 'check' | 'ai';
 
 const END_TREATMENT_OPTIONS: { id: ExposedEndTreatment; label: string }[] = [
   { id: 'raw', label: 'Raw / Hidden' },
@@ -66,6 +70,13 @@ const NKBA_AISLE_PRESETS = [
 ] as const;
 
 interface StudioRightInspectorProps {
+  room?: Room;
+  allCabinets?: Cabinet[];
+  geminiApiKey?: string;
+  canUndo?: boolean;
+  onUndo?: () => Promise<void>;
+  onExecuteAiCommands?: (commands: Studio3DCommand[], undoLabel: string) => Promise<string[]>;
+  onOpenApiKeySettings?: () => void;
   activeBuild: CabinetBuildResult | undefined;
   selectedWindow?: { wall: RoomWall; win: RoomWindow } | null;
   selectedPart: SelectedPartInfo | null;
@@ -111,6 +122,13 @@ interface StudioRightInspectorProps {
 }
 
 export function StudioRightInspector({
+  room,
+  allCabinets = [],
+  geminiApiKey = '',
+  canUndo = false,
+  onUndo,
+  onExecuteAiCommands,
+  onOpenApiKeySettings,
   activeBuild,
   selectedWindow = null,
   selectedPart,
@@ -244,13 +262,14 @@ export function StudioRightInspector({
         )}
       </div>
 
-      {/* 3 Calm Progressive-Disclosure Tabs: Edit | Trim & Light | Check Work */}
-      <div className="grid shrink-0 grid-cols-3 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
+      {/* 4 Calm Progressive-Disclosure Tabs: Edit | Trim & LED | Check | AI Talk */}
+      <div className="grid shrink-0 grid-cols-4 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
         {(
           [
             { id: 'edit', label: 'Edit' },
-            { id: 'trim_light', label: 'Trim & LED' },
+            { id: 'trim_light', label: 'Trim' },
             { id: 'check', label: 'Check', badge: totalCheckCount },
+            { id: 'ai', label: 'AI Talk', isAi: true },
           ] as const
         ).map((t) => {
           const active = inspectorTab === t.id;
@@ -262,16 +281,19 @@ export function StudioRightInspector({
                 onChangeTab(t.id);
                 if (t.id !== 'edit') onClearSelectedPart();
               }}
-              className={`relative flex min-h-10 items-center justify-center gap-1 text-[11px] font-bold tracking-wider uppercase transition ${
+              className={`relative flex min-h-10 items-center justify-center gap-1 text-[10px] font-bold tracking-wider uppercase transition ${
                 active
                   ? 'bg-white text-zinc-950 dark:bg-zinc-900 dark:text-white'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                  : 'isAi' in t
+                    ? 'text-sky-700 hover:text-sky-900 dark:text-sky-400'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
               }`}
             >
+              {'isAi' in t && <Mic className="h-3 w-3 shrink-0" />}
               <span>{t.label}</span>
               {'badge' in t && (
                 <span
-                  className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-black ${
+                  className={`rounded-full px-1 py-0.5 font-mono text-[8px] font-black ${
                     t.badge > 0
                       ? errorIssues.length > 0
                         ? 'bg-rose-600 text-white'
@@ -283,7 +305,11 @@ export function StudioRightInspector({
                 </span>
               )}
               {active && (
-                <span className="absolute right-0 bottom-0 left-0 h-0.5 bg-zinc-950 dark:bg-white" />
+                <span
+                  className={`absolute right-0 bottom-0 left-0 h-0.5 ${
+                    'isAi' in t ? 'bg-sky-600' : 'bg-zinc-950 dark:bg-white'
+                  }`}
+                />
               )}
             </button>
           );
@@ -292,8 +318,19 @@ export function StudioRightInspector({
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto p-3.5">
-        {/* Clicked Specific 3D Panel Cut Spec Sheet */}
-        {selectedPart && inspectorTab === 'edit' ? (
+        {inspectorTab === 'ai' ? (
+          <StudioAiCopilotPanel
+            room={room}
+            cabinets={allCabinets}
+            specs={specs}
+            selectedCabinetId={cab?.id ?? null}
+            geminiApiKey={geminiApiKey}
+            canUndo={canUndo}
+            onUndo={onUndo ?? (async () => {})}
+            onExecuteCommands={onExecuteAiCommands ?? (async () => [])}
+            onOpenApiKeySettings={onOpenApiKeySettings ?? (() => {})}
+          />
+        ) : selectedPart && inspectorTab === 'edit' ? (
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <button
