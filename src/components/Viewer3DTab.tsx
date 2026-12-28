@@ -99,6 +99,14 @@ import {
   type Studio3DCommand,
 } from '../engine/studioCommandEngine';
 import { validateRoomBuild } from '../engine/validator';
+import {
+  computeMeasurement,
+  snapHitToCabinetEdge,
+  snapHitToWallPoint,
+  type MeasurePoint,
+  type MeasureSpanMode,
+  type WallFrameForMeasure,
+} from '../engine/measureEngine';
 import { formatDimension, roundMm } from '../utils/units';
 import {
   dataUrlToFileSync,
@@ -451,6 +459,10 @@ export function Viewer3DTab({
   const [isolated, setIsolated] = useState(false);
   const [clayMode, setClayMode] = useState(false);
   const [dragMode, setDragMode] = useState(false);
+  const [measureMode, setMeasureMode] = useState(false);
+  const [measurePointA, setMeasurePointA] = useState<MeasurePoint | null>(null);
+  const [measurePointB, setMeasurePointB] = useState<MeasurePoint | null>(null);
+  const [measureSpanMode, setMeasureSpanMode] = useState<MeasureSpanMode>('tapped');
   const [activeDrag, setActiveDrag] = useState<ActiveDragState | null>(null);
   const [activeWindowDrag, setActiveWindowDrag] = useState<ActiveWindowDragState | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -888,6 +900,72 @@ export function Viewer3DTab({
     setSelectedWindowRef(null);
     setSelectedPart(info);
   }, []);
+
+  const activeMeasurement = useMemo(
+    () =>
+      measurePointA && measurePointB
+        ? computeMeasurement(measurePointA, measurePointB, measureSpanMode)
+        : null,
+    [measurePointA, measurePointB, measureSpanMode],
+  );
+
+  const commitMeasurePoint = useCallback(
+    (pt: MeasurePoint) => {
+      if (!measurePointA || measurePointB) {
+        setMeasurePointA(pt);
+        setMeasurePointB(null);
+        setMeasureSpanMode('tapped');
+      } else {
+        setMeasurePointB(pt);
+        setMeasureSpanMode('tapped');
+      }
+    },
+    [measurePointA, measurePointB],
+  );
+
+  const toMeasureFrame = useCallback(
+    (wp: WallPlacement3D): WallFrameForMeasure => ({
+      wallId: wp.wall.id,
+      wallName: wp.wall.name,
+      isIsland: wp.isIsland,
+      originXMm: wp.originXMm,
+      originZMm: wp.originZMm,
+      rotationY: wp.rotationY,
+      wallLengthMm: wp.wall.lengthMm,
+    }),
+    [],
+  );
+
+  const handleMeasureClickCabinet = useCallback(
+    (cabinetId: string, e: ThreeEvent<MouseEvent>) => {
+      const cab = cabinets.find((c) => c.id === cabinetId);
+      if (!cab) return;
+      const wallId = cab.wallId ?? walls[0]?.id;
+      const wp = wallPlacements.find((p) => p.wall.id === wallId) ?? wallPlacements[0];
+      if (!wp) return;
+      const hitWorldMm: [number, number, number] = [
+        e.point.x / S,
+        e.point.y / S,
+        e.point.z / S,
+      ];
+      commitMeasurePoint(snapHitToCabinetEdge(hitWorldMm, cab, toMeasureFrame(wp)));
+    },
+    [cabinets, walls, wallPlacements, toMeasureFrame, commitMeasurePoint],
+  );
+
+  const handleMeasureClickWall = useCallback(
+    (wp: WallPlacement3D, e: ThreeEvent<MouseEvent>) => {
+      if (!measureMode) return;
+      e.stopPropagation();
+      const hitWorldMm: [number, number, number] = [
+        e.point.x / S,
+        e.point.y / S,
+        e.point.z / S,
+      ];
+      commitMeasurePoint(snapHitToWallPoint(hitWorldMm, toMeasureFrame(wp)));
+    },
+    [measureMode, toMeasureFrame, commitMeasurePoint],
+  );
 
   // Handle long-press (300ms hold) or immediate Drag-Mode pointer down on any 3D cabinet
   // Hardened against iPad multi-touch pinch-to-zoom races, orphaned timers, and OrbitControls pointer lockups!
@@ -3138,6 +3216,115 @@ export function Viewer3DTab({
             </div>
           )}
 
+          {/* Live 3D Tape Measure HUD (Edge-to-Edge, Island Length, Gap & Alleyway Planner!) */}
+          {measureMode && !activeDrag && (
+            <div className="pointer-events-auto flex items-center justify-center">
+              <div className="flex max-w-full flex-col gap-1.5 rounded-xl border-2 border-sky-500 bg-white/95 px-3.5 py-2 text-xs text-zinc-900 shadow-lg backdrop-blur-md dark:border-sky-400 dark:bg-zinc-900/95 dark:text-zinc-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-600 text-white">
+                      <Ruler className="h-3.5 w-3.5" />
+                    </span>
+                    {activeMeasurement ? (
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="font-mono text-base font-black text-sky-700 dark:text-sky-300">
+                          {activeMeasurement.feetInchesText}
+                        </span>
+                        <span className="font-mono text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                          ({activeMeasurement.inchesText})
+                        </span>
+                        <span className="font-mono text-xs font-semibold text-zinc-500">
+                          · {activeMeasurement.mmText}
+                        </span>
+                      </div>
+                    ) : measurePointA ? (
+                      <span className="font-semibold">
+                        <span className="font-bold text-sky-700 dark:text-sky-300">Start (A):</span>{' '}
+                        {measurePointA.edgeLabel} — tap second edge or cabinet (B)
+                      </span>
+                    ) : (
+                      <span className="font-semibold">
+                        Tape Measure: tap any cabinet edge or wall corner to set Start (A)
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    {(measurePointA || measurePointB) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMeasurePointA(null);
+                          setMeasurePointB(null);
+                          setMeasureSpanMode('tapped');
+                        }}
+                        className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMeasureMode(false);
+                        setMeasurePointA(null);
+                        setMeasurePointB(null);
+                      }}
+                      className="rounded bg-zinc-900 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+
+                {activeMeasurement && measurePointA && measurePointB && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-1.5 text-[10.5px] dark:border-zinc-800">
+                    <span className="truncate text-zinc-600 dark:text-zinc-400">
+                      <strong className="text-sky-700 dark:text-sky-300">A:</strong> {measurePointA.edgeLabel}{' '}
+                      → <strong className="text-sky-700 dark:text-sky-300">B:</strong> {measurePointB.edgeLabel}
+                      {!activeMeasurement.sameWallCabinetPair && (
+                        <span className="ml-2 font-mono text-[10px] text-zinc-500">
+                          (ΔX {formatDimension(activeMeasurement.dxMm, specs.unit, 0)} · ΔZ{' '}
+                          {formatDimension(activeMeasurement.dzMm, specs.unit, 0)}
+                          {activeMeasurement.dyMm > 10
+                            ? ` · ΔY ${formatDimension(activeMeasurement.dyMm, specs.unit, 0)}`
+                            : ''}
+                          )
+                        </span>
+                      )}
+                    </span>
+
+                    {activeMeasurement.sameWallCabinetPair && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(
+                          [
+                            ['tapped', 'Tapped Edges'],
+                            ['outer_span', 'Outer ↔ Outer'],
+                            ['inner_gap', 'Gap'],
+                            ['center_to_center', 'Center ↔ Center'],
+                          ] as const
+                        ).map(([mKey, mLabel]) => (
+                          <button
+                            key={mKey}
+                            type="button"
+                            onClick={() => setMeasureSpanMode(mKey)}
+                            className={`rounded px-2 py-0.5 text-[10px] font-bold transition ${
+                              measureSpanMode === mKey
+                                ? 'bg-sky-600 text-white'
+                                : 'border border-zinc-300 bg-zinc-50 text-zinc-700 hover:border-sky-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                            }`}
+                          >
+                            {mLabel}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Live 3D Recommendation Preview Banner (Click any recommendation in Check Work to see it live!) */}
           {!activeDrag && previewedRec && (
             <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-sky-500 bg-sky-50/95 px-3 py-2 text-xs text-sky-950 shadow-md backdrop-blur-xs">
@@ -3411,6 +3598,7 @@ export function Viewer3DTab({
                           <mesh
                             position={[(wp.wall.lengthMm / 2) * S, ceilM / 2, -0.015]}
                             receiveShadow
+                            onClick={measureMode ? (e) => handleMeasureClickWall(wp, e) : undefined}
                           >
                             <planeGeometry args={[wp.wall.lengthMm * S, ceilM]} />
                             <meshStandardMaterial
@@ -3629,6 +3817,7 @@ export function Viewer3DTab({
                           onPointerDownCabinet={handlePointerDownCabinet}
                           onSelectCabinet={handleSelectCabinet}
                           onSelectPart={handleSelectPart}
+                          onMeasureClickCabinet={measureMode ? handleMeasureClickCabinet : undefined}
                         />
                       );
                     })}
@@ -3852,6 +4041,53 @@ export function Viewer3DTab({
                   </group>
                 );
               })}
+
+              {/* 3D Tape Measure Markers & Dimension Bar between Point A and Point B */}
+              {measureMode && (measurePointA || activeMeasurement) && (() => {
+                const ptA = activeMeasurement ? activeMeasurement.pointAMm : measurePointA!.worldMm;
+                const ptB = activeMeasurement ? activeMeasurement.pointBMm : null;
+                const aVec = new THREE.Vector3(ptA[0] * S, ptA[1] * S, ptA[2] * S);
+                const bVec = ptB ? new THREE.Vector3(ptB[0] * S, ptB[1] * S, ptB[2] * S) : null;
+                let barPos: [number, number, number] | null = null;
+                let barQuat: THREE.Quaternion | null = null;
+                let barLen = 0;
+
+                if (bVec) {
+                  const diff = bVec.clone().sub(aVec);
+                  barLen = diff.length();
+                  if (barLen > 0.002) {
+                    const mid = aVec.clone().add(bVec).multiplyScalar(0.5);
+                    barPos = [mid.x, mid.y, mid.z];
+                    barQuat = new THREE.Quaternion().setFromUnitVectors(
+                      new THREE.Vector3(0, 1, 0),
+                      diff.clone().normalize(),
+                    );
+                  }
+                }
+
+                return (
+                  <group>
+                    {/* Start Marker (A) */}
+                    <mesh position={[aVec.x, aVec.y, aVec.z]}>
+                      <sphereGeometry args={[0.026, 16, 16]} />
+                      <meshStandardMaterial color="#0284c7" emissive="#0ea5e9" emissiveIntensity={0.65} />
+                    </mesh>
+                    {/* End Marker (B) + Crisp Connecting Tape Bar */}
+                    {bVec && (
+                      <mesh position={[bVec.x, bVec.y, bVec.z]}>
+                        <sphereGeometry args={[0.026, 16, 16]} />
+                        <meshStandardMaterial color="#0284c7" emissive="#0ea5e9" emissiveIntensity={0.65} />
+                      </mesh>
+                    )}
+                    {barPos && barQuat && barLen > 0.002 && (
+                      <mesh position={barPos} quaternion={barQuat}>
+                        <cylinderGeometry args={[0.009, 0.009, barLen, 10]} />
+                        <meshStandardMaterial color="#0ea5e9" emissive="#0284c7" emissiveIntensity={0.55} />
+                      </mesh>
+                    )}
+                  </group>
+                );
+              })()}
               </>
             )}
 
@@ -4066,7 +4302,17 @@ export function Viewer3DTab({
 
             <button
               type="button"
-              onClick={() => setDragMode((v) => !v)}
+              onClick={() => {
+                setDragMode((v) => {
+                  const next = !v;
+                  if (next) {
+                    setMeasureMode(false);
+                    setMeasurePointA(null);
+                    setMeasurePointB(null);
+                  }
+                  return next;
+                });
+              }}
               title="Instant Drag Mode (or long-press any cabinet anytime)"
               className={`flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition ${
                 dragMode
@@ -4076,6 +4322,32 @@ export function Viewer3DTab({
             >
               <MoveHorizontal className="h-3.5 w-3.5" />
               <span>{dragMode ? 'Drag: ON' : 'Drag'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMeasureMode((v) => {
+                  const next = !v;
+                  if (next) {
+                    setDragMode(false);
+                    setPreviewedRec(null);
+                  } else {
+                    setMeasurePointA(null);
+                    setMeasurePointB(null);
+                  }
+                  return next;
+                });
+              }}
+              title="Measure Edge-to-Edge, Island Length, Cabinet Gaps & Alleyways"
+              className={`flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition ${
+                measureMode
+                  ? 'bg-sky-600 text-white'
+                  : 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <Ruler className="h-3.5 w-3.5" />
+              <span>{measureMode ? 'Measure: ON' : 'Measure'}</span>
             </button>
 
             <button

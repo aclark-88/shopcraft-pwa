@@ -121,6 +121,7 @@ interface Cabinet3DModelProps {
   onSelectCabinet: (cabinetId: string) => void;
   onSelectPart: (info: SelectedPartInfo) => void;
   onPointerDownCabinet?: (cabinetId: string, e: ThreeEvent<PointerEvent>) => void;
+  onMeasureClickCabinet?: (cabinetId: string, e: ThreeEvent<MouseEvent>) => void;
 }
 
 const S = 0.001; // mm -> meters
@@ -472,6 +473,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
   onSelectCabinet,
   onSelectPart,
   onPointerDownCabinet,
+  onMeasureClickCabinet,
 }: Cabinet3DModelProps) {
   const { cabinet } = build;
   const T = specs.carcassThickness;
@@ -561,15 +563,28 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
         : '#3f3f46';
 
   const handleGroupPointerDown = (e: ThreeEvent<PointerEvent>) => {
-    if (!onPointerDownCabinet) return;
+    if (!onPointerDownCabinet || onMeasureClickCabinet) return;
     e.stopPropagation();
     onPointerDownCabinet(cabinet.id, e);
+  };
+
+  const handleCabinetOnlyClick = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    if (onMeasureClickCabinet) {
+      onMeasureClickCabinet(cabinet.id, e);
+      return;
+    }
+    onSelectCabinet(cabinet.id);
   };
 
   const makeClick =
     (partId: string, fallbackName: string, l: number, w: number, t: number) =>
     (e: ThreeEvent<MouseEvent>) => {
       e.stopPropagation();
+      if (onMeasureClickCabinet) {
+        onMeasureClickCabinet(cabinet.id, e);
+        return;
+      }
       onSelectCabinet(cabinet.id);
       const found = build.parts.find((p) => p.id === partId);
       onSelectPart({
@@ -1068,10 +1083,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
             roughness={isPanelReady ? 0.7 : 0.34}
             metalness={isPanelReady ? 0.1 : 0.55}
             selected={false}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectCabinet(cabinet.id);
-            }}
+            onClick={handleCabinetOnlyClick}
           />
           {/* Appliance Toe-Kick Grille */}
           <BoxPart
@@ -1080,10 +1092,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
             size={[W - 8, specs.toeKickHeight, 24]}
             color="#27272a"
             selected={false}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectCabinet(cabinet.id);
-            }}
+            onClick={handleCabinetOnlyClick}
           />
 
           {/* Panel-Ready Custom Matching Cabinet Doors OR Stainless/Glass Appliance Face */}
@@ -2428,10 +2437,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
                 )}
               />
             ) : isBaseMwDrawer ? (() => {
-              const handleSelectMw = (e: ThreeEvent<MouseEvent>) => {
-                e.stopPropagation();
-                onSelectCabinet(cabinet.id);
-              };
+              const handleSelectMw = handleCabinetOnlyClick;
               return (
               <group>
                 {/* Recessed Microwave Drawer Chassis Inside Carcass */}
@@ -2522,10 +2528,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
                 opacity={0.82}
                 transparent
                 selected={false}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectCabinet(cabinet.id);
-                }}
+                onClick={handleCabinetOnlyClick}
               />
             )}
           </>
