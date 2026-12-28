@@ -60,11 +60,24 @@ export function buildSeedData(): {
       ceilingHeightMm: 2743,
       layoutPreset: 'l_shape_right',
       walls: [
-        { id: 'wall-north', name: 'Range & Cooktop Wall', lengthMm: 4200, hasLedgestoneBacksplash: true },
-        { id: 'wall-east', name: 'Coffee & Tall Appliance Wall', lengthMm: 2600, hasLedgestoneBacksplash: true },
+        {
+          id: 'wall-north',
+          name: 'Range & Cooktop Wall',
+          zone: 'perimeter_wall',
+          lengthMm: 4200,
+          hasLedgestoneBacksplash: true,
+        },
+        {
+          id: 'wall-east',
+          name: 'Coffee & Tall Appliance Wall',
+          zone: 'perimeter_wall',
+          lengthMm: 2600,
+          hasLedgestoneBacksplash: true,
+        },
         {
           id: 'wall-island',
           name: 'Center Island Run',
+          zone: 'freestanding_island',
           lengthMm: 2700,
           hasLedgestoneBacksplash: false,
           islandDesign: {
@@ -83,7 +96,13 @@ export function buildSeedData(): {
       name: 'Living Room Bar',
       ceilingHeightMm: 2743,
       walls: [
-        { id: 'wall-bar', name: 'Bar Credenza Wall', lengthMm: 2400, hasLedgestoneBacksplash: true },
+        {
+          id: 'wall-bar',
+          name: 'Bar Credenza Wall',
+          zone: 'perimeter_wall',
+          lengthMm: 2400,
+          hasLedgestoneBacksplash: true,
+        },
       ],
       notes: 'Includes 24" wine/beer fridge opening and matching Shaker glassware uppers.',
       updatedAt: now,
@@ -156,6 +175,15 @@ export function buildSeedData(): {
       ],
       shelfCount: 0,
       joineryMethod: 'screw_staple',
+      sinkConfig: {
+        enabled: true,
+        style: 'apron_farmhouse',
+        finish: 'white_fireclay',
+        widthMm: 762,
+        depthMm: 457,
+        bowlDepthMm: 229,
+        faucetFinish: 'brushed_nickel',
+      },
     },
     {
       id: 'cab-w1',

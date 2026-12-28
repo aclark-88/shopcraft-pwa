@@ -92,6 +92,33 @@ export interface DoorConfig {
   heightOverride?: number;
 }
 
+export type SinkStyle =
+  | 'undermount_single'
+  | 'undermount_double'
+  | 'apron_farmhouse'
+  | 'prep_bar';
+
+export type SinkFinish = 'stainless' | 'white_fireclay' | 'matte_black';
+
+export type FaucetFinish =
+  | 'brushed_nickel'
+  | 'matte_black'
+  | 'brushed_brass'
+  | 'chrome';
+
+export interface SinkConfig {
+  enabled: boolean;
+  style: SinkStyle;
+  finish: SinkFinish;
+  /** Basin cutout width left-to-right (mm, e.g. 762mm / 30" inside a 36" sink base) */
+  widthMm: number;
+  /** Basin cutout front-to-back depth (mm, default 457mm / 18") */
+  depthMm: number;
+  /** Interior bowl depth (mm, default 229mm / 9") */
+  bowlDepthMm: number;
+  faucetFinish?: FaucetFinish;
+}
+
 export interface InductionCooktopConfig {
   /** Top zone behind induction cooktop: fixed false drawer front or shallow top drawer */
   topZoneType: 'false_front' | 'shallow_drawer';
@@ -227,6 +254,7 @@ export interface Cabinet {
   /** True when directly next to a wall without filler (used for clearance checks) */
   againstWallSide?: 'left' | 'right' | 'both' | 'none';
   inductionConfig?: InductionCooktopConfig;
+  sinkConfig?: SinkConfig;
   applianceConfig?: ApplianceCabinetConfig;
   feedingNicheConfig?: FeedingNicheConfig;
   undercounterConfig?: UndercounterApplianceConfig;
@@ -262,9 +290,13 @@ export type RoomLayoutPreset =
   | 'u_shape'
   | 'galley';
 
+export type WallPlacementZone = 'perimeter_wall' | 'freestanding_island';
+
 export interface RoomWall {
   id: string;
   name: string;
+  /** Explicit placement context: against a perimeter wall vs freestanding center island in the floor */
+  zone?: WallPlacementZone;
   lengthMm: number;
   hasLedgestoneBacksplash?: boolean;
   /** Perpendicular alleyway/walkway clearance (mm) between perimeter base fronts and an island run */

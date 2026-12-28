@@ -1,7 +1,34 @@
-import type { Cabinet, Room, RoomWall } from '../types/cabinet';
+import type {
+  Cabinet,
+  FaucetFinish,
+  Room,
+  RoomWall,
+  SinkFinish,
+  SinkStyle,
+} from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
 import { roundMm } from '../utils/units';
-import { getCabinetFootprintDepthMm, getCabinetTotalWidthMm, isElevatedWallUnit } from './layoutEngine';
+import {
+  getCabinetFootprintDepthMm,
+  getCabinetTotalWidthMm,
+  getNormalizedRotationDeg,
+  isElevatedWallUnit,
+  isIslandWall,
+} from './layoutEngine';
+
+export interface CountertopSinkCutout {
+  cabinetId: string;
+  startXMm: number;
+  endXMm: number;
+  minZMm: number;
+  maxZMm: number;
+  /** Which Z edge is the front/user side ('positive' on perimeter walls; 'negative' on 180° island) */
+  frontSideZ: 'positive' | 'negative';
+  style: SinkStyle;
+  finish: SinkFinish;
+  bowlDepthMm: number;
+  faucetFinish: FaucetFinish;
+}
 
 export interface CountertopSegment {
   id: string;
@@ -24,6 +51,8 @@ export interface CountertopSegment {
   /** True if this slab has mitered stone waterfall on left/right end */
   waterfallLeft?: boolean;
   waterfallRight?: boolean;
+  /** Sink cutouts belonging to sink_base cabinets under this continuous slab */
+  sinkCutouts?: CountertopSinkCutout[];
   /** Area in square feet */
   areaSqFt: number;
 }
@@ -51,6 +80,69 @@ function isCounterBearingUnit(cab: Cabinet): boolean {
     if (cab.height > 1100) return false;
   }
   return cab.height >= 600 && cab.height <= 1100;
+}
+
+function collectSinkCutouts(
+  runCabs: Cabinet[],
+  segStartX: number,
+  segEndX: number,
+  segMinZ: number,
+  segMaxZ: number,
+  cabDepthMm: number,
+  isIsland: boolean,
+  specs: ShopSpecs,
+): CountertopSinkCutout[] {
+  const cutouts: CountertopSinkCutout[] = [];
+  for (const cab of runCabs) {
+    if (cab.type !== 'sink_base' || !cab.sinkConfig?.enabled) continue;
+    const sc = cab.sinkConfig;
+    const rot = isIsland ? getNormalizedRotationDeg(cab) : 0;
+    const frontSideZ: 'positive' | 'negative' = rot === 180 ? 'negative' : 'positive';
+
+    const leftF = cab.leftFillerWidth ?? 0;
+    const centerX = (cab.position?.x ?? 0) + leftF + cab.width / 2;
+    const maxSafeW = Math.max(300, cab.width - 2 * specs.carcassThickness - 24);
+    const actualW = Math.min(maxSafeW, Math.max(300, sc.widthMm));
+    const startX = roundMm(Math.max(segStartX + 35, centerX - actualW / 2));
+    const endX = roundMm(Math.min(segEndX - 35, centerX + actualW / 2));
+    if (endX - startX < 250) continue;
+
+    const faucetDeckMm = 92; // standard 3.5"+ rear stone faucet bridge
+    const frontRailMm = sc.style === 'apron_farmhouse' ? 0 : 72;
+    const desiredDepth = Math.max(300, Math.min(sc.depthMm, cabDepthMm - faucetDeckMm - frontRailMm + 25));
+
+    let minZ: number;
+    let maxZ: number;
+    if (frontSideZ === 'positive') {
+      minZ = roundMm(Math.max(segMinZ + 70, faucetDeckMm));
+      maxZ =
+        sc.style === 'apron_farmhouse'
+          ? roundMm(segMaxZ)
+          : roundMm(Math.min(segMaxZ - 55, minZ + desiredDepth));
+    } else {
+      // Island flipped 180°: kitchen cook stands at -Z, seating overhang is at +Z
+      maxZ = roundMm(Math.min(segMaxZ - 70, cabDepthMm - faucetDeckMm));
+      minZ =
+        sc.style === 'apron_farmhouse'
+          ? roundMm(segMinZ)
+          : roundMm(Math.max(segMinZ + 55, maxZ - desiredDepth));
+    }
+
+    if (maxZ - minZ < 220) continue;
+    cutouts.push({
+      cabinetId: cab.id,
+      startXMm: startX,
+      endXMm: endX,
+      minZMm: minZ,
+      maxZMm: maxZ,
+      frontSideZ,
+      style: sc.style,
+      finish: sc.finish,
+      bowlDepthMm: Math.max(150, Math.min(280, sc.bowlDepthMm || 229)),
+      faucetFinish: sc.faucetFinish ?? 'brushed_nickel',
+    });
+  }
+  return cutouts.sort((a, b) => a.startXMm - b.startXMm);
 }
 
 /**
@@ -103,12 +195,12 @@ export function computeRoomCountertops(
   }
 
   const segments: CountertopSegment[] = [];
-  const perimeterWalls = room.walls.filter((w) => !w.name.toLowerCase().includes('island'));
+  const perimeterWalls = room.walls.filter((w) => !isIslandWall(w));
   const hasRightReturn = perimeterWalls.length >= 2;
   const hasLeftReturn = perimeterWalls.length >= 3;
 
   for (const wall of room.walls) {
-    const isIsland = wall.name.toLowerCase().includes('island');
+    const isIsland = isIslandWall(wall);
     const wallBases = cabinets
       .filter((c) => (c.wallId ?? room.walls[0]?.id) === wall.id && isCounterBearingUnit(c))
       .sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
@@ -147,6 +239,16 @@ export function computeRoomCountertops(
       const startX = islandCfg.waterfallLeft ? minX : minX - ct.sideOverhangMm;
       const endX = islandCfg.waterfallRight ? maxX : maxX + ct.sideOverhangMm;
       const areaSqFt = roundMm((endX - startX) * (maxZ - minZ) * SQ_MM_TO_SQ_FT, 1);
+      const sinkCutouts = collectSinkCutouts(
+        wallBases,
+        startX,
+        endX,
+        minZ,
+        maxZ,
+        maxDepth,
+        true,
+        specs,
+      );
 
       segments.push({
         id: `ct-${wall.id}-island`,
@@ -161,6 +263,7 @@ export function computeRoomCountertops(
         finishedHeightMm: roundMm(topY + ct.thicknessMm),
         waterfallLeft: Boolean(islandCfg.waterfallLeft),
         waterfallRight: Boolean(islandCfg.waterfallRight),
+        sinkCutouts: sinkCutouts.length > 0 ? sinkCutouts : undefined,
         areaSqFt,
       });
       continue;
@@ -241,6 +344,16 @@ export function computeRoomCountertops(
 
       const depthTotal = roundMm(maxDepth + ct.frontOverhangMm);
       const areaSqFt = roundMm((endX - startX) * depthTotal * SQ_MM_TO_SQ_FT, 1);
+      const sinkCutouts = collectSinkCutouts(
+        run,
+        startX,
+        endX,
+        0,
+        depthTotal,
+        maxDepth,
+        false,
+        specs,
+      );
 
       segments.push({
         id: `ct-${wall.id}-${rIdx}`,
@@ -253,6 +366,7 @@ export function computeRoomCountertops(
         bottomYMm: topY,
         thicknessMm: ct.thicknessMm,
         finishedHeightMm: roundMm(topY + ct.thicknessMm),
+        sinkCutouts: sinkCutouts.length > 0 ? sinkCutouts : undefined,
         areaSqFt,
       });
     });
@@ -290,7 +404,7 @@ export function getIslandWrapBounds(
   toeKickHeightMm: number;
   seatingSideZ: 'positive' | 'negative';
 } | null {
-  if (!wall.name.toLowerCase().includes('island')) return null;
+  if (!isIslandWall(wall)) return null;
   const wallBases = cabinets.filter(
     (c) => (c.wallId ?? '') === wall.id && !isElevatedWallUnit(c),
   );

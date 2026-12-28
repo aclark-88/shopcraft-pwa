@@ -15,10 +15,13 @@ import { calculateProjectLightingBom, getCabinetLedGrooves } from '../lightingEn
 import { buildRunToCeilingUpdates, calculateCeilingRunPlan } from '../ceilingEngine';
 import {
   calculateDragDropX,
+  calculateDragDropY,
   detectWallCollisions,
   getCabinetLocalBox,
   getNormalizedRotationDeg,
   getWallInsideCornerReserves,
+  getWallPlacementZone,
+  isIslandWall,
   optimizeWallRun,
 } from '../layoutEngine';
 import {
@@ -518,5 +521,47 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     expect(withPreview[0].cabinetName).toBeTruthy();
     expect(withPreview[0].locationHint).toBeTruthy();
     expect(withPreview[0].preview3D?.changeSummary).toBeTruthy();
+  });
+
+  it('generates real countertop sink cutouts (farmhouse & undermount), tags wall vs island zones, and snaps vertical Y drag for wall uppers', () => {
+    const seed = buildSeedData();
+    const kitchen = seed.rooms[0];
+    const kitchenCabs = seed.cabinets.filter((c) => c.roomId === kitchen.id);
+
+    // 1. Explicit spatial zone tagging distinguishes perimeter walls vs freestanding islands
+    const northWall = kitchen.walls.find((w) => w.id === 'wall-north')!;
+    const islandWall = kitchen.walls.find((w) => w.id === 'wall-island')!;
+    expect(getWallPlacementZone(northWall)).toBe('perimeter_wall');
+    expect(isIslandWall(northWall)).toBe(false);
+    expect(getWallPlacementZone(islandWall)).toBe('freestanding_island');
+    expect(isIslandWall(islandWall)).toBe(true);
+
+    // 2. Seed sink base (SB1) produces a real countertop sink cutout extending to front edge for farmhouse apron
+    const summary = computeRoomCountertops(kitchen, kitchenCabs, DEFAULT_SHOP_SPECS);
+    const northSeg = summary.segments.find((s) => s.wallId === 'wall-north')!;
+    expect(northSeg.sinkCutouts).toBeDefined();
+    expect(northSeg.sinkCutouts!.length).toBe(1);
+    const farmCut = northSeg.sinkCutouts![0];
+    expect(farmCut.style).toBe('apron_farmhouse');
+    expect(farmCut.maxZMm).toBe(northSeg.maxZMm); // farmhouse apron clears front stone rail!
+
+    // Switching SB1 to undermount_single leaves a real front stone rail!
+    const undermountCabs = kitchenCabs.map((c) =>
+      c.id === 'cab-sb1' && c.sinkConfig
+        ? { ...c, sinkConfig: { ...c.sinkConfig, style: 'undermount_single' as const } }
+        : c,
+    );
+    const undermountSeg = computeRoomCountertops(kitchen, undermountCabs, DEFAULT_SHOP_SPECS)
+      .segments.find((s) => s.wallId === 'wall-north')!;
+    expect(undermountSeg.sinkCutouts![0].maxZMm).toBeLessThan(undermountSeg.maxZMm - 40);
+
+    // 3. Vertical drag for wall uppers snaps magnetically to 18" NKBA backsplash & never drops into countertop
+    const wallUpper = kitchenCabs.find((c) => c.type === 'wall')!;
+    const snap18 = calculateDragDropY(wallUpper, 1380, kitchenCabs, 2743, 76, 914);
+    expect(snap18.y).toBe(1371); // 914 + 457 = 1371mm (exact 18" backsplash gap)
+    expect(snap18.snapReason).toContain('18"');
+
+    const clampedLow = calculateDragDropY(wallUpper, 600, kitchenCabs, 2743, 76, 914);
+    expect(clampedLow.y).toBeGreaterThanOrEqual(1064); // never drops into 36" countertop!
   });
 });

@@ -29,6 +29,7 @@ import {
 } from '../types/specs';
 import { calculateCeilingRunPlan } from '../engine/ceilingEngine';
 import { computeRoomCountertops } from '../engine/countertopEngine';
+import { isIslandWall } from '../engine/layoutEngine';
 import { formatDimension } from '../utils/units';
 import { DimensionInput } from './DimensionInput';
 
@@ -145,7 +146,7 @@ export function RoomDimensionsModal({
     includeBackSplashCurb: false,
   };
 
-  const islandWallIdx = draftWalls.findIndex((w) => w.name.toLowerCase().includes('island'));
+  const islandWallIdx = draftWalls.findIndex((w) => isIslandWall(w));
   const islandWall = islandWallIdx >= 0 ? draftWalls[islandWallIdx] : null;
   const islandDesign: IslandDesignConfig = islandWall?.islandDesign ?? {
     panelStyle: 'vertical_v_groove',
@@ -173,6 +174,7 @@ export function RoomDimensionsModal({
       nextPerim.push({
         id: `wall-${Date.now()}-${n}`,
         name: defaultName,
+        zone: 'perimeter_wall',
         lengthMm: 3048,
         hasLedgestoneBacksplash: false,
       });
@@ -187,6 +189,7 @@ export function RoomDimensionsModal({
         {
           id: `wall-island-${Date.now()}`,
           name: 'Center Island Run',
+          zone: 'freestanding_island',
           lengthMm: 2743,
           hasLedgestoneBacksplash: false,
           islandAisleMm: 1140,
@@ -623,36 +626,92 @@ export function RoomDimensionsModal({
                   />
                 </label>
 
-                <div className="space-y-2 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+                <div className="space-y-3 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
                   <div className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
-                    Countertop Material
+                    Countertop Material &amp; Color
                   </div>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {COUNTERTOP_MATERIAL_OPTIONS.map((m) => {
-                      const active = ct.material === m.id;
-                      return (
+                  {(
+                    [
+                      ['quartz', 'Engineered Quartz'],
+                      ['marble_stone', 'Marble, Quartzite & Natural Stone'],
+                      ['wood', 'Butcher Block Wood'],
+                    ] as const
+                  ).map(([cat, title]) => (
+                    <div key={cat} className="space-y-1">
+                      <div className="text-[10px] font-bold text-zinc-400">{title}</div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {COUNTERTOP_MATERIAL_OPTIONS.filter((m) => m.category === cat).map((m) => {
+                          const active = !ct.customColorHex && ct.material === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSpecs?.({
+                                  countertop: {
+                                    ...ct,
+                                    enabled: true,
+                                    material: m.id,
+                                    customColorHex: undefined,
+                                  },
+                                })
+                              }
+                              className={`flex items-center gap-2 rounded border px-2.5 py-1.5 text-left text-[11px] font-bold transition ${
+                                active
+                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                  : 'border-zinc-200 bg-zinc-50 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950'
+                              }`}
+                            >
+                              <span
+                                className="h-4 w-4 shrink-0 rounded-full border border-black/20"
+                                style={{
+                                  background: `linear-gradient(135deg, ${m.hex} 58%, ${m.veinHex} 100%)`,
+                                }}
+                              />
+                              <span className="truncate">{m.shortLabel}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                    <span className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                      Custom Stone / Slab Color
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {ct.customColorHex && (
                         <button
-                          key={m.id}
                           type="button"
                           onClick={() =>
                             onUpdateSpecs?.({
-                              countertop: { ...ct, enabled: true, material: m.id },
+                              countertop: { ...ct, customColorHex: undefined },
                             })
                           }
-                          className={`flex items-center gap-2.5 rounded border px-3 py-2 text-left text-xs font-bold transition ${
-                            active
-                              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                              : 'border-zinc-200 bg-zinc-50 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950'
-                          }`}
+                          className="text-[10px] font-bold text-zinc-500 underline"
                         >
-                          <span
-                            className="h-5 w-5 shrink-0 rounded-full border border-black/20"
-                            style={{ backgroundColor: m.hex }}
-                          />
-                          <span>{m.label}</span>
+                          Reset
                         </button>
-                      );
-                    })}
+                      )}
+                      <input
+                        type="color"
+                        value={
+                          ct.customColorHex ||
+                          COUNTERTOP_MATERIAL_OPTIONS.find((m) => m.id === ct.material)?.hex ||
+                          '#f5f4f0'
+                        }
+                        onChange={(e) =>
+                          onUpdateSpecs?.({
+                            countertop: {
+                              ...ct,
+                              enabled: true,
+                              customColorHex: e.target.value,
+                            },
+                          })
+                        }
+                        className="h-8 w-12 cursor-pointer rounded border border-zinc-300"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>

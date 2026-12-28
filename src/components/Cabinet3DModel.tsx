@@ -88,6 +88,8 @@ interface Cabinet3DModelProps {
   specs: ShopSpecs;
   /** World X position (mm) of the cabinet's left outer edge (including left filler) in its wall frame */
   worldXMm: number;
+  /** Optional live vertical elevation override (mm from floor) while dragging a wall upper / floating shelf up or down */
+  worldYMmOverride?: number;
   /** World Z position (mm) of the cabinet's back face (flush against wall) */
   worldZMm?: number;
   /** Wall rotation around Y axis in radians */
@@ -440,6 +442,7 @@ export function Cabinet3DModel({
   build,
   specs,
   worldXMm,
+  worldYMmOverride,
   worldZMm = 0,
   rotationY = 0,
   isColliding = false,
@@ -466,7 +469,7 @@ export function Cabinet3DModel({
   const rightFiller = cabinet.rightFillerWidth ?? 0;
   const totalSpanW = W + leftFiller + rightFiller;
   const ex = exploded ? 95 : 0;
-  const dragLiftY = isDragging ? 22 : 0;
+  const dragLiftY = isDragging && worldYMmOverride === undefined ? 22 : 0;
 
   // Live Studio Material & Finish Palette (Wood Grain Species vs Painted Enamel vs Pure Clay)
   const activeDoorStyle: DoorStyle = specs.doorStyle ?? 'shaker';
@@ -571,11 +574,14 @@ export function Cabinet3DModel({
     };
 
   const isWall = cabinet.type === 'wall' || cabinet.type === 'floating_shelf';
-  const baseElevationY = isWall
-    ? cabinet.position?.y > 0
-      ? cabinet.position.y
-      : 1372
-    : Math.max(0, cabinet.position?.y ?? 0);
+  const baseElevationY =
+    worldYMmOverride !== undefined
+      ? worldYMmOverride
+      : isWall
+        ? cabinet.position?.y > 0
+          ? cabinet.position.y
+          : 1372
+        : Math.max(0, cabinet.position?.y ?? 0);
 
   const ledOn = specs.ledPreviewOn !== false && !clayMode;
   const ledGlowHex = getLedColorHex(specs.ledColorTempK);

@@ -50,6 +50,7 @@ export interface CabinetCatalogPreset {
     Pick<
       Cabinet,
       | 'inductionConfig'
+      | 'sinkConfig'
       | 'applianceConfig'
       | 'feedingNicheConfig'
       | 'undercounterConfig'
@@ -832,6 +833,19 @@ export function buildCabinetFromCatalog(params: {
     extra.applianceConfig = {
       ...extra.applianceConfig,
       cutoutWidth: Math.min(extra.applianceConfig.cutoutWidth, maxOpening),
+    };
+  }
+  if (preset.type === 'sink_base' && !extra.sinkConfig) {
+    const innerMax = Math.max(380, roundMm(widthMm - 2 * specs.carcassThickness - 76));
+    const defaultSinkW = Math.min(innerMax, widthMm >= 860 ? 762 : widthMm >= 720 ? 610 : 457);
+    extra.sinkConfig = {
+      enabled: true,
+      style: widthMm <= 610 ? 'prep_bar' : 'undermount_single',
+      finish: 'stainless',
+      widthMm: defaultSinkW,
+      depthMm: Math.min(457, Math.max(330, roundMm(depthMm - 150))),
+      bowlDepthMm: 229,
+      faucetFinish: 'brushed_nickel',
     };
   }
   if (customConfig) {

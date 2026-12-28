@@ -53,6 +53,7 @@ import type {
   UnderCabinetLedMode,
 } from '../types/cabinet';
 import {
+  COUNTERTOP_MATERIAL_OPTIONS,
   CROWN_MOLDING_OPTIONS,
   DOOR_STYLE_OPTIONS,
   formatJoineryShort,
@@ -68,6 +69,7 @@ import {
 import {
   analyzeRoomWalls,
   calculateDragDropX,
+  calculateDragDropY,
   DEFAULT_WALL_CABINET_ELEVATION_MM,
   detectWallCollisions,
   findNearestValidX,
@@ -76,6 +78,7 @@ import {
   getNormalizedRotationDeg,
   getWallInsideCornerReserves,
   isElevatedWallUnit,
+  isIslandWall,
   optimizeWallRun,
 } from '../engine/layoutEngine';
 import {
@@ -139,10 +142,14 @@ interface ActiveDragState {
   cabinetLabel: string;
   wallId: string;
   isIsland: boolean;
+  isElevated: boolean;
   grabOffsetMm: number;
+  grabOffsetYMm?: number;
   grabStartWorldZMm?: number;
   initialAisleMm?: number;
   previewX: number;
+  previewY?: number;
+  verticalSnapReason?: string;
   previewAisleMm?: number;
   aisleSnapLabel?: string;
   mode: 'place' | 'swap';
@@ -212,10 +219,10 @@ function projectPointerToHorizontalXZMm(
 }
 
 /**
- * Projects a screen pointer coordinate (clientX, clientY) onto a wall's local X axis (in mm).
- * Automatically falls back to a horizontal plane when viewing from steep overhead (Top view).
+ * Projects a screen pointer coordinate (clientX, clientY) onto a wall's local X AND vertical Y axes (in mm).
+ * Enables smooth left/right AND up/down dragging of wall uppers & floating shelves on perimeter walls!
  */
-function projectPointerToWallLocalXMm(
+function projectPointerToWallLocalXYMm(
   clientX: number,
   clientY: number,
   wp: WallPlacement3D,
@@ -223,7 +230,7 @@ function projectPointerToWallLocalXMm(
   cabDepthMm: number,
   camera: THREE.Camera,
   domElement: HTMLCanvasElement,
-): number | null {
+): { xMm: number; yMm: number; hasVerticalHit: boolean } | null {
   const rect = domElement.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
 
@@ -240,19 +247,26 @@ function projectPointerToWallLocalXMm(
 
   const hit = new THREE.Vector3();
   const facingDot = Math.abs(raycaster.ray.direction.dot(normalZ));
+  let hasVerticalHit = false;
 
   if (facingDot >= 0.18) {
     // Intersect vertical plane passing through cabinet mid-depth
     const planePoint = origin.clone().addScaledVector(normalZ, (cabDepthMm / 2) * S);
     const verticalPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(normalZ, planePoint);
     if (!raycaster.ray.intersectPlane(verticalPlane, hit)) return null;
+    hasVerticalHit = true;
   } else {
     // Top / steep angle fallback: intersect horizontal plane at cabinet vertical center
     const horizPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -cabCenterYMm * S);
     if (!raycaster.ray.intersectPlane(horizPlane, hit)) return null;
   }
 
-  return roundMm(hit.sub(origin).dot(dirX) / S);
+  const yMm = roundMm(hit.y / S);
+  return {
+    xMm: roundMm(hit.sub(origin).dot(dirX) / S),
+    yMm,
+    hasVerticalHit,
+  };
 }
 
 class CanvasErrorBoundary extends Component<
@@ -386,6 +400,7 @@ export function Viewer3DTab({
   const [roomStudioTab, setRoomStudioTab] = useState<RoomStudioTab>('walls');
   const [previewedRec, setPreviewedRec] = useState<TrimRecommendation | null>(null);
   const [stylePopoverOpen, setStylePopoverOpen] = useState(false);
+  const [stylePopoverTab, setStylePopoverTab] = useState<'cabinets' | 'countertops'>('cabinets');
   const [canvasKey, setCanvasKey] = useState(0);
   const [contextLost, setContextLost] = useState(false);
   const [layoutToast, setLayoutToast] = useState<string | null>(null);
@@ -521,13 +536,13 @@ export function Viewer3DTab({
   }, [builds, isolated, activeBuild, activeWallScope, walls]);
 
   const wallPlacements = useMemo<WallPlacement3D[]>(() => {
-    const perimeterWalls = walls.filter((w) => !w.name.toLowerCase().includes('island'));
-    const islandWalls = walls.filter((w) => w.name.toLowerCase().includes('island'));
+    const perimeterWalls = walls.filter((w) => !isIslandWall(w));
+    const islandWalls = walls.filter((w) => isIslandWall(w));
     const primaryLen = perimeterWalls[0]?.lengthMm ?? walls[0]?.lengthMm ?? 3600;
 
     if (activeWallScope !== 'all') {
       const target = walls.find((w) => w.id === activeWallScope) ?? walls[0];
-      const isIsland = target.name.toLowerCase().includes('island');
+      const isIsland = isIslandWall(target);
       const trackLengthMm = isIsland ? Math.max(target.lengthMm, primaryLen) : target.lengthMm;
       return [
         {
@@ -673,27 +688,35 @@ export function Viewer3DTab({
     [room, pushUndoSnapshot],
   );
 
-  // Commit final drop (either snapped X placement, perpendicular island alleyway Z, OR clean same-tier swap)
+  // Commit final drop (snapped X, vertical Y for wall uppers/shelves, perpendicular island alleyway Z, OR clean swap)
   const commitDragDrop = useCallback(
     async (drag: ActiveDragState) => {
       const draggedCab = cabinets.find((c) => c.id === drag.cabinetId);
       if (!draggedCab) return;
       const wall = walls.find((w) => w.id === drag.wallId) ?? walls[0];
 
-      // Save updated perpendicular alleyway clearance if island was moved forward/back
       const aisleChanged =
         drag.isIsland &&
         drag.previewAisleMm !== undefined &&
         drag.initialAisleMm !== undefined &&
         Math.abs(drag.previewAisleMm - drag.initialAisleMm) >= 1;
       const xChanged = Math.abs((draggedCab.position?.x ?? 0) - drag.previewX) >= 0.5;
+      const curY = isElevatedWallUnit(draggedCab)
+        ? draggedCab.position?.y > 0
+          ? draggedCab.position.y
+          : DEFAULT_WALL_CABINET_ELEVATION_MM
+        : (draggedCab.position?.y ?? 0);
+      const yChanged =
+        drag.isElevated &&
+        drag.previewY !== undefined &&
+        Math.abs(curY - drag.previewY) >= 0.5;
       const isSwap = drag.mode === 'swap' && Boolean(drag.swapTargetId);
 
-      if (aisleChanged || xChanged || isSwap) {
+      if (aisleChanged || xChanged || yChanged || isSwap) {
         pushUndoSnapshot(
           isSwap
-            ? `Swap ${draggedCab.label} ⇄ ${drag.swapTargetLabel}`
-            : `Move ${draggedCab.label}`,
+            ? `Swap ${draggedCab.name} ⇄ ${drag.swapTargetLabel}`
+            : `Move ${draggedCab.name}`,
         );
       }
 
@@ -742,25 +765,36 @@ export function Viewer3DTab({
             cursorX = roundMm(check.x + getCabinetTotalWidthMm(placed));
           }
           await db.cabinets.bulkPut(updatedTier);
-          showToast(`Swapped ${draggedCab.label} ⇄ ${drag.swapTargetLabel}`);
+          showToast(`Swapped ${draggedCab.name} ⇄ ${drag.swapTargetLabel}`);
           return;
         }
       }
 
-      // Standard collision-free snapped drop
-      if (xChanged) {
+      // Standard collision-free snapped drop (saves both X and vertical Y elevation!)
+      if (xChanged || yChanged) {
         await db.cabinets.put({
           ...draggedCab,
-          position: { ...draggedCab.position, x: drag.previewX },
+          position: {
+            ...draggedCab.position,
+            x: drag.previewX,
+            y: drag.isElevated && drag.previewY !== undefined ? drag.previewY : draggedCab.position.y,
+          },
         });
       }
 
-      if (xChanged || aisleChanged) {
+      if (xChanged || yChanged || aisleChanged) {
         const parts: string[] = [];
         if (xChanged) {
           parts.push(
-            `${draggedCab.label} → ${formatDimension(drag.previewX, specs.unit, 0)}${
+            `${draggedCab.name} → X:${formatDimension(drag.previewX, specs.unit, 0)}${
               drag.snapReason ? ` (${drag.snapReason})` : ''
+            }`,
+          );
+        }
+        if (yChanged && drag.previewY !== undefined) {
+          parts.push(
+            `Elev:${formatDimension(drag.previewY, specs.unit, 0)}${
+              drag.verticalSnapReason ? ` (${drag.verticalSnapReason})` : ''
             }`,
           );
         }
@@ -798,7 +832,8 @@ export function Viewer3DTab({
       let latestY = startY;
       let started = false;
 
-      const cabMinY = isElevatedWallUnit(cab)
+      const elevated = isElevatedWallUnit(cab);
+      const cabMinY = elevated
         ? cab.position?.y > 0
           ? cab.position.y
           : DEFAULT_WALL_CABINET_ELEVATION_MM
@@ -807,6 +842,12 @@ export function Viewer3DTab({
       const peersOnWall = cabinets.filter(
         (c) => c.id !== cab.id && (c.wallId ?? walls[0].id) === wallId,
       );
+      const ceilingMm = room?.ceilingHeightMm ?? 2743;
+      const crownReserveMm =
+        specs.crownMoldingStyle && specs.crownMoldingStyle !== 'none'
+          ? Math.max(0, specs.crownMoldingHeightMm || 76)
+          : 0;
+      const counterTopMm = countertopSummary.finishedCounterHeightMm || 914;
 
       const startDragNow = (cx: number, cy: number) => {
         if (started) return;
@@ -814,6 +855,7 @@ export function Viewer3DTab({
         if (!api) return;
 
         let hitX: number | null = null;
+        let hitY: number | null = null;
         let startWorldZ: number | undefined;
 
         if (wp.isIsland && activeWallScope === 'all') {
@@ -830,7 +872,7 @@ export function Viewer3DTab({
           }
         }
         if (hitX === null) {
-          hitX = projectPointerToWallLocalXMm(
+          const wallHit = projectPointerToWallLocalXYMm(
             cx,
             cy,
             wp,
@@ -839,12 +881,15 @@ export function Viewer3DTab({
             api.camera,
             api.domElement,
           );
+          if (wallHit) {
+            hitX = wallHit.xMm;
+            hitY = wallHit.hasVerticalHit ? wallHit.yMm : null;
+          }
         }
         if (hitX === null) return;
 
         started = true;
         justDraggedRef.current = true;
-        // Cleanly abort OrbitControls' active pointer tracking so iPad touch never gets stuck
         try {
           api.domElement.dispatchEvent(
             new PointerEvent('pointercancel', { pointerId: activePointerId, bubbles: false }),
@@ -861,18 +906,23 @@ export function Viewer3DTab({
 
         const initialDrag: ActiveDragState = {
           cabinetId: cab.id,
-          cabinetLabel: cab.label,
+          cabinetLabel: cab.name,
           wallId,
           isIsland: wp.isIsland && activeWallScope === 'all',
+          isElevated: elevated,
           grabOffsetMm: roundMm(hitX - (cab.position?.x ?? 0)),
+          grabOffsetYMm: elevated && hitY !== null ? roundMm(hitY - cabMinY) : undefined,
           grabStartWorldZMm: startWorldZ,
           initialAisleMm: initAisle,
           previewX: roundMm(cab.position?.x ?? 0),
+          previewY: elevated ? cabMinY : undefined,
           previewAisleMm: initAisle,
           mode: 'place',
           snapReason: wp.isIsland
             ? 'Slide left/right OR forward/back to adjust alleyway'
-            : 'Slide along wall · Release to drop',
+            : elevated
+              ? 'Slide left/right OR up/down along wall · Release to drop'
+              : 'Slide along wall · Release to drop',
         };
         activeDragRef.current = initialDrag;
         setActiveDrag(initialDrag);
@@ -885,7 +935,6 @@ export function Viewer3DTab({
         latestY = ev.clientY;
 
         if (!started) {
-          // If pointer moved significantly before 300ms hold completes -> user wants to orbit camera!
           if (Math.hypot(latestX - startX, latestY - startY) > LONG_PRESS_MOVE_TOLERANCE_PX) {
             cleanup();
           }
@@ -897,6 +946,7 @@ export function Viewer3DTab({
         if (!currentDrag || !api) return;
 
         let hitX: number | null = null;
+        let hitY: number | null = null;
         let nextAisleMm = currentDrag.previewAisleMm;
         let nextAisleLabel: string | undefined;
 
@@ -921,7 +971,7 @@ export function Viewer3DTab({
         }
 
         if (hitX === null) {
-          hitX = projectPointerToWallLocalXMm(
+          const wallHit = projectPointerToWallLocalXYMm(
             ev.clientX,
             ev.clientY,
             wp,
@@ -930,12 +980,38 @@ export function Viewer3DTab({
             api.camera,
             api.domElement,
           );
+          if (wallHit) {
+            hitX = wallHit.xMm;
+            hitY = wallHit.hasVerticalHit ? wallHit.yMm : null;
+          }
         }
         if (hitX === null) return;
 
+        // Compute vertical elevation Y FIRST for elevated wall uppers & floating shelves
+        let nextY = currentDrag.previewY;
+        let nextVerticalSnap: string | undefined;
+        if (currentDrag.isElevated && hitY !== null && currentDrag.grabOffsetYMm !== undefined) {
+          const rawTargetY = roundMm(hitY - currentDrag.grabOffsetYMm);
+          const vDrop = calculateDragDropY(
+            cab,
+            rawTargetY,
+            peersOnWall,
+            ceilingMm,
+            crownReserveMm,
+            counterTopMm,
+          );
+          nextY = vDrop.y;
+          nextVerticalSnap = vDrop.snapReason;
+        }
+
+        const cabAtY: Cabinet =
+          currentDrag.isElevated && nextY !== undefined
+            ? { ...cab, position: { ...cab.position, y: nextY } }
+            : cab;
+
         const rawTargetX = roundMm(hitX - currentDrag.grabOffsetMm);
         const drop = calculateDragDropX(
-          cab,
+          cabAtY,
           rawTargetX,
           peersOnWall,
           wp.trackLengthMm,
@@ -946,6 +1022,8 @@ export function Viewer3DTab({
         const nextDrag: ActiveDragState = {
           ...currentDrag,
           previewX: drop.x,
+          previewY: nextY,
+          verticalSnapReason: nextVerticalSnap,
           previewAisleMm: nextAisleMm,
           aisleSnapLabel: nextAisleLabel,
           mode: drop.mode,
@@ -994,7 +1072,20 @@ export function Viewer3DTab({
         }, LONG_PRESS_MS);
       }
     },
-    [isolated, exploded, cabinets, walls, wallPlacements, dragMode, commitDragDrop, activeWallScope],
+    [
+      isolated,
+      exploded,
+      cabinets,
+      walls,
+      wallPlacements,
+      dragMode,
+      commitDragDrop,
+      activeWallScope,
+      room?.ceilingHeightMm,
+      specs.crownMoldingStyle,
+      specs.crownMoldingHeightMm,
+      countertopSummary.finishedCounterHeightMm,
+    ],
   );
 
   const handleExportClayPng = () => {
@@ -1081,7 +1172,14 @@ export function Viewer3DTab({
       ),
     );
 
-    const candidate: Cabinet = { ...current, wallId: targetWallId };
+    const candidate: Cabinet = {
+      ...current,
+      wallId: targetWallId,
+      // Moving onto a perimeter wall always faces forward (0°); never backward into drywall!
+      position: !isIslandWall(targetWall)
+        ? { ...current.position, rotationY: 0 }
+        : current.position,
+    };
     let placedX = findNearestValidX(
       candidate,
       preferredStart,
@@ -1910,7 +2008,7 @@ export function Viewer3DTab({
                 <button
                   type="button"
                   onClick={() => setStylePopoverOpen((v) => !v)}
-                  title="Switch Door Style (Shaker / Inset / Beaded Inset / Flat Slab) & Finish (Wood Grain vs Painted)"
+                  title="Style Cabinets (Shaker / Inset / Wood / Paint Color) & Countertops (Quartz / Marble / Wood)"
                   className={`flex min-h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold shadow-2xs transition ${
                     stylePopoverOpen
                       ? 'border-zinc-900 bg-zinc-900 text-white'
@@ -1918,207 +2016,388 @@ export function Viewer3DTab({
                   }`}
                 >
                   <Palette className="h-3.5 w-3.5" />
-                  <span>
-                    {DOOR_STYLE_OPTIONS.find((d) => d.id === (specs.doorStyle ?? 'shaker'))
-                      ?.shortLabel ?? 'Shaker'}
+                  <span>Finishes</span>
+                  <span className="flex items-center -space-x-1">
+                    <span
+                      title="Cabinet Finish"
+                      className="h-3.5 w-3.5 rounded-full border border-zinc-400"
+                      style={{
+                        backgroundColor:
+                          specs.finishType === 'painted'
+                            ? specs.paintColorHex || '#f3f1ea'
+                            : WOOD_SPECIES_OPTIONS.find(
+                                (w) => w.id === (specs.woodSpecies ?? 'rift_white_oak'),
+                              )?.frameHex ?? '#d5ba92',
+                      }}
+                    />
+                    <span
+                      title="Countertop Material"
+                      className="h-3.5 w-3.5 rounded-full border border-zinc-400"
+                      style={{
+                        backgroundColor:
+                          specs.countertop?.customColorHex ||
+                          COUNTERTOP_MATERIAL_OPTIONS.find(
+                            (m) => m.id === (specs.countertop?.material ?? 'calacatta_marble'),
+                          )?.hex ||
+                          '#f7f6f3',
+                      }}
+                    />
                   </span>
-                  <span
-                    className="h-3 w-3 rounded-full border border-zinc-400"
-                    style={{
-                      backgroundColor:
-                        specs.finishType === 'painted'
-                          ? specs.paintColorHex || '#f3f1ea'
-                          : WOOD_SPECIES_OPTIONS.find(
-                              (w) => w.id === (specs.woodSpecies ?? 'rift_white_oak'),
-                            )?.frameHex ?? '#d5ba92',
-                    }}
-                  />
                 </button>
 
                 {stylePopoverOpen && (
-                  <div className="absolute top-10 right-0 z-40 w-80 space-y-3 rounded-lg border border-zinc-200 bg-white p-3.5 text-zinc-900 shadow-2xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
-                    <div>
-                      <div className="mb-1.5 text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
-                        Door &amp; Drawer Style
-                      </div>
-                      <div className="grid grid-cols-2 gap-1">
-                        {DOOR_STYLE_OPTIONS.map((st) => {
-                          const active = (specs.doorStyle ?? 'shaker') === st.id;
-                          return (
-                            <button
-                              key={st.id}
-                              type="button"
-                              onClick={() =>
-                                updateSpecsWithUndo({ doorStyle: st.id }, `Style: ${st.shortLabel}`)
-                              }
-                              className={`min-h-8 rounded border px-2 text-left text-[11px] font-bold transition ${
-                                active
-                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                                  : 'border-zinc-300 bg-zinc-50 text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
-                              }`}
-                            >
-                              {st.shortLabel}
-                            </button>
-                          );
-                        })}
-                      </div>
+                  <div className="absolute top-10 right-0 z-40 max-h-[78vh] w-84 space-y-3 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-3.5 text-zinc-900 shadow-2xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
+                    {/* Quick Surface Tabs: Cabinets vs Countertops */}
+                    <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-100 p-1 dark:bg-zinc-950">
+                      <button
+                        type="button"
+                        onClick={() => setStylePopoverTab('cabinets')}
+                        className={`min-h-7 rounded text-[11px] font-bold transition ${
+                          stylePopoverTab === 'cabinets'
+                            ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                            : 'text-zinc-600 dark:text-zinc-400'
+                        }`}
+                      >
+                        Cabinets &amp; Paint
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStylePopoverTab('countertops')}
+                        className={`min-h-7 rounded text-[11px] font-bold transition ${
+                          stylePopoverTab === 'countertops'
+                            ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                            : 'text-zinc-600 dark:text-zinc-400'
+                        }`}
+                      >
+                        Countertops
+                      </button>
                     </div>
 
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
-                          Cabinet Finish
-                        </span>
-                        <div className="flex gap-1">
-                          {(
-                            [
-                              ['wood_grain', 'Wood Grain'],
-                              ['painted', 'Painted'],
-                            ] as const
-                          ).map(([ft, lbl]) => (
-                            <button
-                              key={ft}
-                              type="button"
-                              onClick={() => onUpdateSpecs?.({ finishType: ft })}
-                              className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-                                (specs.finishType ?? 'wood_grain') === ft
-                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                                  : 'border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400'
-                              }`}
-                            >
-                              {lbl}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {(specs.finishType ?? 'wood_grain') === 'wood_grain' ? (
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {WOOD_SPECIES_OPTIONS.map((sp) => {
-                            const active = (specs.woodSpecies ?? 'rift_white_oak') === sp.id;
-                            return (
-                              <button
-                                key={sp.id}
-                                type="button"
-                                onClick={() =>
-                                  onUpdateSpecs?.({ finishType: 'wood_grain', woodSpecies: sp.id })
-                                }
-                                className={`flex items-center gap-2 rounded border px-2 py-1.5 text-[11px] font-semibold ${
-                                  active
-                                    ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                                    : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
-                                }`}
-                              >
-                                <span
-                                  className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
-                                  style={{ backgroundColor: sp.frameHex }}
-                                />
-                                <span className="truncate">{sp.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {PAINT_COLOR_PRESETS.map((sw) => {
-                              const active =
-                                (specs.paintColorHex ?? '#f3f1ea').toLowerCase() ===
-                                sw.hex.toLowerCase();
+                    {stylePopoverTab === 'cabinets' ? (
+                      <>
+                        <div>
+                          <div className="mb-1.5 text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+                            Door &amp; Drawer Style
+                          </div>
+                          <div className="grid grid-cols-2 gap-1">
+                            {DOOR_STYLE_OPTIONS.map((st) => {
+                              const active = (specs.doorStyle ?? 'shaker') === st.id;
                               return (
                                 <button
-                                  key={sw.hex}
+                                  key={st.id}
                                   type="button"
                                   onClick={() =>
-                                    onUpdateSpecs?.({
-                                      finishType: 'painted',
-                                      paintColorHex: sw.hex,
-                                    })
+                                    updateSpecsWithUndo({ doorStyle: st.id }, `Style: ${st.shortLabel}`)
                                   }
-                                  className={`flex items-center gap-1.5 rounded border px-2 py-1.5 text-[10px] font-semibold ${
+                                  className={`min-h-8 rounded border px-2 text-left text-[11px] font-bold transition ${
                                     active
-                                      ? 'border-zinc-900 ring-1 ring-zinc-900 dark:border-white dark:ring-white'
-                                      : 'border-zinc-300 dark:border-zinc-700'
+                                      ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                      : 'border-zinc-300 bg-zinc-50 text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
                                   }`}
                                 >
-                                  <span
-                                    className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
-                                    style={{ backgroundColor: sw.hex }}
-                                  />
-                                  <span className="truncate">{sw.name}</span>
+                                  {st.shortLabel}
                                 </button>
                               );
                             })}
                           </div>
-                          <label className="flex items-center justify-between text-[10px] font-semibold text-zinc-500">
-                            <span>Custom Paint Color</span>
-                            <input
-                              type="color"
-                              value={specs.paintColorHex ?? '#f3f1ea'}
-                              onChange={(e) =>
-                                onUpdateSpecs?.({
-                                  finishType: 'painted',
-                                  paintColorHex: e.target.value,
-                                })
-                              }
-                              className="h-7 w-12 cursor-pointer rounded border border-zinc-300"
-                            />
-                          </label>
                         </div>
-                      )}
-                    </div>
 
-                    {/* Crown Molding Quick Switcher */}
-                    <div className="border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
-                          Crown Molding
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStylePopoverOpen(false);
-                            setRoomStudioTab('walls');
-                            setRoomDimsOpen(true);
-                          }}
-                          className="text-[10px] font-bold text-zinc-600 underline hover:text-zinc-950 dark:text-zinc-400"
-                        >
-                          Run to Ceiling
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 gap-1">
-                        {CROWN_MOLDING_OPTIONS.map((cm) => {
-                          const active = (specs.crownMoldingStyle ?? 'none') === cm.id;
-                          return (
+                        <div>
+                          <div className="mb-1.5 flex items-center justify-between">
+                            <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+                              Cabinet Finish
+                            </span>
+                            <div className="flex gap-1">
+                              {(
+                                [
+                                  ['wood_grain', 'Wood Grain'],
+                                  ['painted', 'Painted'],
+                                ] as const
+                              ).map(([ft, lbl]) => (
+                                <button
+                                  key={ft}
+                                  type="button"
+                                  onClick={() =>
+                                    updateSpecsWithUndo(
+                                      { finishType: ft },
+                                      ft === 'painted' ? 'Switch to Painted Cabinets' : 'Switch to Wood Grain',
+                                    )
+                                  }
+                                  className={`rounded border px-2.5 py-0.5 text-[10px] font-bold ${
+                                    (specs.finishType ?? 'wood_grain') === ft
+                                      ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                      : 'border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400'
+                                  }`}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {(specs.finishType ?? 'wood_grain') === 'wood_grain' ? (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {WOOD_SPECIES_OPTIONS.map((sp) => {
+                                const active = (specs.woodSpecies ?? 'rift_white_oak') === sp.id;
+                                return (
+                                  <button
+                                    key={sp.id}
+                                    type="button"
+                                    onClick={() =>
+                                      updateSpecsWithUndo(
+                                        { finishType: 'wood_grain', woodSpecies: sp.id },
+                                        `Wood: ${sp.label}`,
+                                      )
+                                    }
+                                    className={`flex items-center gap-2 rounded border px-2 py-1.5 text-[11px] font-semibold ${
+                                      active
+                                        ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                        : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                                    }`}
+                                  >
+                                    <span
+                                      className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
+                                      style={{ backgroundColor: sp.frameHex }}
+                                    />
+                                    <span className="truncate">{sp.label}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5">
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {PAINT_COLOR_PRESETS.map((sw) => {
+                                  const active =
+                                    (specs.paintColorHex ?? '#f3f1ea').toLowerCase() ===
+                                    sw.hex.toLowerCase();
+                                  return (
+                                    <button
+                                      key={sw.hex}
+                                      type="button"
+                                      onClick={() =>
+                                        updateSpecsWithUndo(
+                                          { finishType: 'painted', paintColorHex: sw.hex },
+                                          `Paint: ${sw.name}`,
+                                        )
+                                      }
+                                      className={`flex items-center gap-1.5 rounded border px-2 py-1.5 text-[10px] font-semibold ${
+                                        active
+                                          ? 'border-zinc-900 ring-1 ring-zinc-900 dark:border-white dark:ring-white'
+                                          : 'border-zinc-300 dark:border-zinc-700'
+                                      }`}
+                                    >
+                                      <span
+                                        className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
+                                        style={{ backgroundColor: sw.hex }}
+                                      />
+                                      <span className="truncate">{sw.name}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <label className="flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-950">
+                                <div>
+                                  <div className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200">
+                                    Pick Any Paint Color
+                                  </div>
+                                  <div className="font-mono text-[10px] text-zinc-500">
+                                    {(specs.paintColorHex ?? '#f3f1ea').toUpperCase()}
+                                  </div>
+                                </div>
+                                <input
+                                  type="color"
+                                  value={specs.paintColorHex ?? '#f3f1ea'}
+                                  onChange={(e) =>
+                                    onUpdateSpecs?.({
+                                      finishType: 'painted',
+                                      paintColorHex: e.target.value,
+                                    })
+                                  }
+                                  className="h-9 w-14 cursor-pointer rounded border border-zinc-300 bg-transparent"
+                                />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Crown Molding Quick Switcher */}
+                        <div className="border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                          <div className="mb-1.5 flex items-center justify-between">
+                            <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
+                              Crown Molding
+                            </span>
                             <button
-                              key={cm.id}
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                setStylePopoverOpen(false);
+                                setRoomStudioTab('walls');
+                                setRoomDimsOpen(true);
+                              }}
+                              className="text-[10px] font-bold text-zinc-600 underline hover:text-zinc-950 dark:text-zinc-400"
+                            >
+                              Run to Ceiling
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1">
+                            {CROWN_MOLDING_OPTIONS.map((cm) => {
+                              const active = (specs.crownMoldingStyle ?? 'none') === cm.id;
+                              return (
+                                <button
+                                  key={cm.id}
+                                  type="button"
+                                  onClick={() =>
+                                    updateSpecsWithUndo(
+                                      {
+                                        crownMoldingStyle: cm.id,
+                                        crownMoldingHeightMm:
+                                          cm.id === 'none'
+                                            ? 0
+                                            : specs.crownMoldingHeightMm > 0
+                                              ? specs.crownMoldingHeightMm
+                                              : cm.defaultHeightMm,
+                                      },
+                                      `Crown: ${cm.shortLabel}`,
+                                    )
+                                  }
+                                  className={`min-h-7 rounded border px-2 text-left text-[10px] font-bold transition ${
+                                    active
+                                      ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                      : 'border-zinc-300 bg-zinc-50 text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                                  }`}
+                                >
+                                  {cm.shortLabel}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </>
+                    ) : (() => {
+                      const ct = specs.countertop ?? {
+                        enabled: true,
+                        material: 'calacatta_marble' as const,
+                        thicknessMm: 38,
+                        frontOverhangMm: 38,
+                        sideOverhangMm: 25,
+                        includeBackSplashCurb: false,
+                      };
+                      return (
+                        <div className="space-y-3">
+                          <label className="flex cursor-pointer items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-950">
+                            <span className="text-[11px] font-bold">Show 3D Countertops</span>
+                            <input
+                              type="checkbox"
+                              checked={ct.enabled}
+                              onChange={(e) =>
                                 updateSpecsWithUndo(
-                                  {
-                                    crownMoldingStyle: cm.id,
-                                    crownMoldingHeightMm:
-                                      cm.id === 'none'
-                                        ? 0
-                                        : specs.crownMoldingHeightMm > 0
-                                          ? specs.crownMoldingHeightMm
-                                          : cm.defaultHeightMm,
-                                  },
-                                  `Crown: ${cm.shortLabel}`,
+                                  { countertop: { ...ct, enabled: e.target.checked } },
+                                  e.target.checked ? 'Show countertops' : 'Hide countertops',
                                 )
                               }
-                              className={`min-h-7 rounded border px-2 text-left text-[10px] font-bold transition ${
-                                active
-                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
-                                  : 'border-zinc-300 bg-zinc-50 text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
-                              }`}
-                            >
-                              {cm.shortLabel}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                              className="h-4 w-4 accent-zinc-900"
+                            />
+                          </label>
+
+                          {(
+                            [
+                              ['quartz', 'Engineered Quartz'],
+                              ['marble_stone', 'Marble & Natural Stone'],
+                              ['wood', 'Butcher Block'],
+                            ] as const
+                          ).map(([cat, heading]) => (
+                            <div key={cat} className="space-y-1">
+                              <div className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
+                                {heading}
+                              </div>
+                              <div className="grid grid-cols-2 gap-1">
+                                {COUNTERTOP_MATERIAL_OPTIONS.filter((m) => m.category === cat).map(
+                                  (m) => {
+                                    const active = !ct.customColorHex && ct.material === m.id;
+                                    return (
+                                      <button
+                                        key={m.id}
+                                        type="button"
+                                        onClick={() =>
+                                          updateSpecsWithUndo(
+                                            {
+                                              countertop: {
+                                                ...ct,
+                                                enabled: true,
+                                                material: m.id,
+                                                customColorHex: undefined,
+                                              },
+                                            },
+                                            `Countertop: ${m.shortLabel}`,
+                                          )
+                                        }
+                                        className={`flex items-center gap-1.5 rounded border px-2 py-1.5 text-left text-[10px] font-bold transition ${
+                                          active
+                                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                            : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                                        }`}
+                                      >
+                                        <span
+                                          className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
+                                          style={{
+                                            background: `linear-gradient(135deg, ${m.hex} 58%, ${m.veinHex} 100%)`,
+                                          }}
+                                        />
+                                        <span className="truncate">{m.shortLabel}</span>
+                                      </button>
+                                    );
+                                  },
+                                )}
+                              </div>
+                            </div>
+                          ))}
+
+                          <label className="flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-950">
+                            <div>
+                              <div className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200">
+                                Custom Countertop Color
+                              </div>
+                              <div className="font-mono text-[10px] text-zinc-500">
+                                {ct.customColorHex
+                                  ? ct.customColorHex.toUpperCase()
+                                  : 'Using natural stone pattern'}
+                              </div>
+                            </div>
+                            <input
+                              type="color"
+                              value={
+                                ct.customColorHex ||
+                                COUNTERTOP_MATERIAL_OPTIONS.find((m) => m.id === ct.material)
+                                  ?.hex ||
+                                '#f5f4f0'
+                              }
+                              onChange={(e) =>
+                                onUpdateSpecs?.({
+                                  countertop: {
+                                    ...ct,
+                                    enabled: true,
+                                    customColorHex: e.target.value,
+                                  },
+                                })
+                              }
+                              className="h-8 w-12 cursor-pointer rounded border border-zinc-300"
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStylePopoverOpen(false);
+                              setRoomStudioTab('countertops');
+                              setRoomDimsOpen(true);
+                            }}
+                            className="min-h-8 w-full rounded border border-zinc-300 bg-white text-[11px] font-bold text-zinc-800 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                          >
+                            Open Full 36&quot; Countertop &amp; Overhang Studio →
+                          </button>
+                        </div>
+                      );
+                    })()}
 
                     <div className="flex items-center justify-between border-t border-zinc-200 pt-2 dark:border-zinc-800">
                       <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold">
@@ -2194,6 +2473,11 @@ export function Viewer3DTab({
                   <span>
                     Moving {activeDrag.cabinetLabel} · X:{' '}
                     {formatDimension(activeDrag.previewX, specs.unit, 0)}
+                    {activeDrag.isElevated && activeDrag.previewY !== undefined
+                      ? ` · Elev: ${formatDimension(activeDrag.previewY, specs.unit, 0)}${
+                          activeDrag.verticalSnapReason ? ` (${activeDrag.verticalSnapReason})` : ''
+                        }`
+                      : ''}
                     {activeDrag.isIsland && activeDrag.previewAisleMm !== undefined
                       ? ` · Alleyway: ${formatDimension(activeDrag.previewAisleMm, specs.unit, 0)}${
                           activeDrag.aisleSnapLabel ? ` (${activeDrag.aisleSnapLabel})` : ''
@@ -2316,7 +2600,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.name}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.position.rotationY ?? 0}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.backPanelTreatment ?? 'raw'}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${room?.layoutPreset ?? ''}-${walls.map((w) => `${w.id}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${w.islandDesign?.panelStyle ?? ''}:${w.islandDesign?.seatingOverhangMm ?? ''}:${w.islandDesign?.waterfallLeft ?? ''}:${w.islandDesign?.waterfallRight ?? ''}:${w.islandDesign?.endSupportColumns ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${previewedRec?.id ?? 'noprev'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${selectedWindowRef?.windowId ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}-${specs.countertop?.enabled ?? true}-${specs.countertop?.material ?? ''}-${specs.countertop?.thicknessMm ?? 38}-${specs.countertop?.frontOverhangMm ?? 38}-${specs.countertop?.sideOverhangMm ?? 25}-${specs.countertop?.includeBackSplashCurb ?? false}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.name}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.position.rotationY ?? 0}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}:${b.cabinet.backPanelTreatment ?? 'raw'}:${b.cabinet.sinkConfig?.enabled ?? false}:${b.cabinet.sinkConfig?.style ?? ''}:${b.cabinet.sinkConfig?.finish ?? ''}:${b.cabinet.sinkConfig?.widthMm ?? 0}:${b.cabinet.sinkConfig?.faucetFinish ?? ''}:${b.cabinet.undercounterConfig?.panelReady ?? false}:${b.cabinet.undercounterConfig?.panelLayout ?? ''}:${b.cabinet.applianceConfig?.panelReady ?? false}:${b.cabinet.lightingConfig?.underCabinet ?? ''}:${b.cabinet.lightingConfig?.interiorBacklit ?? ''}:${b.cabinet.lightingConfig?.glassDoorInsert ?? false}:${b.cabinet.lightingConfig?.toeKickAccent ?? false}:${b.cabinet.floatingShelfConfig?.lightingZone ?? ''}`).join('|')}-${room?.ceilingHeightMm ?? 2743}-${room?.layoutPreset ?? ''}-${walls.map((w) => `${w.id}:${w.zone ?? ''}:${w.lengthMm}:${w.islandAisleMm ?? ''}:${w.islandDesign?.panelStyle ?? ''}:${w.islandDesign?.seatingOverhangMm ?? ''}:${w.islandDesign?.waterfallLeft ?? ''}:${w.islandDesign?.waterfallRight ?? ''}:${w.islandDesign?.endSupportColumns ?? ''}:${(w.windows ?? []).map((win) => `${win.id}:${win.xMm}:${win.widthMm}:${win.heightMm}`).join(',')}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.previewY ?? ''}:${activeDrag.previewAisleMm ?? ''}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${previewedRec?.id ?? 'noprev'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${selectedWindowRef?.windowId ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}-${specs.fauxInsetMode}-${specs.doorStyle}-${specs.finishType}-${specs.woodSpecies}-${specs.paintColorHex}-${specs.ledPreviewOn}-${specs.ledColorTempK}-${specs.ledChannelProfile}-${specs.crownMoldingStyle}-${specs.crownMoldingHeightMm}-${specs.showUnderCabLightRail}-${specs.countertop?.enabled ?? true}-${specs.countertop?.material ?? ''}-${specs.countertop?.customColorHex ?? ''}-${specs.countertop?.thicknessMm ?? 38}-${specs.countertop?.frontOverhangMm ?? 38}-${specs.countertop?.sideOverhangMm ?? 25}-${specs.countertop?.includeBackSplashCurb ?? false}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -2517,6 +2801,10 @@ export function Viewer3DTab({
                         isThisDragged && activeDrag.mode === 'place'
                           ? activeDrag.previewX
                           : (b.cabinet.position?.x ?? 0) + (exploded ? idx * 140 : 0);
+                      const liveYMmOverride =
+                        isThisDragged && activeDrag.isElevated && activeDrag.previewY !== undefined
+                          ? activeDrag.previewY
+                          : undefined;
 
                       const thisStart = b.cabinet.position?.x ?? 0;
                       const thisSpanEnd = thisStart + getCabinetTotalWidthMm(b.cabinet);
@@ -2569,6 +2857,7 @@ export function Viewer3DTab({
                           build={b}
                           specs={specs}
                           worldXMm={liveXMm}
+                          worldYMmOverride={liveYMmOverride}
                           worldZMm={0}
                           rotationY={0}
                           isColliding={collidingCabinetIds.has(b.cabinet.id)}
@@ -2876,8 +3165,14 @@ export function Viewer3DTab({
           ) : activeBuild && !activeDrag ? (
             <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-zinc-300/90 bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-zinc-900 shadow-md backdrop-blur-md dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-100">
               <span className="max-w-40 truncate font-bold">{activeBuild.cabinet.name}</span>
-              <span className="hidden rounded-full bg-zinc-200 px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-600 sm:inline dark:bg-zinc-800 dark:text-zinc-300">
-                {activeBuild.cabinet.label}
+              <span
+                className={`hidden rounded-full px-1.5 py-0.5 text-[9px] font-bold sm:inline ${
+                  isIslandWall(activeCabinetWall)
+                    ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                }`}
+              >
+                {isIslandWall(activeCabinetWall) ? 'Island' : 'Wall'}
               </span>
               <span className="h-3.5 w-px bg-zinc-300 dark:bg-zinc-700" />
               <button
@@ -2892,7 +3187,8 @@ export function Viewer3DTab({
                 <Pencil className="h-3 w-3" />
                 <span>Edit</span>
               </button>
-              {activeBuild.cabinet.type !== 'floating_shelf' && (
+              {/* Flip 180° & Rotate 90° ONLY appear for Freestanding Island cabinets — NEVER for perimeter wall cabinets! */}
+              {isIslandWall(activeCabinetWall) && activeBuild.cabinet.type !== 'floating_shelf' && (
                 <>
                   <button
                     type="button"
@@ -2901,10 +3197,10 @@ export function Viewer3DTab({
                       const next = ((cur + 180) % 360) as 0 | 90 | 180 | 270;
                       void updateSelectedCabinet(
                         { position: { ...activeBuild.cabinet.position, rotationY: next } },
-                        { undoLabel: `Flip ${activeBuild.cabinet.label} 180°` },
+                        { undoLabel: `Flip ${activeBuild.cabinet.name} 180°` },
                       );
                     }}
-                    title="Flip cabinet 180° (face kitchen work aisle vs. room side)"
+                    title="Flip island cabinet 180° (face kitchen work aisle vs. room side)"
                     className="flex min-h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
                   >
                     <FlipHorizontal2 className="h-3 w-3" />
@@ -2917,10 +3213,10 @@ export function Viewer3DTab({
                       const next = ((cur + 90) % 360) as 0 | 90 | 180 | 270;
                       void updateSelectedCabinet(
                         { position: { ...activeBuild.cabinet.position, rotationY: next } },
-                        { undoLabel: `Rotate ${activeBuild.cabinet.label} 90°` },
+                        { undoLabel: `Rotate ${activeBuild.cabinet.name} 90°` },
                       );
                     }}
-                    title="Rotate cabinet 90° (island end-cap orientation)"
+                    title="Rotate island cabinet 90° (end-cap orientation)"
                     className="flex min-h-7 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
                   >
                     <RotateCw className="h-3 w-3" />

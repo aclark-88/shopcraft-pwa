@@ -18,13 +18,20 @@ export type CrownMoldingStyle =
 export type CountertopMaterial =
   | 'white_quartz'
   | 'calacatta_marble'
+  | 'calacatta_gold_quartz'
+  | 'carrara_mist_quartz'
+  | 'taj_mahal_quartzite'
+  | 'warm_concrete_quartz'
   | 'soapstone'
+  | 'black_granite'
   | 'butcher_block_oak'
   | 'butcher_block_walnut';
 
 export interface CountertopSpec {
   enabled: boolean;
   material: CountertopMaterial;
+  /** Optional custom tint/color override (hex) when user picks a custom countertop color */
+  customColorHex?: string;
   /** Slab thickness (default 38mm / 1.5" or 30mm / 3cm quartz — factors into 36" finished counter height!) */
   thicknessMm: number;
   /** Front lip overhang past carcass front (default 38mm / 1.5" = ~17mm past closed Shaker doors) */
@@ -37,42 +44,99 @@ export interface CountertopSpec {
 
 export const COUNTERTOP_MATERIAL_OPTIONS: {
   id: CountertopMaterial;
+  category: 'quartz' | 'marble_stone' | 'wood';
   label: string;
+  shortLabel: string;
   hex: string;
   veinHex: string;
   roughness: number;
 }[] = [
   {
     id: 'white_quartz',
-    label: 'Warm White Quartz',
+    category: 'quartz',
+    label: 'Pure White Quartz',
+    shortLabel: 'Pure White',
     hex: '#f5f4f0',
-    veinHex: '#dedbd2',
-    roughness: 0.28,
+    veinHex: '#e2dfd7',
+    roughness: 0.24,
+  },
+  {
+    id: 'calacatta_gold_quartz',
+    category: 'quartz',
+    label: 'Calacatta Gold Quartz',
+    shortLabel: 'Calacatta Gold',
+    hex: '#f8f6f1',
+    veinHex: '#c6ad86',
+    roughness: 0.26,
+  },
+  {
+    id: 'carrara_mist_quartz',
+    category: 'quartz',
+    label: 'Carrara Mist Quartz',
+    shortLabel: 'Carrara Mist',
+    hex: '#eeeff0',
+    veinHex: '#b4bac2',
+    roughness: 0.26,
+  },
+  {
+    id: 'warm_concrete_quartz',
+    category: 'quartz',
+    label: 'Warm Concrete Quartz',
+    shortLabel: 'Warm Concrete',
+    hex: '#c7c1b6',
+    veinHex: '#a39c90',
+    roughness: 0.44,
   },
   {
     id: 'calacatta_marble',
-    label: 'Calacatta Honed Quartz',
+    category: 'marble_stone',
+    label: 'Honed Calacatta Marble',
+    shortLabel: 'Calacatta Marble',
     hex: '#f7f6f3',
-    veinHex: '#c8c4bc',
+    veinHex: '#9fa3ab',
     roughness: 0.34,
   },
   {
+    id: 'taj_mahal_quartzite',
+    category: 'marble_stone',
+    label: 'Taj Mahal Quartzite',
+    shortLabel: 'Taj Mahal',
+    hex: '#e9e1d2',
+    veinHex: '#bda98b',
+    roughness: 0.32,
+  },
+  {
     id: 'soapstone',
+    category: 'marble_stone',
     label: 'Charcoal Soapstone',
-    hex: '#36393e',
-    veinHex: '#5a6069',
+    shortLabel: 'Soapstone',
+    hex: '#383b40',
+    veinHex: '#686e78',
     roughness: 0.52,
   },
   {
+    id: 'black_granite',
+    category: 'marble_stone',
+    label: 'Honed Black Granite',
+    shortLabel: 'Black Granite',
+    hex: '#222428',
+    veinHex: '#3f434a',
+    roughness: 0.38,
+  },
+  {
     id: 'butcher_block_oak',
+    category: 'wood',
     label: 'White Oak Butcher Block',
+    shortLabel: 'White Oak Top',
     hex: '#cfa875',
     veinHex: '#a37b4b',
     roughness: 0.62,
   },
   {
     id: 'butcher_block_walnut',
+    category: 'wood',
     label: 'Walnut Butcher Block',
+    shortLabel: 'Walnut Top',
     hex: '#6d4c34',
     veinHex: '#4a311f',
     roughness: 0.58,
@@ -259,12 +323,18 @@ export const WOOD_SPECIES_OPTIONS: {
 ];
 
 export const PAINT_COLOR_PRESETS: { name: string; hex: string }[] = [
-  { name: 'Alabaster White', hex: '#f3f1ea' },
-  { name: 'Warm Putty', hex: '#d6d0c4' },
+  { name: 'Alabaster', hex: '#f3f1ea' },
+  { name: 'Swiss Coffee', hex: '#eae5d8' },
+  { name: 'Dove Gray', hex: '#d3d5d4' },
+  { name: 'Warm Putty', hex: '#cfc7b9' },
+  { name: 'Greige Taupe', hex: '#b5aa99' },
   { name: 'Sage Green', hex: '#869784' },
+  { name: 'Evergreen Fog', hex: '#5f6f65' },
+  { name: 'Forest Pine', hex: '#374c41' },
+  { name: 'Slate Blue', hex: '#5e7688' },
   { name: 'Lakehouse Slate', hex: '#435869' },
-  { name: 'Deep Navy', hex: '#28384a' },
-  { name: 'Charcoal Iron', hex: '#34373c' },
+  { name: 'Hale Navy', hex: '#28384a' },
+  { name: 'Charcoal Iron', hex: '#2f3237' },
 ];
 
 export const JOINERY_OPTIONS: {

@@ -1,6 +1,29 @@
-import type { Cabinet, Room, RoomWall, RoomWindow } from '../types/cabinet';
+import type {
+  Cabinet,
+  Room,
+  RoomWall,
+  RoomWindow,
+  WallPlacementZone,
+} from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
 import { roundMm } from '../utils/units';
+
+/**
+ * Explicit spatial zone tagger: distinguishes cabinets mounted against a perimeter wall
+ * vs. freestanding cabinets in the middle of the floor (Center Island).
+ * Controls which options appear in the UI (e.g. Flip/Rotate & Island Wrap ONLY on freestanding islands!).
+ */
+export function getWallPlacementZone(wall: RoomWall | undefined): WallPlacementZone {
+  if (!wall) return 'perimeter_wall';
+  if (wall.zone) return wall.zone;
+  return wall.name.toLowerCase().includes('island')
+    ? 'freestanding_island'
+    : 'perimeter_wall';
+}
+
+export function isIslandWall(wall: RoomWall | undefined): boolean {
+  return getWallPlacementZone(wall) === 'freestanding_island';
+}
 
 export function isElevatedWallUnit(cab: Pick<Cabinet, 'type'>): boolean {
   return cab.type === 'wall' || cab.type === 'floating_shelf';
@@ -657,6 +680,74 @@ export function calculateDragDropX(
     x: bestX,
     mode: 'place',
   };
+}
+
+export interface VerticalDragDropResult {
+  y: number;
+  snapReason?: string;
+}
+
+/**
+ * Auto-calculates vertical elevation (Y from finished floor) when dragging a wall upper cabinet
+ * or floating shelf UP / DOWN on a perimeter wall:
+ * - Keeps unit cleanly above countertops / base cabinets and below the ceiling.
+ * - Magnetically snaps to NKBA 18" backsplash (54"), 15" (51"), 20" (56"), ceiling minus crown,
+ *   and flush bottom/top alignment with neighboring uppers or shelves!
+ */
+export function calculateDragDropY(
+  cabinet: Cabinet,
+  rawTargetY: number,
+  peersOnWall: Cabinet[],
+  ceilingHeightMm: number,
+  crownReserveMm = 0,
+  countertopHeightMm = 914,
+  snapThresholdMm = 32,
+): VerticalDragDropResult {
+  const minY = roundMm(Math.max(1016, countertopHeightMm + 150)); // never drop into countertop
+  const maxY = roundMm(Math.max(minY, ceilingHeightMm - cabinet.height));
+  const clamped = roundMm(Math.max(minY, Math.min(maxY, rawTargetY)));
+
+  const snapTargets: { y: number; label: string }[] = [
+    { y: roundMm(countertopHeightMm + 381), label: '15" backsplash gap' },
+    { y: roundMm(countertopHeightMm + 457), label: '18" NKBA std gap' },
+    { y: roundMm(countertopHeightMm + 508), label: '20" tall backsplash gap' },
+    {
+      y: roundMm(Math.max(minY, ceilingHeightMm - crownReserveMm - cabinet.height)),
+      label: crownReserveMm > 0 ? 'Flush below crown' : 'Flush to ceiling',
+    },
+  ];
+
+  // Align cleanly with other elevated uppers / shelves on the same wall
+  for (const peer of peersOnWall) {
+    if (peer.id === cabinet.id || !isElevatedWallUnit(peer)) continue;
+    const pMinY = peer.position?.y > 0 ? peer.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
+    const pMaxY = pMinY + peer.height;
+    snapTargets.push({ y: roundMm(pMinY), label: `Bottom flush with ${peer.name}` });
+    snapTargets.push({
+      y: roundMm(pMaxY - cabinet.height),
+      label: `Top flush with ${peer.name}`,
+    });
+    // Allow stacking a transom upper cleanly on top of another upper!
+    snapTargets.push({
+      y: roundMm(pMaxY),
+      label: `Stacked on top of ${peer.name}`,
+    });
+  }
+
+  let best: { y: number; label: string; dist: number } | null = null;
+  for (const st of snapTargets) {
+    if (st.y < minY - 1 || st.y > maxY + 1) continue;
+    const clampedSnap = roundMm(Math.max(minY, Math.min(maxY, st.y)));
+    const d = Math.abs(clampedSnap - clamped);
+    if (d <= snapThresholdMm && (!best || d < best.dist)) {
+      best = { y: clampedSnap, label: st.label, dist: d };
+    }
+  }
+
+  if (best) {
+    return { y: best.y, snapReason: best.label };
+  }
+  return { y: clamped };
 }
 
 /**

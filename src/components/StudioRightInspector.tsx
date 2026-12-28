@@ -19,10 +19,14 @@ import type {
   Cabinet,
   CabinetBuildResult,
   ExposedEndTreatment,
+  FaucetFinish,
   InteriorBacklitMode,
   RoomWall,
   RoomWindow,
   ShelfLedZone,
+  SinkConfig,
+  SinkFinish,
+  SinkStyle,
   UnderCabinetLedMode,
   ValidationIssue,
   WindowStyle,
@@ -32,6 +36,7 @@ import {
   DEFAULT_WALL_CABINET_ELEVATION_MM,
   getCabinetTotalWidthMm,
   getNormalizedRotationDeg,
+  isIslandWall,
   type WallRunMetrics,
 } from '../engine/layoutEngine';
 import { getCabinetLedGrooves } from '../engine/lightingEngine';
@@ -138,7 +143,8 @@ export function StudioRightInspector({
   onPreviewRecommendation,
 }: StudioRightInspectorProps) {
   const cab = activeBuild?.cabinet;
-  const perimeterWalls = walls.filter((w) => !w.name.toLowerCase().includes('island'));
+  const isIslandCab = isIslandWall(activeCabinetWall);
+  const perimeterWalls = walls.filter((w) => !isIslandWall(w));
 
   const errorIssues = roomValidationIssues.filter((i) => i.severity === 'error');
   const warningIssues = roomValidationIssues.filter((i) => i.severity === 'warning');
@@ -195,10 +201,21 @@ export function StudioRightInspector({
                   {cab.label}
                 </span>
               </div>
-              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                {formatDimension(cab.width, specs.unit, 0)} W ×{' '}
-                {formatDimension(cab.height, specs.unit, 0)} H ×{' '}
-                {formatDimension(cab.depth, specs.unit, 0)} D
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-500">
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                    isIslandCab
+                      ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                  }`}
+                >
+                  {isIslandCab ? 'Freestanding Island' : `Against Wall · ${activeCabinetWall.name}`}
+                </span>
+                <span className="font-mono">
+                  {formatDimension(cab.width, specs.unit, 0)} W ×{' '}
+                  {formatDimension(cab.height, specs.unit, 0)} H ×{' '}
+                  {formatDimension(cab.depth, specs.unit, 0)} D
+                </span>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -670,19 +687,19 @@ export function StudioRightInspector({
                 </button>
               </div>
 
-              {/* Orientation & Island Rotation Controls (0° Room · 180° Kitchen · 90°/270° Island End-Caps) */}
-              {cab.type !== 'floating_shelf' && (() => {
+              {/* Freestanding Island Orientation Controls — ONLY shown for Island cabinets (NEVER perimeter walls!) */}
+              {isIslandCab && cab.type !== 'floating_shelf' && (() => {
                 const rotDeg = getNormalizedRotationDeg(cab);
                 const setRot = (nextDeg: 0 | 90 | 180 | 270) =>
                   void onUpdateCabinet(
                     { position: { ...cab.position, rotationY: nextDeg } },
-                    { undoLabel: `Rotate ${cab.label} to ${nextDeg}°` },
+                    { undoLabel: `Rotate ${cab.name} to ${nextDeg}°` },
                   );
                 return (
-                  <div className="space-y-1.5 rounded border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                  <div className="space-y-1.5 rounded border border-emerald-200 bg-emerald-50/40 p-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
-                        Cabinet Orientation ({rotDeg}°)
+                      <span className="text-[10px] font-bold tracking-wider text-emerald-900 uppercase dark:text-emerald-300">
+                        Island Orientation ({rotDeg}°)
                       </span>
                       <div className="flex gap-1">
                         <button
@@ -706,8 +723,8 @@ export function StudioRightInspector({
                     <div className="grid grid-cols-4 gap-1">
                       {(
                         [
-                          [0, '0° Out'],
-                          [180, '180° In'],
+                          [0, '0° Room'],
+                          [180, '180° Aisle'],
                           [90, '90° R'],
                           [270, '270° L'],
                         ] as const
@@ -730,27 +747,237 @@ export function StudioRightInspector({
                 );
               })()}
 
+              {/* Kitchen Sink & Countertop Cutout Configurator (Shown cleanly on any Sink Base cabinet!) */}
+              {cab.type === 'sink_base' && (() => {
+                const maxSinkW = Math.max(
+                  380,
+                  Math.round(cab.width - 2 * specs.carcassThickness - 32),
+                );
+                const curSink: SinkConfig = cab.sinkConfig ?? {
+                  enabled: false,
+                  style: 'undermount_single',
+                  finish: 'stainless',
+                  widthMm: Math.min(maxSinkW, cab.width >= 860 ? 762 : 610),
+                  depthMm: 457,
+                  bowlDepthMm: 229,
+                  faucetFinish: 'brushed_nickel',
+                };
+                const updateSink = (patch: Partial<SinkConfig>, label = 'Update sink') =>
+                  void onUpdateCabinet(
+                    { sinkConfig: { ...curSink, ...patch } },
+                    { allowDirectX: true, undoLabel: `${label} on ${cab.name}` },
+                  );
+
+                return (
+                  <div className="space-y-2.5 rounded border border-sky-200 bg-sky-50/50 p-2.5 dark:border-sky-900/60 dark:bg-sky-950/20">
+                    <label className="flex cursor-pointer items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold text-sky-950 dark:text-sky-200">
+                          Kitchen Sink &amp; Countertop Cutout
+                        </div>
+                        <div className="text-[10px] text-sky-800/80 dark:text-sky-300/80">
+                          Cuts real opening in 3D countertop + adds basin &amp; faucet
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={curSink.enabled}
+                        onChange={(e) =>
+                          updateSink(
+                            { enabled: e.target.checked },
+                            e.target.checked ? 'Add sink' : 'Remove sink',
+                          )
+                        }
+                        className="h-4 w-4 accent-sky-600"
+                      />
+                    </label>
+
+                    {curSink.enabled && (
+                      <div className="space-y-2 border-t border-sky-200/70 pt-2 dark:border-sky-900/50">
+                        <div>
+                          <div className="mb-1 text-[10px] font-semibold text-zinc-500">
+                            Sink Style
+                          </div>
+                          <div className="grid grid-cols-2 gap-1">
+                            {(
+                              [
+                                ['undermount_single', 'Single Undermount'],
+                                ['undermount_double', '50/50 Double'],
+                                ['apron_farmhouse', 'Farmhouse Apron'],
+                                ['prep_bar', 'Prep / Bar Sink'],
+                              ] as [SinkStyle, string][]
+                            ).map(([sid, lbl]) => (
+                              <button
+                                key={sid}
+                                type="button"
+                                onClick={() =>
+                                  updateSink(
+                                    {
+                                      style: sid,
+                                      widthMm:
+                                        sid === 'prep_bar'
+                                          ? Math.min(maxSinkW, 457)
+                                          : curSink.widthMm,
+                                    },
+                                    `Sink style: ${lbl}`,
+                                  )
+                                }
+                                className={`h-7 rounded border text-[10px] font-bold ${
+                                  curSink.style === sid
+                                    ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                    : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 text-[10px] font-semibold text-zinc-500">
+                            Basin Width (Max {formatDimension(maxSinkW, specs.unit, 0)})
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[
+                              { label: '18"', mm: 457 },
+                              { label: '24"', mm: 610 },
+                              { label: '30"', mm: 762 },
+                              { label: '33"', mm: 838 },
+                            ].map((opt) => {
+                              const disabled = opt.mm > maxSinkW + 10;
+                              const active = Math.abs(curSink.widthMm - opt.mm) <= 15;
+                              return (
+                                <button
+                                  key={opt.label}
+                                  type="button"
+                                  disabled={disabled}
+                                  onClick={() =>
+                                    updateSink({ widthMm: Math.min(maxSinkW, opt.mm) }, `Sink ${opt.label}`)
+                                  }
+                                  className={`h-7 rounded border font-mono text-[10px] font-bold ${
+                                    active
+                                      ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                      : disabled
+                                        ? 'cursor-not-allowed border-zinc-200 bg-zinc-100 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-950'
+                                        : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                              Sink Finish
+                            </label>
+                            <select
+                              value={curSink.finish}
+                              onChange={(e) =>
+                                updateSink({ finish: e.target.value as SinkFinish }, 'Sink finish')
+                              }
+                              className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold dark:border-zinc-700 dark:bg-zinc-900"
+                            >
+                              <option value="stainless">Brushed Stainless</option>
+                              <option value="white_fireclay">White Fireclay</option>
+                              <option value="matte_black">Matte Black Composite</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                              Faucet Finish
+                            </label>
+                            <select
+                              value={curSink.faucetFinish ?? 'brushed_nickel'}
+                              onChange={(e) =>
+                                updateSink(
+                                  { faucetFinish: e.target.value as FaucetFinish },
+                                  'Faucet finish',
+                                )
+                              }
+                              className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold dark:border-zinc-700 dark:bg-zinc-900"
+                            >
+                              <option value="brushed_nickel">Brushed Nickel</option>
+                              <option value="matte_black">Matte Black</option>
+                              <option value="brushed_brass">Brushed Brass</option>
+                              <option value="chrome">Polished Chrome</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {(cab.type === 'wall' || cab.type === 'floating_shelf') && (() => {
                 const mountY =
                   cab.position?.y > 0 ? cab.position.y : DEFAULT_WALL_CABINET_ELEVATION_MM;
                 const counterGapMm = mountY - 914; // 36" standard finished countertop
+                const setY = (nextY: number, lbl: string) =>
+                  void onUpdateCabinet(
+                    {
+                      position: {
+                        ...cab.position,
+                        y: Math.max(1016, Math.min(2500, Math.round(nextY))),
+                      },
+                    },
+                    { allowDirectX: true, undoLabel: lbl },
+                  );
                 return (
-                  <div className="space-y-1">
+                  <div className="space-y-2 rounded border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
                     <DimensionInput
                       compact
-                      label="Mount Elevation (Floor to Bottom)"
+                      label="Height Off Floor (Up / Down)"
                       valueMm={mountY}
                       unit={specs.unit}
                       stepMm={25.4}
-                      minMm={1000}
-                      maxMm={2300}
-                      onChangeMm={(v) =>
-                        void onUpdateCabinet(
-                          { position: { ...cab.position, y: v } },
-                          { undoLabel: `Adjust ${cab.label} elevation` },
-                        )
-                      }
+                      minMm={1016}
+                      maxMm={2500}
+                      onChangeMm={(v) => setY(v, `Move ${cab.name} vertically`)}
                     />
+                    <div className="grid grid-cols-4 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setY(mountY - 25.4, `Lower ${cab.name} 1"`)}
+                        className="h-7 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                      >
+                        ↓ 1&quot;
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setY(mountY + 25.4, `Raise ${cab.name} 1"`)}
+                        className="h-7 rounded border border-zinc-300 bg-white font-mono text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                      >
+                        ↑ 1&quot;
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setY(1372, `Snap ${cab.name} to 54" Std`)}
+                        className={`h-7 rounded border text-[10px] font-bold ${
+                          Math.abs(mountY - 1372) <= 10
+                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                            : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                        }`}
+                      >
+                        54&quot; Std
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setY(1422, `Snap ${cab.name} to 56" (20" gap)`)}
+                        className={`h-7 rounded border text-[10px] font-bold ${
+                          Math.abs(mountY - 1422) <= 10
+                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                            : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                        }`}
+                      >
+                        56&quot; (20&quot;)
+                      </button>
+                    </div>
                     {mountY < 2000 && (
                       <div
                         className={`text-[10px] font-medium ${
@@ -763,38 +990,40 @@ export function StudioRightInspector({
                         <strong className="font-mono">
                           {formatDimension(Math.max(0, counterGapMm), specs.unit, 1)}
                         </strong>
-                        {counterGapMm >= 445 && counterGapMm <= 470 ? ' (NKBA 18" Std ✓)' : ''}
+                        {counterGapMm >= 445 && counterGapMm <= 470 ? ' (NKBA 18" Std ✓)' : ''} ·
+                        Tip: drag up/down right in 3D!
                       </div>
                     )}
                   </div>
                 );
               })()}
 
-              {/* Quick Run-to-Ceiling & Crown Shortcut for Uppers & Tall Cabinets */}
-              {(cab.type === 'wall' ||
-                cab.type === 'tall' ||
-                cab.type === 'appliance_cabinet') && (
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void onExtendToCeiling(cab)}
-                    className="flex min-h-8 flex-1 items-center justify-center gap-1 rounded border border-zinc-900 bg-zinc-50 px-2 text-[10px] font-bold text-zinc-900 hover:bg-zinc-900 hover:text-white dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
-                  >
-                    <ArrowUpToLine className="h-3.5 w-3.5" />
-                    Extend to Ceiling
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenRoomDimensions('walls')}
-                    className="min-h-8 rounded border border-zinc-300 bg-white px-2.5 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-                  >
-                    Crown / Stack
-                  </button>
-                </div>
-              )}
+              {/* Quick Run-to-Ceiling & Crown Shortcut (Perimeter Wall Uppers & Tall Cabinets ONLY) */}
+              {!isIslandCab &&
+                (cab.type === 'wall' ||
+                  cab.type === 'tall' ||
+                  cab.type === 'appliance_cabinet') && (
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void onExtendToCeiling(cab)}
+                      className="flex min-h-8 flex-1 items-center justify-center gap-1 rounded border border-zinc-900 bg-zinc-50 px-2 text-[10px] font-bold text-zinc-900 hover:bg-zinc-900 hover:text-white dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
+                    >
+                      <ArrowUpToLine className="h-3.5 w-3.5" />
+                      Extend to Ceiling
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenRoomDimensions('walls')}
+                      className="min-h-8 rounded border border-zinc-300 bg-white px-2.5 text-[10px] font-bold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                    >
+                      Crown / Stack
+                    </button>
+                  </div>
+                )}
 
-              {/* Perpendicular Island Alleyway (only when an island item is selected) */}
-              {activeCabinetWall.name.toLowerCase().includes('island') && (() => {
+              {/* Perpendicular Island Alleyway (ONLY when an island item is selected) */}
+              {isIslandCab && (() => {
                 const curAisle = activeCabinetWall.islandAisleMm ?? DEFAULT_ISLAND_AISLE_MM;
                 return (
                   <div className="space-y-2 rounded border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
@@ -987,112 +1216,117 @@ export function StudioRightInspector({
                 <div className="space-y-2.5 rounded border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
-                      Fillers &amp; End Panels
+                      {isIslandCab ? 'Island Ends & Back Paneling' : 'Wall Scribes & End Panels'}
                     </span>
                     <span className="font-mono text-[10px] text-zinc-500">
                       Span {formatDimension(getCabinetTotalWidthMm(cab), specs.unit, 0)}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <DimensionInput
-                      compact
-                      label="Left Scribe"
-                      valueMm={cab.leftFillerWidth ?? 0}
-                      unit={specs.unit}
-                      minMm={0}
-                      maxMm={200}
-                      onChangeMm={(v) =>
-                        void onUpdateCabinet(
-                          v > 0
-                            ? { leftFillerWidth: v, leftEndTreatment: 'raw' }
-                            : { leftFillerWidth: 0 },
-                          { undoLabel: `Adjust ${cab.label} left scribe` },
-                        )
-                      }
-                    />
-                    <DimensionInput
-                      compact
-                      label="Right Scribe"
-                      valueMm={cab.rightFillerWidth ?? 0}
-                      unit={specs.unit}
-                      minMm={0}
-                      maxMm={200}
-                      onChangeMm={(v) =>
-                        void onUpdateCabinet(
-                          v > 0
-                            ? { rightFillerWidth: v, rightEndTreatment: 'raw' }
-                            : { rightFillerWidth: 0 },
-                          { undoLabel: `Adjust ${cab.label} right scribe` },
-                        )
-                      }
-                    />
-                  </div>
+                  {/* Wall Scribe Fillers ONLY appear on Perimeter Walls (islands have exposed ends, not drywall!) */}
+                  {!isIslandCab && (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        <DimensionInput
+                          compact
+                          label="Left Wall Scribe"
+                          valueMm={cab.leftFillerWidth ?? 0}
+                          unit={specs.unit}
+                          minMm={0}
+                          maxMm={200}
+                          onChangeMm={(v) =>
+                            void onUpdateCabinet(
+                              v > 0
+                                ? { leftFillerWidth: v, leftEndTreatment: 'raw' }
+                                : { leftFillerWidth: 0 },
+                              { undoLabel: `Adjust ${cab.name} left scribe` },
+                            )
+                          }
+                        />
+                        <DimensionInput
+                          compact
+                          label="Right Wall Scribe"
+                          valueMm={cab.rightFillerWidth ?? 0}
+                          unit={specs.unit}
+                          minMm={0}
+                          maxMm={200}
+                          onChangeMm={(v) =>
+                            void onUpdateCabinet(
+                              v > 0
+                                ? { rightFillerWidth: v, rightEndTreatment: 'raw' }
+                                : { rightFillerWidth: 0 },
+                              { undoLabel: `Adjust ${cab.name} right scribe` },
+                            )
+                          }
+                        />
+                      </div>
 
-                  <div className="flex flex-wrap gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onUpdateCabinet(
-                          { leftFillerWidth: 19, leftEndTreatment: 'raw' },
-                          { undoLabel: `Add 3/4" left stile on ${cab.label}` },
-                        )
-                      }
-                      className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-                    >
-                      +3/4&quot; Stile L
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onUpdateCabinet(
-                          { rightFillerWidth: 19, rightEndTreatment: 'raw' },
-                          { undoLabel: `Add 3/4" right stile on ${cab.label}` },
-                        )
-                      }
-                      className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-                    >
-                      +3/4&quot; Stile R
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onUpdateCabinet(
-                          { leftFillerWidth: 38, leftEndTreatment: 'raw' },
-                          { undoLabel: `Add 1.5" wall scribe L on ${cab.label}` },
-                        )
-                      }
-                      className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-                    >
-                      +1.5&quot; Wall L
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onUpdateCabinet(
-                          { rightFillerWidth: 38, rightEndTreatment: 'raw' },
-                          { undoLabel: `Add 1.5" wall scribe R on ${cab.label}` },
-                        )
-                      }
-                      className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-                    >
-                      +1.5&quot; Wall R
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onUpdateCabinet(
-                          { leftFillerWidth: 0, rightFillerWidth: 0 },
-                          { undoLabel: `Clear fillers on ${cab.label}` },
-                        )
-                      }
-                      className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-500 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900"
-                    >
-                      Clear
-                    </button>
-                  </div>
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              { leftFillerWidth: 19, leftEndTreatment: 'raw' },
+                              { undoLabel: `Add 3/4" left stile on ${cab.name}` },
+                            )
+                          }
+                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                        >
+                          +3/4&quot; Stile L
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              { rightFillerWidth: 19, rightEndTreatment: 'raw' },
+                              { undoLabel: `Add 3/4" right stile on ${cab.name}` },
+                            )
+                          }
+                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                        >
+                          +3/4&quot; Stile R
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              { leftFillerWidth: 38, leftEndTreatment: 'raw' },
+                              { undoLabel: `Add 1.5" wall scribe L on ${cab.name}` },
+                            )
+                          }
+                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                        >
+                          +1.5&quot; Wall L
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              { rightFillerWidth: 38, rightEndTreatment: 'raw' },
+                              { undoLabel: `Add 1.5" wall scribe R on ${cab.name}` },
+                            )
+                          }
+                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-700 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                        >
+                          +1.5&quot; Wall R
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpdateCabinet(
+                              { leftFillerWidth: 0, rightFillerWidth: 0 },
+                              { undoLabel: `Clear fillers on ${cab.name}` },
+                            )
+                          }
+                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-[10px] font-semibold text-zinc-500 hover:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </>
+                  )}
 
-                  <div className="grid grid-cols-2 gap-2 border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                  <div className={`grid grid-cols-2 gap-2 ${!isIslandCab ? 'border-t border-zinc-200 pt-2.5 dark:border-zinc-800' : ''}`}>
                     <div>
                       <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
                         Left End Panel
@@ -1105,7 +1339,7 @@ export function StudioRightInspector({
                             next !== 'raw'
                               ? { leftEndTreatment: next, leftFillerWidth: 0 }
                               : { leftEndTreatment: 'raw' },
-                            { allowDirectX: true, undoLabel: `Set ${cab.label} left end panel` },
+                            { allowDirectX: true, undoLabel: `Set ${cab.name} left end panel` },
                           );
                         }}
                         className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
@@ -1129,7 +1363,7 @@ export function StudioRightInspector({
                             next !== 'raw'
                               ? { rightEndTreatment: next, rightFillerWidth: 0 }
                               : { rightEndTreatment: 'raw' },
-                            { allowDirectX: true, undoLabel: `Set ${cab.label} right end panel` },
+                            { allowDirectX: true, undoLabel: `Set ${cab.name} right end panel` },
                           );
                         }}
                         className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
@@ -1142,34 +1376,47 @@ export function StudioRightInspector({
                       </select>
                     </div>
                   </div>
-                  <div className="border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
-                    <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
-                      Island / Exposed Back Panel (Rear Face)
-                    </label>
-                    <select
-                      value={cab.backPanelTreatment ?? 'raw'}
-                      onChange={(e) =>
-                        void onUpdateCabinet(
-                          { backPanelTreatment: e.target.value as ExposedEndTreatment },
-                          { allowDirectX: true, undoLabel: `Set ${cab.label} island back panel` },
-                        )
-                      }
-                      className="h-8 w-full rounded border border-zinc-300 bg-white px-2 text-[10px] font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-                    >
-                      <option value="raw">Raw Carcass Back (Against Wall)</option>
-                      <option value="applied_shaker_panel">
-                        3/4&quot; Decorative Shaker Island Back Panel
-                      </option>
-                      <option value="veneer_skin">
-                        1/4&quot; Finished Veneer Island Back Skin
-                      </option>
-                      <option value="finished_veneer">Finished Veneer Rear Face</option>
-                    </select>
-                  </div>
+                  {/* Island Back Panel Option ONLY shown for Freestanding Island cabinets! */}
+                  {isIslandCab && (
+                    <div className="space-y-2 border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                          Individual Cabinet Rear Back Panel
+                        </label>
+                        <select
+                          value={cab.backPanelTreatment ?? 'raw'}
+                          onChange={(e) =>
+                            void onUpdateCabinet(
+                              { backPanelTreatment: e.target.value as ExposedEndTreatment },
+                              { allowDirectX: true, undoLabel: `Set ${cab.name} island back panel` },
+                            )
+                          }
+                          className="h-8 w-full rounded border border-zinc-300 bg-white px-2 text-[10px] font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                        >
+                          <option value="raw">Use Continuous Island Wrap (Recommended)</option>
+                          <option value="applied_shaker_panel">
+                            3/4&quot; Individual Shaker Back Panel
+                          </option>
+                          <option value="veneer_skin">
+                            1/4&quot; Finished Veneer Back Skin
+                          </option>
+                          <option value="finished_veneer">Finished Veneer Rear Face</option>
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenRoomDimensions('island')}
+                        className="flex min-h-8 w-full items-center justify-center gap-1.5 rounded bg-zinc-900 px-2.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Open Continuous Island Wrap &amp; Seating Designer
+                      </button>
+                    </div>
+                  )}
                   <p className="text-[10px] leading-snug text-zinc-500">
-                    Each side uses either a <strong>Wall/Divider Scribe</strong> OR an{' '}
-                    <strong>Exposed End Panel</strong> — switching one clears the other so trim never
-                    overlaps.
+                    {isIslandCab
+                      ? 'Island cabinets show decorative end & seating back paneling options only — wall scribes are hidden automatically.'
+                      : 'Each side uses either a Wall Scribe OR an Exposed End Panel — switching one clears the other so trim never overlaps.'}
                   </p>
                 </div>
               )}
