@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calculator,
-  Download,
   ExternalLink,
   Info,
   Layers,
   Lock,
+  Mail,
   Scissors,
+  Share,
   Store,
   Unlock,
   Wrench,
@@ -28,6 +29,7 @@ import { validateRoomBuild } from '../engine/validator';
 import { calculateProjectMaterials } from '../engine/materialCalculator';
 import { exportCutListToCsv } from '../engine/csvExport';
 import { formatDimension } from '../utils/units';
+import { emailWithOptionalFile, shareOrDownloadFile } from '../utils/ipadShare';
 import { SheetDiagram } from './SheetDiagram';
 
 interface CutListOptimizerTabProps {
@@ -190,15 +192,61 @@ export function CutListOptimizerTab({
       );
   }, [rooms, effectiveRoomIds, buildResults, specs]);
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     const csv = exportCutListToCsv(buildResults, specs);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `shopcraft-cutlist-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const filename = `shopcraft-cutlist-${new Date().toISOString().slice(0, 10)}.csv`;
+    const file = new File([csv], filename, { type: 'text/csv;charset=utf-8' });
+    await shareOrDownloadFile(file, {
+      title: `ShopCraft Cut List (${filename})`,
+      preferDownloadOnDesktop: true,
+    });
+  };
+
+  const handleEmailShoppingList = async () => {
+    const roomNames = rooms
+      .filter((r) => effectiveRoomIds.includes(r.id))
+      .map((r) => r.name)
+      .join(' + ');
+    const csv = exportCutListToCsv(buildResults, specs);
+    const filename = `shopcraft-cutlist-${new Date().toISOString().slice(0, 10)}.csv`;
+    const file = new File([csv], filename, { type: 'text/csv;charset=utf-8' });
+
+    const sheetLines = materialCalc.sheetOrderLines.map(
+      (l) =>
+        `• ${l.materialLabel}: ${l.exactSheetsNeeded} sheets exact (${l.recommendedSheetsToBuy} recommended) — ~$${Math.round(l.estimatedCostUsd)}`,
+    );
+    const slideLines = Object.entries(materialCalc.hardware.slidesByLength)
+      .filter(([, count]) => count > 0)
+      .map(
+        ([len, count]) =>
+          `• ${len}mm Blum ${materialCalc.hardware.blumSlideSeriesLabel}: ${count} pairs`,
+      );
+    const edgeFeetWithWaste = Math.round(materialCalc.edgeBanding.withWasteLinearMeters * 3.28084);
+
+    const body = [
+      `ShopCraft Material & Cut List — ${roomNames || 'Project'}`,
+      `Cabinets: ${buildResults.length} units · Total Cut Parts: ${materialCalc.totalPartsCount}`,
+      '',
+      'SHEET GOODS:',
+      ...sheetLines,
+      '',
+      'HARDWOOD & EDGE BANDING:',
+      `• Shaker Hardwood (${materialCalc.hardwood.nominalStock}): ${materialCalc.hardwood.grossBoardFeetToOrder} gross bd ft (${materialCalc.hardwood.totalLinearFeet} lin ft)`,
+      `• Edge Banding: ${materialCalc.edgeBanding.rolls250FtNeeded} roll(s) (${edgeFeetWithWaste} lin ft w/ waste)`,
+      '',
+      'BLUM HARDWARE & JOINERY:',
+      `• Blum Clip Top Blumotion 110° Hinges + Plates: ${materialCalc.hardware.hingesCount}`,
+      ...slideLines,
+      `• Connectors / Fasteners Est.: ${materialCalc.hardware.totalJoineryConnectors}`,
+      '',
+      `ESTIMATED TOTAL MATERIAL BUDGET: ~$${Math.round(materialCalc.subtotals.grandTotalUsd).toLocaleString()}`,
+    ].join('\n');
+
+    await emailWithOptionalFile({
+      subject: `ShopCraft Cut List & Materials — ${roomNames || 'Project'}`,
+      body,
+      file,
+    });
   };
 
   const updatePricing = (patch: Partial<MaterialPricing>) => {
@@ -272,11 +320,19 @@ export function CutListOptimizerTab({
 
           <button
             type="button"
-            onClick={handleExportCsv}
+            onClick={() => void handleExportCsv()}
             className="flex min-h-10 items-center gap-1.5 rounded border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
           >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
+            <Share className="h-3.5 w-3.5" />
+            Share / CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleEmailShoppingList()}
+            className="flex min-h-10 items-center gap-1.5 rounded border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+          >
+            <Mail className="h-3.5 w-3.5" />
+            Email List
           </button>
         </div>
       </div>

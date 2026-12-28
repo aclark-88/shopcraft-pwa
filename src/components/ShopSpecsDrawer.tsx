@@ -24,6 +24,7 @@ import {
   type GeminiConnectionTestResult,
 } from '../engine/geminiService';
 import { formatDimension } from '../utils/units';
+import { shareOrDownloadFile } from '../utils/ipadShare';
 import {
   applyJoineryToAllCabinets,
   exportDatabaseToJson,
@@ -211,14 +212,17 @@ export function ShopSpecsDrawer({
 
   const handleExport = async () => {
     const json = await exportDatabaseToJson();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `shopcraft-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setBackupStatus('Exported full offline backup JSON.');
+    const filename = `shopcraft-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const file = new File([json], filename, { type: 'application/json' });
+    const out = await shareOrDownloadFile(file, {
+      title: `ShopCraft Offline Backup (${filename})`,
+      preferDownloadOnDesktop: true,
+    });
+    if (out === 'shared') {
+      setBackupStatus('Opened Share Sheet — save to iCloud Drive, AirDrop, or Email your backup.');
+    } else if (out === 'downloaded') {
+      setBackupStatus('Exported full offline backup JSON.');
+    }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {

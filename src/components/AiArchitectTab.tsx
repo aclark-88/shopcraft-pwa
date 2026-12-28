@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Download,
   Image as ImageIcon,
   KeyRound,
+  Mail,
   Mic,
   MicOff,
   Send,
+  Share,
   Sparkles,
   Trash2,
   Volume2,
@@ -27,6 +28,11 @@ import {
   type GeminiConnectionTestResult,
   type GeminiImageModel,
 } from '../engine/geminiService';
+import {
+  dataUrlToFileSync,
+  emailWithOptionalFile,
+  shareImageDataUrl,
+} from '../utils/ipadShare';
 
 interface BrowserSpeechRecognition {
   continuous: boolean;
@@ -187,6 +193,7 @@ export function AiArchitectTab({
   );
   const [renderedImageUrl, setRenderedImageUrl] = useState<string | null>(null);
   const [renderLoading, setRenderLoading] = useState(false);
+  const [renderShareMsg, setRenderShareMsg] = useState<string | null>(null);
 
   const handleSend = async (promptOverride?: string) => {
     const prompt = (promptOverride ?? inputText).trim();
@@ -751,14 +758,64 @@ export function AiArchitectTab({
             </div>
 
             {renderedImageUrl && (
-              <a
-                href={renderedImageUrl}
-                download={`shopcraft-render-${new Date().toISOString().slice(0, 10)}.png`}
-                className="mt-4 flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                <Download className="h-4 w-4" />
-                Save Render PNG to iPad Photos
-              </a>
+              <div className="mt-4 space-y-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const roomSlug = (room?.name ?? 'kitchen')
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, '-')
+                        .replace(/^-|-$/g, '');
+                      const filename = `shopcraft-render-${roomSlug}-${new Date().toISOString().slice(0, 10)}.png`;
+                      const outcome = await shareImageDataUrl(renderedImageUrl, filename, {
+                        title: `${room?.name ?? 'ShopCraft'} — Photorealistic Render`,
+                        mode: 'photos',
+                      });
+                      if (outcome === 'shared') {
+                        setRenderShareMsg('Share Sheet opened — tap "Save Image" to save straight to iPad Photos.');
+                      } else if (outcome === 'downloaded') {
+                        setRenderShareMsg(`Saved ${filename}`);
+                      }
+                    }}
+                    className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-zinc-900 px-3 text-xs font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                  >
+                    <Share className="h-4 w-4" />
+                    Save to Photos / Share
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const roomName = room?.name ?? 'Kitchen Design';
+                      const roomSlug = roomName
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, '-')
+                        .replace(/^-|-$/g, '');
+                      const filename = `shopcraft-render-${roomSlug}-${new Date().toISOString().slice(0, 10)}.png`;
+                      const file = dataUrlToFileSync(renderedImageUrl, filename, 'image/png');
+                      const outcome = await emailWithOptionalFile({
+                        subject: `ShopCraft Photorealistic Render — ${roomName}`,
+                        body: `Attached is the photorealistic render for ${roomName}.\n\nPaint: ${paintColor}\nWood: ${woodSpecies}\nCountertop: ${countertop}\nBacksplash: ${backsplash}\nCeiling & Lighting: ${ceilingLighting}`,
+                        file,
+                      });
+                      if (outcome === 'shared') {
+                        setRenderShareMsg('Select Mail or Gmail in Share Sheet — the render PNG is already attached.');
+                      } else if (outcome === 'emailed') {
+                        setRenderShareMsg('Opened email draft and saved PNG file for attachment.');
+                      }
+                    }}
+                    className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-800 hover:border-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    <Mail className="h-4 w-4" />
+                    Email Render
+                  </button>
+                </div>
+                {renderShareMsg && (
+                  <p className="text-center text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                    {renderShareMsg}
+                  </p>
+                )}
+              </div>
             )}
           </div>
         </div>

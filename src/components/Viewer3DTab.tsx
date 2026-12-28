@@ -25,6 +25,7 @@ import {
   Layers,
   Lightbulb,
   List,
+  Mail,
   Mic,
   MoveHorizontal,
   Palette,
@@ -98,6 +99,11 @@ import {
 } from '../engine/studioCommandEngine';
 import { validateRoomBuild } from '../engine/validator';
 import { formatDimension, roundMm } from '../utils/units';
+import {
+  dataUrlToFileSync,
+  emailWithOptionalFile,
+  shareImageDataUrl,
+} from '../utils/ipadShare';
 import { ApplianceModal } from './ApplianceModal';
 import { ArchAndLightingModal, type ArchModalTab } from './ArchAndLightingModal';
 import { Cabinet3DModel, type SelectedPartInfo } from './Cabinet3DModel';
@@ -1573,15 +1579,60 @@ export function Viewer3DTab({
     [isolated, exploded, wallPlacements, cabinets, walls, room?.ceilingHeightMm, dragMode, specs.unit, showToast],
   );
 
-  const handleExportClayPng = () => {
+  const handleExportClayPng = async () => {
     const dataUrl =
       sceneApiRef.current?.capturePng() ??
       canvasWrapperRef.current?.querySelector('canvas')?.toDataURL('image/png');
     if (!dataUrl) return;
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `shopcraft-3d-${clayMode ? 'clay' : 'studio'}-${new Date().toISOString().slice(0, 10)}.png`;
-    a.click();
+    const roomSlug = (room?.name ?? 'kitchen')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const filename = `shopcraft-${roomSlug}-${clayMode ? 'clay' : '3d'}-${new Date().toISOString().slice(0, 10)}.png`;
+    const outcome = await shareImageDataUrl(dataUrl, filename, {
+      title: `${room?.name ?? 'ShopCraft'} — 3D Cabinet View`,
+      mode: 'photos',
+    });
+    if (outcome === 'shared') {
+      showToast('Share Sheet ready — tap "Save Image" to save directly to iPad Photos');
+    } else if (outcome === 'downloaded') {
+      showToast(`Saved ${filename}`);
+    }
+  };
+
+  const handleEmailSnapshot = async () => {
+    const dataUrl =
+      sceneApiRef.current?.capturePng() ??
+      canvasWrapperRef.current?.querySelector('canvas')?.toDataURL('image/png');
+    if (!dataUrl) return;
+    const roomName = room?.name ?? 'Kitchen Design';
+    const roomSlug = roomName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const filename = `shopcraft-${roomSlug}-3d-${new Date().toISOString().slice(0, 10)}.png`;
+    const file = dataUrlToFileSync(dataUrl, filename, 'image/png');
+    const summaryLines = [
+      `ShopCraft 3D Design Snapshot — ${roomName}`,
+      `Cabinets: ${cabinets.length} units · Countertops: ${countertopSummary.totalAreaSqFt} sq ft (${countertopSummary.heightLabel})`,
+      `Style: ${specs.doorStyle.replace(/_/g, ' ')} · ${specs.finishType === 'painted' ? `Painted (${specs.paintColorHex})` : (specs.woodSpecies ?? 'rift_white_oak').replace(/_/g, ' ')}`,
+      '',
+      'Units included:',
+      ...cabinets.map(
+        (c) =>
+          `• ${c.label} ${c.name} (${formatDimension(c.width, specs.unit, 0)} W × ${formatDimension(c.height, specs.unit, 0)} H × ${formatDimension(c.depth, specs.unit, 0)} D)`,
+      ),
+    ];
+    const outcome = await emailWithOptionalFile({
+      subject: `ShopCraft 3D Design — ${roomName}`,
+      body: summaryLines.join('\n'),
+      file,
+    });
+    if (outcome === 'shared') {
+      showToast('Pick Mail or Gmail in Share Sheet — PNG snapshot is attached!');
+    } else if (outcome === 'emailed') {
+      showToast('Opened email draft and saved PNG snapshot for attachment');
+    }
   };
 
   const handleSendToAiRender = () => {
@@ -2982,11 +3033,21 @@ export function Viewer3DTab({
 
               <button
                 type="button"
-                onClick={handleExportClayPng}
+                onClick={() => void handleExportClayPng()}
+                title="Save 3D Snapshot to iPad Photos or Share"
                 className="flex min-h-8 items-center gap-1 rounded-md border border-zinc-300 bg-white/95 px-2.5 text-xs font-semibold text-zinc-800 shadow-2xs hover:border-zinc-500"
               >
                 <Camera className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">PNG</span>
+                <span className="hidden sm:inline">Photos</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleEmailSnapshot()}
+                title="Email 3D Snapshot & Cabinet List"
+                className="flex min-h-8 items-center gap-1 rounded-md border border-zinc-300 bg-white/95 px-2.5 text-xs font-semibold text-zinc-800 shadow-2xs hover:border-zinc-500"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Email</span>
               </button>
               <button
                 type="button"

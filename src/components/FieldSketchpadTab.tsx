@@ -9,6 +9,7 @@ import {
   PenTool,
   Plus,
   RotateCcw,
+  Share,
   Sparkles,
   Trash2,
   ZoomIn,
@@ -18,6 +19,7 @@ import { db } from '../db/database';
 import type { Room } from '../types/cabinet';
 import type { ShopSpecs } from '../types/specs';
 import { formatDimension, parseDimensionInput } from '../utils/units';
+import { shareImageDataUrl } from '../utils/ipadShare';
 
 interface Point {
   x: number;
@@ -665,6 +667,20 @@ export function FieldSketchpadTab({
     onSendSketchToAi(canvas.toDataURL('image/png'));
   };
 
+  const handleShareSketch = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const roomSlug = (room?.name ?? 'room')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    await shareImageDataUrl(
+      canvas.toDataURL('image/png'),
+      `shopcraft-sketch-${roomSlug}-${new Date().toISOString().slice(0, 10)}.png`,
+      { title: `${room?.name ?? 'Field Sketch'} — ShopCraft`, mode: 'photos' },
+    );
+  };
+
   return (
     <div className="flex h-full flex-col bg-[#f6f5f2] dark:bg-zinc-950">
       {/* Crisp Architectural White Tool Strip (Matches Josh's Sketchpad Top Bar) */}
@@ -720,10 +736,19 @@ export function FieldSketchpadTab({
             ref={photoInputRef}
             type="file"
             accept="image/*"
-            capture="environment"
             className="hidden"
             onChange={handlePhotoAttach}
           />
+
+          <button
+            type="button"
+            onClick={() => void handleShareSketch()}
+            title="Save Sketch to iPad Photos or Email"
+            className="flex min-h-9 items-center gap-1.5 rounded border border-zinc-300 bg-white px-2.5 text-xs font-semibold text-zinc-800 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+          >
+            <Share className="h-3.5 w-3.5" />
+            Save / Share
+          </button>
 
           <button
             type="button"
