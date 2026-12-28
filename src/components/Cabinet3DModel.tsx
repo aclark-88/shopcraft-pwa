@@ -566,6 +566,108 @@ export function Cabinet3DModel({
           </group>
         )}
 
+        {/* 3D Applied Decorative Shaker End Panels & 1/4" Veneer Skins (Left / Right Exposed Gables) */}
+        {cabinet.leftEndTreatment === 'applied_shaker_panel' && (
+          <group
+            position={[
+              (-W / 2 - specs.shakerThickness / 2 - ex * 1.35) * S,
+              0,
+              (specs.shakerThickness / 2) * S,
+            ]}
+            rotation={[0, -Math.PI / 2, 0]}
+          >
+            <ShakerPanel3D
+              idPrefix={`${cabinet.id}-end-shaker-left-stiles`}
+              centerX={0}
+              centerY={boxCenterY}
+              centerZ={0}
+              width={D + specs.shakerThickness}
+              height={boxH}
+              thickness={specs.shakerThickness}
+              stileWidth={specs.shakerStileWidth}
+              railWidth={specs.shakerRailWidth}
+              panelThickness={specs.shakerPanelThickness}
+              colorFrame={shakerFrameColor}
+              colorPanel={shakerPanelColor}
+              selectedPartId={selectedPartId}
+              onSelect={makeClick(
+                `${cabinet.id}-end-shaker-left-stiles`,
+                'Left Decorative Shaker End Panel',
+                boxH,
+                D + specs.shakerThickness,
+                specs.shakerThickness,
+              )}
+            />
+          </group>
+        )}
+        {cabinet.leftEndTreatment === 'veneer_skin' && (
+          <BoxPart
+            id={`${cabinet.id}-end-skin-left`}
+            pos={[-W / 2 - specs.shakerPanelThickness / 2 - ex * 1.25, boxCenterY, 0]}
+            size={[specs.shakerPanelThickness, boxH, D]}
+            color={shakerPanelColor}
+            edgeColor={edgeTint}
+            selected={selectedPartId === `${cabinet.id}-end-skin-left`}
+            onClick={makeClick(
+              `${cabinet.id}-end-skin-left`,
+              'Left 1/4" Finished Veneer Skin',
+              boxH,
+              D,
+              specs.shakerPanelThickness,
+            )}
+          />
+        )}
+        {cabinet.rightEndTreatment === 'applied_shaker_panel' && (
+          <group
+            position={[
+              (W / 2 + specs.shakerThickness / 2 + ex * 1.35) * S,
+              0,
+              (specs.shakerThickness / 2) * S,
+            ]}
+            rotation={[0, Math.PI / 2, 0]}
+          >
+            <ShakerPanel3D
+              idPrefix={`${cabinet.id}-end-shaker-right-stiles`}
+              centerX={0}
+              centerY={boxCenterY}
+              centerZ={0}
+              width={D + specs.shakerThickness}
+              height={boxH}
+              thickness={specs.shakerThickness}
+              stileWidth={specs.shakerStileWidth}
+              railWidth={specs.shakerRailWidth}
+              panelThickness={specs.shakerPanelThickness}
+              colorFrame={shakerFrameColor}
+              colorPanel={shakerPanelColor}
+              selectedPartId={selectedPartId}
+              onSelect={makeClick(
+                `${cabinet.id}-end-shaker-right-stiles`,
+                'Right Decorative Shaker End Panel',
+                boxH,
+                D + specs.shakerThickness,
+                specs.shakerThickness,
+              )}
+            />
+          </group>
+        )}
+        {cabinet.rightEndTreatment === 'veneer_skin' && (
+          <BoxPart
+            id={`${cabinet.id}-end-skin-right`}
+            pos={[W / 2 + specs.shakerPanelThickness / 2 + ex * 1.25, boxCenterY, 0]}
+            size={[specs.shakerPanelThickness, boxH, D]}
+            color={shakerPanelColor}
+            edgeColor={edgeTint}
+            selected={selectedPartId === `${cabinet.id}-end-skin-right`}
+            onClick={makeClick(
+              `${cabinet.id}-end-skin-right`,
+              'Right 1/4" Finished Veneer Skin',
+              boxH,
+              D,
+              specs.shakerPanelThickness,
+            )}
+          />
+        )}
+
       {/* Toe-Kick Ladder Base */}
       {!isWall && (
         <BoxPart

@@ -13,6 +13,12 @@ export type CabinetType =
 
 export type JoineryMethod = 'screw_staple' | 'domino' | 'zeta_p2';
 
+export type ExposedEndTreatment =
+  | 'raw'
+  | 'applied_shaker_panel'
+  | 'veneer_skin'
+  | 'finished_veneer';
+
 export interface DrawerSlotConfig {
   id: string;
   /** Number of 32mm vertical module units (Front Height = moduleUnits32mm * 32 - reveal) */
@@ -99,6 +105,12 @@ export interface Cabinet {
   joineryMethod: JoineryMethod;
   leftFillerWidth?: number;
   rightFillerWidth?: number;
+  /** End panel / finish treatment on exposed left or right carcass gable */
+  leftEndTreatment?: ExposedEndTreatment;
+  rightEndTreatment?: ExposedEndTreatment;
+  /** Optional per-cabinet material / finish override labels */
+  carcassMaterialNote?: string;
+  frontMaterialNote?: string;
   /** True when adjacent to thick natural stone ledgestone backsplash */
   adjacentToBacksplash?: boolean;
   /** True when directly next to a wall without filler (used for clearance checks) */

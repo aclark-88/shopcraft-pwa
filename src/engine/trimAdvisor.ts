@@ -1,0 +1,272 @@
+import type { Cabinet, ExposedEndTreatment, Room } from '../types/cabinet';
+import type { ShopSpecs } from '../types/specs';
+import { roundMm } from '../utils/units';
+import { getCabinetLocalBox } from './layoutEngine';
+
+export type TrimAdviceKind =
+  | 'exposed_joinery_end'
+  | 'exposed_end_panel'
+  | 'wall_scribe_filler'
+  | 'crown_molding'
+  | 'light_rail'
+  | 'toe_kick_skin'
+  | 'ledgestone_clearance';
+
+export interface TrimRecommendation {
+  id: string;
+  severity: 'action' | 'recommended' | 'info';
+  kind: TrimAdviceKind;
+  wallId?: string;
+  wallName?: string;
+  cabinetId?: string;
+  cabinetLabel?: string;
+  side?: 'left' | 'right';
+  title: string;
+  reason: string;
+  recommendation: string;
+  /** Optional 1-tap quick fix actions */
+  quickFixes?: {
+    label: string;
+    patch: Partial<Cabinet>;
+  }[];
+  /** Optional linear measurement estimate in mm (for crown, light rail, toe-kick skin) */
+  estimatedLinearMm?: number;
+}
+
+/**
+ * Deterministic Kitchen Trim, Exposed End & Joinery Advisor (NKBA & Danny Proulx Standards).
+ * Analyzes every cabinet's exact 3D placement along each wall to detect:
+ * 1. Exposed carcass ends (and flags visible screw/staple heads when joineryMethod === 'screw_staple'!)
+ * 2. Missing wall-end scribe fillers (1"–1½" for out-of-plumb walls & full-overlay handle clearance)
+ * 3. Upper-to-ceiling crown molding / riser cleat linear footage
+ * 4. Under-cabinet LED light rail molding linear footage
+ * 5. Continuous 1/4" toe-kick skin + mitered exposed end returns
+ * 6. Ledgestone backsplash scribe notes
+ */
+export function analyzeRoomTrimAndEnds(
+  room: Room | undefined,
+  cabinets: Cabinet[],
+  specs: ShopSpecs,
+): TrimRecommendation[] {
+  if (!room || cabinets.length === 0) return [];
+
+  const recs: TrimRecommendation[] = [];
+  const MM_PER_FOOT = 304.8;
+  const tol = 18; // tolerance for "flush touching" neighbor or wall end
+
+  let totalUpperLightRailMm = 0;
+  let totalCrownMm = 0;
+  let maxUpperTopY = 0;
+  let totalToeKickSkinMm = 0;
+  let exposedBaseEndsCount = 0;
+
+  for (const wall of room.walls) {
+    const isIsland = wall.name.toLowerCase().includes('island');
+    const onWall = cabinets.filter((c) => (c.wallId ?? room.walls[0]?.id) === wall.id);
+    if (onWall.length === 0) continue;
+
+    const boxes = onWall.map((c) => ({ cab: c, box: getCabinetLocalBox(c) }));
+
+    for (const { cab, box } of boxes) {
+      if (cab.type === 'undercounter_appliance_opening') continue;
+
+      const isWallUpper = cab.type === 'wall';
+      if (isWallUpper) {
+        totalUpperLightRailMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
+        totalCrownMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
+        maxUpperTopY = Math.max(maxUpperTopY, box.maxY);
+      } else {
+        totalToeKickSkinMm += cab.width + (cab.leftFillerWidth ?? 0) + (cab.rightFillerWidth ?? 0);
+      }
+
+      const checkSide = (side: 'left' | 'right') => {
+        const edgeX = side === 'left' ? box.minX : box.maxX;
+        const fillerW = side === 'left' ? (cab.leftFillerWidth ?? 0) : (cab.rightFillerWidth ?? 0);
+        const currentTreatment: ExposedEndTreatment =
+          (side === 'left' ? cab.leftEndTreatment : cab.rightEndTreatment) ?? 'raw';
+
+        const againstWall =
+          !isIsland &&
+          ((side === 'left' && edgeX <= tol) ||
+            (side === 'right' && Math.abs(wall.lengthMm - edgeX) <= tol));
+
+        // Is another cabinet flush on this side covering at least this cabinet's height & depth?
+        const neighbor = boxes.find(({ cab: other, box: ob }) => {
+          if (other.id === cab.id) return false;
+          const touchesEdge =
+            side === 'left'
+              ? Math.abs(ob.maxX - edgeX) <= tol
+              : Math.abs(ob.minX - edgeX) <= tol;
+          if (!touchesEdge) return false;
+          const coversVertically = ob.minY <= box.minY + 15 && ob.maxY >= box.maxY - 15;
+          const coversDepth = ob.maxZ >= box.maxZ - 40;
+          return coversVertically && coversDepth;
+        });
+
+        // 1. Wall-End Scribe Filler Check (Danny Proulx / NKBA: 25–38mm against walls)
+        if (againstWall && fillerW < 25) {
+          recs.push({
+            id: `scribe-${cab.id}-${side}`,
+            severity: 'recommended',
+            kind: 'wall_scribe_filler',
+            wallId: wall.id,
+            wallName: wall.name,
+            cabinetId: cab.id,
+            cabinetLabel: cab.label,
+            side,
+            title: `${cab.label} ${side} side touches ${wall.name} without a scribe filler`,
+            reason:
+              'Per Danny Proulx & NKBA frameless standards, walls are rarely plumb and full-overlay doors/drawer pulls will strike adjacent walls or door trim without a 1"–1½" filler strip.',
+            recommendation: 'Add a 38mm (1½") site-scribed filler strip.',
+            quickFixes: [
+              {
+                label: `+ 38mm (1½") ${side === 'left' ? 'Left' : 'Right'} Scribe`,
+                patch:
+                  side === 'left'
+                    ? { leftFillerWidth: 38, againstWallSide: 'left' }
+                    : { rightFillerWidth: 38, againstWallSide: 'right' },
+              },
+            ],
+          });
+          return;
+        }
+
+        // 2. Exposed Open End Check (End of run, island end, tall cabinet cheek, next to appliance)
+        if (!againstWall && !neighbor) {
+          if (isWallUpper) {
+            totalUpperLightRailMm += cab.depth;
+            totalCrownMm += cab.depth;
+          } else {
+            exposedBaseEndsCount += 1;
+            totalToeKickSkinMm += Math.max(0, cab.depth - specs.toeKickDepth);
+          }
+
+          if (currentTreatment === 'raw') {
+            const isScrewJoinery = cab.joineryMethod === 'screw_staple';
+            const sideProp = side === 'left' ? 'leftEndTreatment' : 'rightEndTreatment';
+            recs.push({
+              id: `exposed-${cab.id}-${side}`,
+              severity: isScrewJoinery ? 'action' : 'recommended',
+              kind: isScrewJoinery ? 'exposed_joinery_end' : 'exposed_end_panel',
+              wallId: wall.id,
+              wallName: wall.name,
+              cabinetId: cab.id,
+              cabinetLabel: cab.label,
+              side,
+              title: isScrewJoinery
+                ? `Exposed ${side} end on ${cab.label} will show carcass screws/staples`
+                : `Exposed ${side} carcass gable on ${cab.label}`,
+              reason: isScrewJoinery
+                ? `${cab.label} is set to Screws & Crown Staples with an open ${side} end — screw heads and raw plywood plies will be visible to the room.`
+                : `In frameless cabinetry, open end gables show raw carcass sides unless covered with a decorative panel, veneer skin, or finished veneer gable.`,
+              recommendation:
+                'Apply a matching 3/4" Decorative Shaker End Panel (screwed from inside to hide all fasteners and match your doors), apply a 1/4" veneer skin, or switch this box to concealed Lamello Zeta P2 / Domino joinery.',
+              quickFixes: [
+                {
+                  label: '+ Shaker End Panel',
+                  patch: { [sideProp]: 'applied_shaker_panel' as ExposedEndTreatment },
+                },
+                {
+                  label: '+ 1/4" Veneer Skin',
+                  patch: { [sideProp]: 'veneer_skin' as ExposedEndTreatment },
+                },
+                ...(isScrewJoinery
+                  ? [
+                      {
+                        label: 'Use Lamello + Veneer',
+                        patch: {
+                          joineryMethod: 'zeta_p2' as const,
+                          [sideProp]: 'finished_veneer' as ExposedEndTreatment,
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+            });
+          }
+        }
+      };
+
+      checkSide('left');
+      checkSide('right');
+    }
+
+    // Ledgestone backsplash note on stone walls
+    if (wall.hasLedgestoneBacksplash && onWall.some((c) => c.type === 'wall' || c.type === 'appliance_cabinet')) {
+      recs.push({
+        id: `stone-${wall.id}`,
+        severity: 'info',
+        kind: 'ledgestone_clearance',
+        wallId: wall.id,
+        wallName: wall.name,
+        title: `${wall.name}: Ledgestone Backsplash Scribe Allowance (${specs.backsplashAllowance}mm)`,
+        reason:
+          'Natural stone ledgestone varies 15–25mm in thickness; scribing or offsetting adjacent tall/upper gables prevents uneven stone gaps.',
+        recommendation: `Hold ${specs.backsplashAllowance}mm clearance where stone meets tall appliance sides or scribe a matching filler strip.`,
+      });
+    }
+  }
+
+  // 3. Crown Molding & Upper-to-Ceiling Gap Analysis
+  if (totalCrownMm > 0 && maxUpperTopY > 0) {
+    const ceilingGapMm = roundMm(room.ceilingHeightMm - maxUpperTopY);
+    const crownFeet = Math.ceil((totalCrownMm * 1.15) / MM_PER_FOOT);
+    if (ceilingGapMm >= 40 && ceilingGapMm <= 180) {
+      recs.push({
+        id: `crown-${room.id}`,
+        severity: 'recommended',
+        kind: 'crown_molding',
+        title: `Crown Molding + Nailer Riser (${ceilingGapMm}mm ceiling gap · ~${crownFeet} lin. ft)`,
+        reason: `Wall uppers top out at ${maxUpperTopY}mm under your ${room.ceilingHeightMm}mm ceiling, leaving a ${ceilingGapMm}mm (${roundMm(ceilingGapMm / 25.4, 1)}") gap.`,
+        recommendation: `Install a 3/4" plywood nailer cleat on top of wall cabinets and bridge to the ceiling with flat cove/shaker crown molding (~${crownFeet} ft incl. 15% miter waste).`,
+        estimatedLinearMm: roundMm(totalCrownMm * 1.15),
+      });
+    } else if (ceilingGapMm > 180) {
+      recs.push({
+        id: `crown-tall-${room.id}`,
+        severity: 'info',
+        kind: 'crown_molding',
+        title: `Large Gap Above Uppers (${ceilingGapMm}mm / ${roundMm(ceilingGapMm / 25.4, 1)}" to ceiling)`,
+        reason: `Standard 36" uppers leave ${roundMm(ceilingGapMm / 25.4, 1)}" open above cabinets in a ${roundMm(room.ceilingHeightMm / 25.4, 0)}" ceiling room.`,
+        recommendation: `Either leave clean open-top with simple 2"–3" Shaker crown (~${crownFeet} lin. ft), add a stacked frieze riser, or step wall cabinets up to 42" (1056mm) tall.`,
+        estimatedLinearMm: roundMm(totalCrownMm * 1.15),
+      });
+    }
+  }
+
+  // 4. Under-Cabinet Light Rail Molding (conceals LED strip lighting)
+  if (totalUpperLightRailMm > 0) {
+    const lrFeet = Math.ceil((totalUpperLightRailMm * 1.15) / MM_PER_FOOT);
+    recs.push({
+      id: `light-rail-${room.id}`,
+      severity: 'info',
+      kind: 'light_rail',
+      title: `Under-Cabinet Light Rail Molding (~${lrFeet} lin. ft)`,
+      reason:
+        'Modern frameless uppers expose the underside edge and under-cabinet LED strips unless trimmed.',
+      recommendation: `Rip a 38mm (1½") matching hardwood light rail strip flush with door fronts (~${lrFeet} ft incl. returns & 15% waste) to hide LED channels cleanly.`,
+      estimatedLinearMm: roundMm(totalUpperLightRailMm * 1.15),
+    });
+  }
+
+  // 5. Continuous 1/4" Toe-Kick Skin + Mitered End Returns
+  if (totalToeKickSkinMm > 0) {
+    const tkFeet = Math.ceil((totalToeKickSkinMm * 1.15) / MM_PER_FOOT);
+    recs.push({
+      id: `toekick-skin-${room.id}`,
+      severity: 'info',
+      kind: 'toe_kick_skin',
+      title: `Continuous ${specs.toeKickHeight}mm Finished Toe-Kick Skin (~${tkFeet} lin. ft)`,
+      reason:
+        'Hides separate ladder-base seams and out-of-level floor scribed shims across base & island runs.',
+      recommendation: `Cut continuous 1/4" matching toe-kick strips (${specs.toeKickHeight}mm tall, ~${tkFeet} ft total)${
+        exposedBaseEndsCount > 0
+          ? ` with 45° mitered returns at ${exposedBaseEndsCount} exposed base/island end(s).`
+          : '.'
+      }`,
+      estimatedLinearMm: roundMm(totalToeKickSkinMm * 1.15),
+    });
+  }
+
+  return recs;
+}

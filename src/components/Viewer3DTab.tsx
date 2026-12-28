@@ -16,17 +16,23 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
+  BookOpen,
   Camera,
+  CheckCircle2,
   Focus,
   Layers,
   MoveHorizontal,
-  Plus,
   Sparkles,
   Trash2,
   Wand2,
 } from 'lucide-react';
 import { db } from '../db/database';
-import type { Cabinet, CabinetType, Room, RoomWall } from '../types/cabinet';
+import type {
+  Cabinet,
+  ExposedEndTreatment,
+  Room,
+  RoomWall,
+} from '../types/cabinet';
 import { formatJoineryShort, JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
 import { buildCabinet } from '../engine/cabinetEngine';
 import {
@@ -38,8 +44,10 @@ import {
   getCabinetTotalWidthMm,
   optimizeWallRun,
 } from '../engine/layoutEngine';
+import { analyzeRoomTrimAndEnds } from '../engine/trimAdvisor';
 import { formatDimension, roundMm } from '../utils/units';
 import { Cabinet3DModel, type SelectedPartInfo } from './Cabinet3DModel';
+import { CabinetLibraryModal } from './CabinetLibraryModal';
 import { Elevations2DView } from './Elevations2DView';
 import { DimensionInput } from './DimensionInput';
 
@@ -222,139 +230,11 @@ function StudioCameraRig({
   return null;
 }
 
-const CABINET_TEMPLATES: {
-  type: CabinetType;
-  labelPrefix: string;
-  name: string;
-  width: number;
-  height: number;
-  depth: number;
-  build: () => Partial<Cabinet>;
-}[] = [
-  {
-    type: 'base_drawer_bank',
-    labelPrefix: 'DB',
-    name: '30" 3-Drawer Base Bank',
-    width: 762,
-    height: 868,
-    depth: 610,
-    build: () => ({
-      doorConfig: { count: 0 },
-      drawerStack: [
-        { id: `s-${Date.now()}-1`, moduleUnits32mm: 5, slotType: 'drawer', label: 'Top Drawer' },
-        { id: `s-${Date.now()}-2`, moduleUnits32mm: 9, slotType: 'drawer', label: 'Mid Drawer' },
-        { id: `s-${Date.now()}-3`, moduleUnits32mm: 10, slotType: 'drawer', label: 'Deep Drawer' },
-      ],
-      shelfCount: 0,
-    }),
-  },
-  {
-    type: 'base_door',
-    labelPrefix: 'B',
-    name: '24" Base Door + Top Drawer',
-    width: 610,
-    height: 868,
-    depth: 610,
-    build: () => ({
-      doorConfig: { count: 1, swing: 'left' },
-      drawerStack: [
-        { id: `s-${Date.now()}-1`, moduleUnits32mm: 5, slotType: 'drawer', label: 'Top Drawer' },
-      ],
-      shelfCount: 1,
-    }),
-  },
-  {
-    type: 'wall',
-    labelPrefix: 'W',
-    name: '30" Shaker Wall Upper',
-    width: 762,
-    height: 928,
-    depth: 330,
-    build: () => ({
-      position: { x: 0, y: DEFAULT_WALL_CABINET_ELEVATION_MM, z: 0, rotationY: 0 },
-      doorConfig: { count: 2, swing: 'pair' },
-      drawerStack: [],
-      shelfCount: 2,
-      adjacentToBacksplash: true,
-    }),
-  },
-  {
-    type: 'induction_cooktop_base',
-    labelPrefix: 'IC',
-    name: '36" Induction Cooktop Base',
-    width: 914,
-    height: 868,
-    depth: 610,
-    build: () => ({
-      doorConfig: { count: 0 },
-      drawerStack: [
-        { id: `s-${Date.now()}-1`, moduleUnits32mm: 5, slotType: 'false_front', label: 'Induction Airflow' },
-        { id: `s-${Date.now()}-2`, moduleUnits32mm: 9, slotType: 'drawer', label: 'Pan Drawer' },
-        { id: `s-${Date.now()}-3`, moduleUnits32mm: 10, slotType: 'drawer', label: 'Pot Drawer' },
-      ],
-      inductionConfig: { topZoneType: 'false_front', airflowClearanceHeight: 140 },
-    }),
-  },
-  {
-    type: 'appliance_cabinet',
-    labelPrefix: 'APP',
-    name: 'Built-In Coffee / Microwave Tall',
-    width: 660,
-    height: 2148,
-    depth: 610,
-    build: () => ({
-      doorConfig: { count: 2, swing: 'pair' },
-      drawerStack: [
-        { id: `s-${Date.now()}-1`, moduleUnits32mm: 10, slotType: 'drawer', label: 'Lower Drawer 1' },
-        { id: `s-${Date.now()}-2`, moduleUnits32mm: 10, slotType: 'drawer', label: 'Lower Drawer 2' },
-      ],
-      applianceConfig: {
-        applianceName: 'Built-In Coffee Machine',
-        cutoutWidth: 560,
-        cutoutHeight: 450,
-        cutoutElevationFromBottom: 640,
-        ventilatedBack: true,
-        reinforcedShelf: true,
-      },
-    }),
-  },
-  {
-    type: 'island_feeding_niche',
-    labelPrefix: 'FN',
-    name: 'Island Dog Feeding Station Niche',
-    width: 610,
-    height: 868,
-    depth: 610,
-    build: () => ({
-      doorConfig: { count: 0 },
-      drawerStack: [
-        { id: `s-${Date.now()}-1`, moduleUnits32mm: 6, slotType: 'drawer', label: 'Treat Drawer' },
-      ],
-      feedingNicheConfig: {
-        nicheHeight: 460,
-        recessedToeKick: true,
-        moistureResistantFinish: true,
-        topDrawerUnits32mm: 6,
-      },
-    }),
-  },
-  {
-    type: 'undercounter_appliance_opening',
-    labelPrefix: 'FR',
-    name: '24" Bar Fridge Opening',
-    width: 616,
-    height: 868,
-    depth: 610,
-    build: () => ({
-      doorConfig: { count: 0 },
-      drawerStack: [],
-      undercounterConfig: {
-        applianceName: '24" Beverage Fridge',
-        leftEndPanel: true,
-        rightEndPanel: true,
-      },
-    }),
-  },
+const END_TREATMENT_OPTIONS: { id: ExposedEndTreatment; label: string }[] = [
+  { id: 'raw', label: 'Raw / Hidden' },
+  { id: 'applied_shaker_panel', label: '3/4" Shaker End Panel' },
+  { id: 'veneer_skin', label: '1/4" Veneer Skin' },
+  { id: 'finished_veneer', label: 'Finished Veneer Side' },
 ];
 
 export function Viewer3DTab({
@@ -368,6 +248,7 @@ export function Viewer3DTab({
     () => cabinets[0]?.id ?? null,
   );
   const [selectedPart, setSelectedPart] = useState<SelectedPartInfo | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<'cabinet' | 'trim'>('cabinet');
   const [activeWallScope, setActiveWallScope] = useState<string>('all');
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('3d');
   const [hideDoors, setHideDoors] = useState(false);
@@ -376,7 +257,7 @@ export function Viewer3DTab({
   const [clayMode, setClayMode] = useState(false);
   const [dragMode, setDragMode] = useState(false);
   const [activeDrag, setActiveDrag] = useState<ActiveDragState | null>(null);
-  const [showAddMenu, setShowAddMenu] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [canvasKey, setCanvasKey] = useState(0);
   const [contextLost, setContextLost] = useState(false);
   const [layoutToast, setLayoutToast] = useState<string | null>(null);
@@ -419,6 +300,15 @@ export function Viewer3DTab({
   const allCollisions = useMemo(
     () => detectWallCollisions(cabinets),
     [cabinets],
+  );
+
+  const trimRecommendations = useMemo(
+    () => analyzeRoomTrimAndEnds(room, cabinets, specs),
+    [room, cabinets, specs],
+  );
+  const urgentTrimCount = useMemo(
+    () => trimRecommendations.filter((r) => r.severity === 'action' || r.severity === 'recommended').length,
+    [trimRecommendations],
   );
 
   const collidingCabinetIds = useMemo(() => {
@@ -903,65 +793,50 @@ export function Viewer3DTab({
     }
   };
 
-  const handleAddCabinet = async (tpl: (typeof CABINET_TEMPLATES)[number]) => {
+  const handleAddFromLibrary = async (draftCab: Cabinet) => {
     if (!room?.id) return;
-    const count = cabinets.filter((c) => c.type === tpl.type).length + 1;
-
-    const islandWall = walls.find((w) => w.name.toLowerCase().includes('island'));
-    const targetWall =
-      tpl.type === 'island_feeding_niche' && islandWall
-        ? islandWall
-        : activeWallScope !== 'all'
-          ? walls.find((w) => w.id === activeWallScope) ?? walls[0]
-          : walls[0];
-
+    const targetWall = walls.find((w) => w.id === draftCab.wallId) ?? walls[0];
     const peers = cabinets.filter((c) => (c.wallId ?? walls[0].id) === targetWall.id);
-    const sameTier = peers.filter((p) => (p.type === 'wall') === (tpl.type === 'wall'));
+    const sameTier = peers.filter((p) => (p.type === 'wall') === (draftCab.type === 'wall'));
     const startX = sameTier.reduce(
       (maxX, p) => Math.max(maxX, roundMm((p.position?.x ?? 0) + getCabinetTotalWidthMm(p))),
       0,
     );
 
-    const draftCab: Cabinet = {
-      id: `cab-${Date.now()}`,
+    const placedCheck = findNearestValidX(draftCab, startX, peers, targetWall.lengthMm);
+    const cabToSave: Cabinet = {
+      ...draftCab,
       roomId: room.id,
       wallId: targetWall.id,
-      label: `${tpl.labelPrefix}${count}`,
-      name: tpl.name,
-      type: tpl.type,
-      width: tpl.width,
-      height: tpl.height,
-      depth: tpl.depth,
-      position: {
-        x: startX,
-        y: tpl.type === 'wall' ? DEFAULT_WALL_CABINET_ELEVATION_MM : 0,
-        z: 0,
-        rotationY: 0,
-      },
-      doorConfig: { count: 0 },
-      drawerStack: [],
-      shelfCount: 0,
-      joineryMethod: specs.defaultJoineryMethod,
-      ...tpl.build(),
+      position: { ...draftCab.position, x: placedCheck.x },
     };
 
-    const placedCheck = findNearestValidX(draftCab, startX, peers, targetWall.lengthMm);
-    draftCab.position = { ...draftCab.position, x: placedCheck.x };
-
-    const checkCol = detectWallCollisions([...peers, draftCab]);
+    const checkCol = detectWallCollisions([...peers, cabToSave]);
     if (checkCol.length > 0) {
-      const opt = optimizeWallRun(targetWall, [...peers, draftCab], specs, {
+      const opt = optimizeWallRun(targetWall, [...peers, cabToSave], specs, {
         balanceEndFillers: false,
       });
-      const safe = opt.updatedCabinets.find((c) => c.id === draftCab.id);
-      if (safe) draftCab.position = safe.position;
+      const safe = opt.updatedCabinets.find((c) => c.id === cabToSave.id);
+      if (safe) cabToSave.position = safe.position;
     }
 
-    await db.cabinets.put(draftCab);
-    setSelectedCabinetId(draftCab.id);
+    await db.cabinets.put(cabToSave);
+    setSelectedCabinetId(cabToSave.id);
     setSelectedPart(null);
-    setShowAddMenu(false);
-    showToast(`Added ${draftCab.label} to ${targetWall.name}.`);
+    setInspectorTab('cabinet');
+    showToast(`Added ${cabToSave.label} (${cabToSave.name}) to ${targetWall.name}.`);
+  };
+
+  const handleApplyTrimQuickFix = async (
+    cabinetId: string,
+    patch: Partial<Cabinet>,
+    actionLabel: string,
+  ) => {
+    const target = cabinets.find((c) => c.id === cabinetId);
+    if (!target) return;
+    await db.cabinets.put({ ...target, ...patch });
+    setSelectedCabinetId(cabinetId);
+    showToast(`Applied "${actionLabel}" to ${target.label}.`);
   };
 
   const handleDeleteSelected = async () => {
@@ -1228,7 +1103,7 @@ export function Viewer3DTab({
               singleWall={activeWallScope !== 'all'}
               onContextStatus={setContextLost}
               sceneApiRef={sceneApiRef}
-              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}`}
+              depsKey={`${visibleBuilds.map((b) => `${b.cabinet.id}:${b.cabinet.wallId}:${b.cabinet.position.x}:${b.cabinet.position.y}:${b.cabinet.width}:${b.cabinet.height}:${b.cabinet.depth}:${b.cabinet.leftFillerWidth ?? 0}:${b.cabinet.rightFillerWidth ?? 0}:${b.cabinet.leftEndTreatment ?? 'raw'}:${b.cabinet.rightEndTreatment ?? 'raw'}`).join('|')}-${activeDrag ? `${activeDrag.cabinetId}:${activeDrag.previewX}:${activeDrag.mode}:${activeDrag.swapTargetId ?? ''}` : 'nodrag'}-${hideDoors}-${exploded}-${clayMode}-${isolated}-${activeWallScope}-${selectedPart?.partId ?? ''}-${activeBuild?.cabinet.id ?? ''}-${specs.carcassThickness}-${specs.blumSlideSeries}`}
             />
             <color attach="background" args={['#f4f3ef']} />
             <ambientLight intensity={0.82} />
@@ -1405,7 +1280,7 @@ export function Viewer3DTab({
 
       {/* Right Docked Crisp White Inspector & Wall Optimizer */}
       <aside className="flex w-full shrink-0 flex-col border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-88 lg:border-t-0 lg:border-l">
-        {/* Top Header: Room Cabinets + Add Button */}
+        {/* Top Header: Room Cabinets + Standard Cabinet Library Button */}
         <div className="relative flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
           <div>
             <div className="text-[10px] font-bold tracking-[0.14em] text-zinc-500 uppercase">
@@ -1416,33 +1291,12 @@ export function Viewer3DTab({
 
           <button
             type="button"
-            onClick={() => setShowAddMenu((v) => !v)}
-            className="flex h-9 items-center gap-1 rounded bg-zinc-900 px-2.5 text-[11px] font-bold tracking-wider text-white uppercase hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+            onClick={() => setLibraryOpen(true)}
+            className="flex h-9 items-center gap-1.5 rounded bg-zinc-900 px-3 text-[11px] font-bold tracking-wider text-white uppercase hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
           >
-            <Plus className="h-3.5 w-3.5" />
-            Add
+            <BookOpen className="h-3.5 w-3.5" />
+            + Library
           </button>
-
-          {showAddMenu && (
-            <div className="absolute top-14 right-3 z-40 w-72 rounded-md border border-zinc-200 bg-white p-1.5 shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
-              <div className="px-2.5 py-1.5 text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
-                Standard &amp; Specialized Cabinets
-              </div>
-              {CABINET_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.type}
-                  type="button"
-                  onClick={() => void handleAddCabinet(tpl)}
-                  className="flex min-h-10 w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                >
-                  <span>{tpl.name}</span>
-                  <span className="font-mono text-[10px] text-zinc-400">
-                    {formatDimension(tpl.width, specs.unit, 0)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Cabinet List */}
@@ -1503,9 +1357,109 @@ export function Viewer3DTab({
           })}
         </div>
 
-        {/* Technical Inspector: Precision Placement, Fillers & Wall Optimizer OR Part Specs */}
+        {/* Inspector Mode Switch: Cabinet Specs vs Trim & Exposed End Advisor */}
+        <div className="grid shrink-0 grid-cols-2 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
+          <button
+            type="button"
+            onClick={() => setInspectorTab('cabinet')}
+            className={`relative py-2.5 text-[11px] font-bold tracking-wider uppercase transition ${
+              inspectorTab === 'cabinet'
+                ? 'bg-white text-zinc-950 dark:bg-zinc-900 dark:text-white'
+                : 'text-zinc-500 hover:text-zinc-800'
+            }`}
+          >
+            Cabinet Specs
+            {inspectorTab === 'cabinet' && (
+              <span className="absolute right-0 bottom-0 left-0 h-0.5 bg-zinc-950 dark:bg-white" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setInspectorTab('trim');
+              setSelectedPart(null);
+            }}
+            className={`relative flex items-center justify-center gap-1.5 py-2.5 text-[11px] font-bold tracking-wider uppercase transition ${
+              inspectorTab === 'trim'
+                ? 'bg-white text-zinc-950 dark:bg-zinc-900 dark:text-white'
+                : 'text-zinc-500 hover:text-zinc-800'
+            }`}
+          >
+            <span>Trim &amp; Ends</span>
+            {urgentTrimCount > 0 && (
+              <span className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[9px] font-black text-zinc-950">
+                {urgentTrimCount}
+              </span>
+            )}
+            {inspectorTab === 'trim' && (
+              <span className="absolute right-0 bottom-0 left-0 h-0.5 bg-zinc-950 dark:bg-white" />
+            )}
+          </button>
+        </div>
+
+        {/* Technical Inspector: Trim Advisor OR Selected Part Specs OR Selected Cabinet */}
         <div className="flex-1 overflow-y-auto p-4">
-          {selectedPart ? (
+          {inspectorTab === 'trim' ? (
+            <div className="space-y-3 text-xs">
+              <div className="text-[11px] text-zinc-500">
+                Automatic NKBA &amp; Danny Proulx audit for exposed screw/staple gables, scribe fillers, crown molding, light rail, and toe-kick skins.
+              </div>
+              {trimRecommendations.length === 0 ? (
+                <div className="flex items-center gap-2 rounded border border-emerald-300 bg-emerald-50 p-3 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>All exposed ends, fillers, and trim checks look clean!</span>
+                </div>
+              ) : (
+                trimRecommendations.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className={`space-y-1.5 rounded border p-3 ${
+                      rec.severity === 'action'
+                        ? 'border-rose-300 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/30'
+                        : rec.severity === 'recommended'
+                          ? 'border-amber-300 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/30'
+                          : 'border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-bold text-zinc-900 dark:text-white">{rec.title}</div>
+                      {rec.cabinetId && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCabinetId(rec.cabinetId!)}
+                          className="shrink-0 rounded border border-zinc-300 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                        >
+                          {rec.cabinetLabel}
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
+                      {rec.reason}
+                    </p>
+                    <p className="text-[11px] font-medium text-zinc-800 dark:text-zinc-200">
+                      {rec.recommendation}
+                    </p>
+                    {rec.quickFixes && rec.cabinetId && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {rec.quickFixes.map((fix) => (
+                          <button
+                            key={fix.label}
+                            type="button"
+                            onClick={() =>
+                              void handleApplyTrimQuickFix(rec.cabinetId!, fix.patch, fix.label)
+                            }
+                            className="rounded bg-zinc-900 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                          >
+                            {fix.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : selectedPart ? (
             <div className="space-y-3 text-xs">
               <div className="flex items-center justify-between">
                 <button
@@ -1650,6 +1604,28 @@ export function Viewer3DTab({
                     maxMm={1500}
                     onChangeMm={(v) => void updateSelectedCabinet({ width: v })}
                   />
+                  <DimensionInput
+                    compact
+                    label="Total Height"
+                    valueMm={activeBuild.cabinet.height}
+                    unit={specs.unit}
+                    minMm={300}
+                    maxMm={2600}
+                    onChangeMm={(v) =>
+                      void updateSelectedCabinet({ height: v }, { allowDirectX: true })
+                    }
+                  />
+                  <DimensionInput
+                    compact
+                    label="Box Depth"
+                    valueMm={activeBuild.cabinet.depth}
+                    unit={specs.unit}
+                    minMm={200}
+                    maxMm={900}
+                    onChangeMm={(v) =>
+                      void updateSelectedCabinet({ depth: v }, { allowDirectX: true })
+                    }
+                  />
                 </div>
 
                 {activeBuild.cabinet.type === 'wall' && (
@@ -1766,6 +1742,52 @@ export function Viewer3DTab({
                     Clear
                   </button>
                 </div>
+
+                {/* Exposed End Panel Treatments (Rendered in 3D + Added to Cut List!) */}
+                <div className="grid grid-cols-2 gap-2 border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                      Left End Panel
+                    </label>
+                    <select
+                      value={activeBuild.cabinet.leftEndTreatment ?? 'raw'}
+                      onChange={(e) =>
+                        void updateSelectedCabinet(
+                          { leftEndTreatment: e.target.value as ExposedEndTreatment },
+                          { allowDirectX: true },
+                        )
+                      }
+                      className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                    >
+                      {END_TREATMENT_OPTIONS.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                      Right End Panel
+                    </label>
+                    <select
+                      value={activeBuild.cabinet.rightEndTreatment ?? 'raw'}
+                      onChange={(e) =>
+                        void updateSelectedCabinet(
+                          { rightEndTreatment: e.target.value as ExposedEndTreatment },
+                          { allowDirectX: true },
+                        )
+                      }
+                      className="h-8 w-full rounded border border-zinc-300 bg-white px-1.5 text-[10px] font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                    >
+                      {END_TREATMENT_OPTIONS.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
 
               {/* WALL RUN METER & ONE-TAP OPTIMIZE */}
@@ -1827,6 +1849,20 @@ export function Viewer3DTab({
           )}
         </div>
       </aside>
+
+      {/* Full NKBA / System 32 / Danny Proulx Standard Cabinet Library & Auto-Customizer */}
+      {room && (
+        <CabinetLibraryModal
+          open={libraryOpen}
+          onClose={() => setLibraryOpen(false)}
+          roomId={room.id}
+          walls={walls}
+          defaultWallId={activeWallScope !== 'all' ? activeWallScope : walls[0].id}
+          existingCabinets={cabinets}
+          specs={specs}
+          onAddCabinet={handleAddFromLibrary}
+        />
+      )}
     </div>
   );
 }

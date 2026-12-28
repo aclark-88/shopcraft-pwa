@@ -303,6 +303,53 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         }),
       );
     }
+
+    // Applied Exposed End Treatments (Decorative 5-Piece Shaker End Panel or 1/4" Veneer Skin)
+    const addEndPanelTreatment = (
+      side: 'left' | 'right',
+      treatment: Cabinet['leftEndTreatment'],
+    ) => {
+      if (!treatment || treatment === 'raw' || treatment === 'finished_veneer') return;
+      const sideTitle = side === 'left' ? 'Left' : 'Right';
+      if (treatment === 'applied_shaker_panel') {
+        // Applied 3/4" Shaker End Panel extends flush with front of doors (depth + door thickness)
+        const panelDepthWidth = roundMm(cabinet.depth + specs.shakerThickness);
+        const endCalc = calculateShakerFront({
+          id: `end-shaker-${side}`,
+          label: `${sideTitle} Decorative Shaker End Panel`,
+          kind: 'door',
+          frontWidth: panelDepthWidth,
+          frontHeight: fillerHeight,
+          specs,
+        });
+        shakerFronts.push(endCalc);
+        appendShakerParts(parts, cabinet, endCalc, specs, 1);
+      } else if (treatment === 'veneer_skin') {
+        parts.push(
+          makePart({
+            id: `${cabinet.id}-end-skin-${side}`,
+            cabinetId: cabinet.id,
+            cabinetLabel: cabinet.label,
+            name: `${sideTitle} 1/4" Finished Veneer End Skin`,
+            category: 'filler_panel',
+            materialGroup: 'shaker_panel',
+            materialLabel: `1/4" Matching Veneer Ply (${specs.shakerPanelThickness}mm)`,
+            length: fillerHeight,
+            width: cabinet.depth,
+            thickness: specs.shakerPanelThickness,
+            quantity: 1,
+            grainLocked: true,
+            millingNotes: [
+              'Glue & pin-nail flush over exposed carcass side to conceal screws/staples',
+            ],
+            finishTags: ['Finished Exposed End'],
+          }),
+        );
+      }
+    };
+
+    addEndPanelTreatment('left', cabinet.leftEndTreatment);
+    addEndPanelTreatment('right', cabinet.rightEndTreatment);
   };
 
   // --- Special Case: Undercounter Appliance Opening (Zero Carcass Box) ---
