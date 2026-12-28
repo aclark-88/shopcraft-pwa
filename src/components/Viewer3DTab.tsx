@@ -1902,6 +1902,7 @@ export function Viewer3DTab({
         cabinetId,
         patch,
         reserves,
+        getWallTrackLengthMm(targetWall),
       );
       if (solved.updatedCabinets.length > 0) {
         await db.cabinets.bulkPut(solved.updatedCabinets);

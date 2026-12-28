@@ -364,6 +364,7 @@ export function applyCabinetPatchCollisionFree(
   targetId: string,
   patch: Partial<Cabinet>,
   reserves?: { startBaseMm: number; startUpperMm: number; endBaseMm: number; endUpperMm: number },
+  trackLengthMm?: number,
 ): { updatedCabinets: Cabinet[]; adjustedNeighborLabels: string[] } {
   const originalTarget = wallCabinets.find((c) => c.id === targetId);
   if (!originalTarget) return { updatedCabinets: [], adjustedNeighborLabels: [] };
@@ -378,6 +379,17 @@ export function applyCabinetPatchCollisionFree(
       ? { ...originalTarget.doorConfig, ...patch.doorConfig }
       : { ...originalTarget.doorConfig },
   };
+
+  // Purely non-geometric patches (removing/adding end panels, flipping door swing, changing joinery,
+  // toggling sink/lighting) MUST NEVER move or resize ANY cabinet on the wall or island!
+  const changesGeometry =
+    patch.position !== undefined ||
+    patch.width !== undefined ||
+    patch.leftFillerWidth !== undefined ||
+    patch.rightFillerWidth !== undefined;
+  if (!changesGeometry) {
+    return { updatedCabinets: [patchedTarget], adjustedNeighborLabels: [] };
+  }
 
   const isTargetElevated = isElevatedWallUnit(patchedTarget);
   const targetBox = getCabinetLocalBox(patchedTarget);
@@ -400,6 +412,15 @@ export function applyCabinetPatchCollisionFree(
       return b.minY < targetBox.maxY - 10 && b.maxY > targetBox.minY + 10;
     });
 
+  // For freestanding islands, respect the full parallel runway track length (never clamp to short island.lengthMm!)
+  const maxExistingEnd = sameTier.reduce(
+    (m, c) => Math.max(m, roundMm((c.position?.x ?? 0) + getCabinetTotalWidthMm(c))),
+    0,
+  );
+  const effectiveWallLen = isIslandWall(wall)
+    ? Math.max(wall.lengthMm, trackLengthMm ?? 0, maxExistingEnd)
+    : wall.lengthMm;
+
   // Quick check: if zero horizontal overlaps exist on this tier and target is in bounds, just return patchedTarget!
   const wallStart = isTargetElevated
     ? (reserves?.startUpperMm ?? 0) > 0
@@ -410,11 +431,11 @@ export function applyCabinetPatchCollisionFree(
       : 0;
   const wallEnd = isTargetElevated
     ? (reserves?.endUpperMm ?? 0) > 0
-      ? Math.max(wallStart, wall.lengthMm - (reserves?.endUpperMm ?? 0) + 50)
-      : wall.lengthMm
+      ? Math.max(wallStart, effectiveWallLen - (reserves?.endUpperMm ?? 0) + 50)
+      : effectiveWallLen
     : (reserves?.endBaseMm ?? 0) > 0
-      ? Math.max(wallStart, wall.lengthMm - (reserves?.endBaseMm ?? 0) + 76)
-      : wall.lengthMm;
+      ? Math.max(wallStart, effectiveWallLen - (reserves?.endBaseMm ?? 0) + 76)
+      : effectiveWallLen;
 
   const hasAnyOverlap = sameTier.some((a, i) =>
     sameTier.some((b, j) => {
@@ -666,6 +687,10 @@ function stripHiddenEndPanelsOnWall(
 
   for (const { cab, box } of boxes) {
     if (cab.type === 'floating_shelf' || cab.type === 'undercounter_appliance_opening') continue;
+    const cabRot = getNormalizedRotationDeg(cab);
+    // Quarter-turned island end-caps (90°/270°): their left/right gables face front/back Z, not X neighbors!
+    if (cabRot === 90 || cabRot === 270) continue;
+
     const isUpper = cab.type === 'wall';
     const startCorner = isUpper ? (cornerReserves?.startUpperMm ?? 0) : (cornerReserves?.startBaseMm ?? 0);
     const endCorner = isUpper ? (cornerReserves?.endUpperMm ?? 0) : (cornerReserves?.endBaseMm ?? 0);
@@ -674,22 +699,25 @@ function stripHiddenEndPanelsOnWall(
       const treatment = side === 'left' ? cab.leftEndTreatment : cab.rightEndTreatment;
       if (!treatment || treatment === 'raw') return;
 
-      const edgeX = side === 'left' ? box.minX : box.maxX;
+      // Account for 180° island rotation: local left sits at maxX, local right sits at minX!
+      const worldSide: 'minX' | 'maxX' =
+        cabRot === 180 ? (side === 'left' ? 'maxX' : 'minX') : side === 'left' ? 'minX' : 'maxX';
+      const edgeX = worldSide === 'minX' ? box.minX : box.maxX;
       const fillerW = side === 'left' ? (cab.leftFillerWidth ?? 0) : (cab.rightFillerWidth ?? 0);
       const inInsideCorner =
         !isIsland &&
-        ((side === 'left' && startCorner > 0 && edgeX <= startCorner + 250) ||
-          (side === 'right' && endCorner > 0 && wall.lengthMm - edgeX <= endCorner + 250));
+        ((worldSide === 'minX' && startCorner > 0 && edgeX <= startCorner + 250) ||
+          (worldSide === 'maxX' && endCorner > 0 && wall.lengthMm - edgeX <= endCorner + 250));
       const againstWall =
         !isIsland &&
         !inInsideCorner &&
-        ((side === 'left' && edgeX <= 150) ||
-          (side === 'right' && wall.lengthMm - edgeX <= 150));
+        ((worldSide === 'minX' && edgeX <= 150) ||
+          (worldSide === 'maxX' && wall.lengthMm - edgeX <= 150));
 
       const coveredByNeighbor = boxes.some(({ cab: o, box: ob }) => {
         if (o.id === cab.id) return false;
         const touches =
-          side === 'left'
+          worldSide === 'minX'
             ? Math.abs(ob.maxX - edgeX) <= tol
             : Math.abs(ob.minX - edgeX) <= tol;
         if (!touches) return false;
@@ -883,7 +911,12 @@ export function optimizeWallRun(
     }
   }
 
-  let floorCursor = floorStartX;
+  // On freestanding islands, keep the island anchored at its current X position on the kitchen floor
+  // instead of teleporting it back to x = 0!
+  let floorCursor =
+    isIsland && updatedFloor.length > 0
+      ? roundMm(Math.max(0, updatedFloor[0].position?.x ?? 0))
+      : floorStartX;
 
   // Custom Cabinetry Mode: center sink base under primary window & custom-size flanking zones wall-to-wall!
   if (customFitWidths && !isIsland && updatedFloor.length > 0) {

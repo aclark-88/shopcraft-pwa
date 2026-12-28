@@ -14,6 +14,7 @@ import {
 import { calculateProjectLightingBom, getCabinetLedGrooves } from '../lightingEngine';
 import { buildRunToCeilingUpdates, calculateCeilingRunPlan } from '../ceilingEngine';
 import {
+  applyCabinetPatchCollisionFree,
   calculateDragDropX,
   calculateDragDropY,
   detectWallCollisions,
@@ -1182,5 +1183,101 @@ describe('36" Countertop Engine, 90° Corner Reserves, Island Wrap & 3D Preview 
     const tallDoor = built.shakerFronts.find((f) => f.id === 'doors')!;
     expect(tallDoor).toBeDefined();
     expect(tallDoor.frontHeight).toBe(built.boxHeight - DEFAULT_SHOP_SPECS.revealGap);
+  });
+
+  it('handles 180°-rotated island cabinets accurately: never flags internal cabinets for end panels & never moves the island when removing a hidden panel', () => {
+    const basePreset = CABINET_CATALOG.find((p) => p.id === 'std-base-double')!;
+    // 3-cabinet island rotated 180° (facing kitchen work aisle), parked at x=1200..3028 (past island.lengthMm=2400!)
+    const ib1 = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r-isl',
+      wallId: 'w-island',
+      label: 'IB1',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'one_top_drawer',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    ib1.position = { x: 1200, y: 0, z: 0, rotationY: 180 }; // 1200..1810: right=outer left end, left=internal seam touching IB2
+    ib1.rightEndTreatment = 'applied_shaker_panel'; // outer exposed end!
+
+    const ib2 = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r-isl',
+      wallId: 'w-island',
+      label: 'IB2',
+      widthMm: 608,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'one_top_drawer',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    ib2.position = { x: 1810, y: 0, z: 0, rotationY: 180 }; // 1810..2418: 100% INTERNAL cabinet!
+    // Accidentally give IB2 a hidden internal panel on its left side
+    ib2.leftEndTreatment = 'applied_shaker_panel';
+
+    const ib3 = buildCabinetFromCatalog({
+      preset: basePreset,
+      roomId: 'r-isl',
+      wallId: 'w-island',
+      label: 'IB3',
+      widthMm: 610,
+      heightMm: 868,
+      depthMm: 610,
+      drawerPattern: 'one_top_drawer',
+      joineryMethod: 'screw_staple',
+      specs: DEFAULT_SHOP_SPECS,
+    });
+    ib3.position = { x: 2418, y: 0, z: 0, rotationY: 180 }; // 2418..3028: left=outer right end, right=internal seam touching IB2
+    ib3.leftEndTreatment = 'applied_shaker_panel'; // outer exposed end!
+
+    const islandWall = {
+      id: 'w-island',
+      name: 'Center Island',
+      zone: 'freestanding_island' as const,
+      lengthMm: 2400,
+      islandDesign: { panelStyle: 'vertical_v_groove' as const, seatingOverhangMm: 305 },
+    };
+    const room = {
+      id: 'r-isl',
+      projectId: 'p1',
+      name: 'Island Test',
+      ceilingHeightMm: 2743,
+      layoutPreset: 'single_wall' as const,
+      walls: [
+        { id: 'w-back', name: 'Back Wall', zone: 'perimeter_wall' as const, lengthMm: 4500 },
+        islandWall,
+      ],
+      updatedAt: Date.now(),
+    };
+
+    const recs = analyzeRoomTrimAndEnds(room, [ib1, ib2, ib3], DEFAULT_SHOP_SPECS);
+
+    // 1. IB1 & IB3 already have their true outer ends paneled (right on IB1, left on IB3 at 180°) -> ZERO exposed/redundant flags on IB1 or IB3!
+    expect(recs.some((r) => r.cabinetId === ib1.id && (r.kind === 'exposed_end_panel' || r.kind === 'exposed_joinery_end'))).toBe(false);
+    expect(recs.some((r) => r.cabinetId === ib3.id && (r.kind === 'exposed_end_panel' || r.kind === 'exposed_joinery_end'))).toBe(false);
+
+    // 2. IB2 (internal cabinet) flags ONLY its accidental hidden left panel to remove — NEVER recommends adding any decorative panel!
+    const ib2Redundant = recs.find((r) => r.id === `redundant-end-${ib2.id}-left`);
+    expect(ib2Redundant).toBeDefined();
+    expect(recs.some((r) => r.id.startsWith(`exposed-${ib2.id}-`))).toBe(false);
+
+    // 3. Applying "Remove Hidden End Panel" MUST NOT move IB1, IB2, or IB3 AT ALL!
+    const solved = applyCabinetPatchCollisionFree(
+      islandWall,
+      [ib1, ib2, ib3],
+      ib2.id,
+      ib2Redundant!.quickFixes![0].patch,
+      undefined,
+      4500,
+    );
+    expect(solved.adjustedNeighborLabels).toHaveLength(0);
+    expect(solved.updatedCabinets).toHaveLength(1);
+    expect(solved.updatedCabinets[0].id).toBe(ib2.id);
+    expect(solved.updatedCabinets[0].position.x).toBe(1810); // stayed at exact X!
+    expect(solved.updatedCabinets[0].leftEndTreatment).toBe('raw');
   });
 });

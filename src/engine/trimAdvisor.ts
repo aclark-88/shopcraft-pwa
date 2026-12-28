@@ -8,6 +8,7 @@ import type { ShopSpecs } from '../types/specs';
 import { formatDimension, roundMm } from '../utils/units';
 import {
   getCabinetLocalBox,
+  getNormalizedRotationDeg,
   getWallInsideCornerReserves,
   getWindowOuterBox,
   isIslandWall,
@@ -631,47 +632,63 @@ export function analyzeRoomTrimAndEnds(
         });
       }
 
+      const cabRot = getNormalizedRotationDeg(cab);
+
       const checkSide = (side: 'left' | 'right') => {
-        const edgeX = side === 'left' ? box.minX : box.maxX;
+        // Quarter-turned island end-cap (90°/270°): its left/right gables face front/back Z (handled by island wrap), NOT X neighbors!
+        if (cabRot === 90 || cabRot === 270) return;
+
+        // Account for 180° island rotation: when flipped 180° to face the kitchen work aisle,
+        // local `left` sits on the +X (maxX) edge and local `right` sits on the -X (minX) edge!
+        const worldSide: 'minX' | 'maxX' =
+          cabRot === 180 ? (side === 'left' ? 'maxX' : 'minX') : side === 'left' ? 'minX' : 'maxX';
+        const edgeX = worldSide === 'minX' ? box.minX : box.maxX;
         const fillerW = side === 'left' ? (cab.leftFillerWidth ?? 0) : (cab.rightFillerWidth ?? 0);
         const currentTreatment: ExposedEndTreatment =
           (side === 'left' ? cab.leftEndTreatment : cab.rightEndTreatment) ?? 'raw';
-        const sideLabel = side === 'left' ? 'Left' : 'Right';
+        const sideLabel =
+          cabRot === 180
+            ? worldSide === 'minX'
+              ? 'Outer Left (Right Side)'
+              : 'Outer Right (Left Side)'
+            : side === 'left'
+              ? 'Left'
+              : 'Right';
 
         const againstWall =
           !isIsland &&
-          ((side === 'left' && edgeX <= tol && neededStartCorner === 0) ||
-            (side === 'right' && Math.abs(wall.lengthMm - edgeX) <= tol && neededEndCorner === 0));
+          ((worldSide === 'minX' && edgeX <= tol && neededStartCorner === 0) ||
+            (worldSide === 'maxX' && Math.abs(wall.lengthMm - edgeX) <= tol && neededEndCorner === 0));
 
         // Inside 90° blind corner cavity (NEVER an exposed end — hidden by perpendicular run!)
         const inInsideCorner =
           !isIsland &&
-          ((side === 'left' && neededStartCorner > 0 && edgeX <= neededStartCorner + 250) ||
-            (side === 'right' && neededEndCorner > 0 && wall.lengthMm - edgeX <= neededEndCorner + 250));
+          ((worldSide === 'minX' && neededStartCorner > 0 && edgeX <= neededStartCorner + 250) ||
+            (worldSide === 'maxX' && neededEndCorner > 0 && wall.lengthMm - edgeX <= neededEndCorner + 250));
 
         // Close to a closed side wall (<= 150mm = wall scribe zone, NEVER a decorative end panel!)
         const nearClosedWall =
           !isIsland &&
           !inInsideCorner &&
-          ((side === 'left' && edgeX <= 150) ||
-            (side === 'right' && wall.lengthMm - edgeX <= 150));
+          ((worldSide === 'minX' && edgeX <= 150) ||
+            (worldSide === 'maxX' && wall.lengthMm - edgeX <= 150));
 
-        // Any other cabinet/appliance on the same wall sitting further out on this side
-        // (means this side is an interior alcove/seam next to a dishwasher, range, or adjacent box — NEVER an open room end!)
+        // Any other cabinet/appliance on the same wall sitting further out on this world side
+        // (means this side is an interior seam/alcove between cabinets — NEVER an open room end!)
         const hasUnitBeyondOnSide = boxes.some(({ cab: other, box: ob }) => {
           if (other.id === cab.id) return false;
           const vertOverlap = Math.min(box.maxY, ob.maxY) - Math.max(box.minY, ob.minY);
           if (vertOverlap < 80) return false;
-          return side === 'left'
+          return worldSide === 'minX'
             ? ob.maxX <= edgeX + tol
             : ob.minX >= edgeX - tol;
         });
 
-        // Collect ALL flush touching neighbors on this side (base, upper, shorter hood upper, OR tall tower!)
+        // Collect ALL flush touching neighbors on this world side (base, upper, shorter hood upper, OR tall tower!)
         const touchingNeighbors = boxes.filter(({ cab: other, box: ob }) => {
           if (other.id === cab.id) return false;
           const touchesEdge =
-            side === 'left'
+            worldSide === 'minX'
               ? Math.abs(ob.maxX - edgeX) <= tol
               : Math.abs(ob.minX - edgeX) <= tol;
           if (!touchesEdge) return false;
@@ -680,7 +697,7 @@ export function analyzeRoomTrimAndEnds(
           return vertOverlap >= 80;
         });
 
-        // Full covering neighbor: hides the ENTIRE side (e.g. upper flush to tall tower, base to base, upper to same-height upper)
+        // Full covering neighbor: hides the ENTIRE side (e.g. upper flush to tall tower, base to base, island neighbor to island neighbor)
         const neighbor = touchingNeighbors.find(({ box: ob }) => {
           const coversVertically = ob.minY <= box.minY + 15 && ob.maxY >= box.maxY - 15;
           const coversDepth = ob.maxZ >= box.maxZ - 40;
@@ -755,9 +772,10 @@ export function analyzeRoomTrimAndEnds(
           return;
         }
 
-        // Hidden / Wasted End Panel buried against a wall, inside a 90° corner, or flush against an equal/taller neighbor
+        // Hidden / Wasted End Panel buried against a wall, inside a 90° corner, flush against a neighbor,
+        // OR on an internal cabinet face with another cabinet sitting beyond it on the same wall/island!
         if (
-          (againstWall || inInsideCorner || neighbor) &&
+          (againstWall || inInsideCorner || neighbor || hasUnitBeyondOnSide) &&
           (currentTreatment === 'applied_shaker_panel' || currentTreatment === 'veneer_skin')
         ) {
           recs.push({
