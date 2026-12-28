@@ -20,7 +20,7 @@ export type RangeHoodStyle =
 
 export interface RangeHoodConfig {
   style: RangeHoodStyle;
-  finish?: 'stainless' | 'matte_black' | 'matching_cabinet';
+  finish?: 'plaster_warm' | 'matching_cabinet' | 'stainless' | 'matte_black';
   chimneyToCeiling?: boolean;
   insertCfm?: number;
 }

@@ -1078,7 +1078,7 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                     <div className="grid grid-cols-3 gap-1">
                       {(
                         [
-                          ['custom_wood_shaker', 'Wood Canopy'],
+                          ['custom_wood_shaker', 'Plaster + Beam'],
                           ['stainless_chimney', 'SS Chimney'],
                           ['under_cabinet_insert', 'Under-Cab'],
                         ] as [RangeHoodStyle, string][]
@@ -1092,7 +1092,7 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                                 rangeHoodConfig: {
                                   ...hCfg,
                                   style: sid,
-                                  finish: sid === 'custom_wood_shaker' ? 'matching_cabinet' : 'stainless',
+                                  finish: sid === 'custom_wood_shaker' ? 'plaster_warm' : 'stainless',
                                 },
                               },
                               { allowDirectX: true, undoLabel: `Hood style: ${lbl}` },
@@ -1108,7 +1108,34 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                         </button>
                       ))}
                     </div>
-                    {hCfg.style !== 'custom_wood_shaker' && (
+                    {hCfg.style === 'custom_wood_shaker' ? (
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            ['plaster_warm', 'Warm Plaster Upper'],
+                            ['stainless', 'Match Cabinets Upper'],
+                          ] as const
+                        ).map(([fin, lbl]) => (
+                          <button
+                            key={fin}
+                            type="button"
+                            onClick={() =>
+                              void onUpdateCabinet(
+                                { rangeHoodConfig: { ...hCfg, finish: fin } },
+                                { allowDirectX: true, undoLabel: `Hood upper: ${lbl}` },
+                              )
+                            }
+                            className={`h-7 rounded border text-[10px] font-bold ${
+                              (hCfg.finish === 'stainless' ? 'stainless' : 'plaster_warm') === fin
+                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-950'
+                                : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
                       <div className="grid grid-cols-2 gap-1">
                         {(['stainless', 'matte_black'] as const).map((fin) => (
                           <button

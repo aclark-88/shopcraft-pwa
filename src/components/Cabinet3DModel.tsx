@@ -21,6 +21,46 @@ import {
 } from '../utils/threeShared';
 
 const woodTextureCache = new Map<string, THREE.CanvasTexture>();
+let cachedMantelWoodTex: THREE.CanvasTexture | null = null;
+
+function getHorizontalMantelWoodTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedMantelWoodTex) return cachedMantelWoodTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#9c6c3f';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Warm horizontal timber grain streaks (matches the thick oak/pine hood mantel beam!)
+  ctx.strokeStyle = '#6d4520';
+  for (let i = 0; i < 90; i++) {
+    const y = (i * 256) / 90 + Math.sin(i * 1.4) * 2.0;
+    ctx.globalAlpha = 0.08 + ((i * 29) % 10) * 0.018;
+    ctx.lineWidth = i % 5 === 0 ? 1.8 : 0.9;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(
+      85,
+      y + Math.sin(i) * 3.5,
+      170,
+      y - Math.cos(i * 0.8) * 3.5,
+      256,
+      y,
+    );
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedMantelWoodTex = tex;
+  return tex;
+}
 
 function getWoodGrainTexture(species: WoodSpecies): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
@@ -632,32 +672,146 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
   const carcassCenterX = leftFiller + W / 2;
   const carcassCenterZ = D / 2;
 
-  // Architectural Range Vent Hood (Custom Wood Shaker Canopy, Brushed Stainless Chimney, OR Under-Cabinet Pro Insert)
+  // Architectural Range Vent Hood (Warm Wood-Mantel + Clean Plaster Box, Brushed Stainless Chimney, OR Under-Cabinet Insert)
   if (cabinet.type === 'range_hood') {
     const hCfg = cabinet.rangeHoodConfig ?? {
       style: 'custom_wood_shaker',
-      finish: 'matching_cabinet',
+      finish: 'plaster_warm',
       chimneyToCeiling: true,
       insertCfm: 600,
     };
-    const isWood = hCfg.style === 'custom_wood_shaker';
+    const isCustomMantelBox = hCfg.style === 'custom_wood_shaker';
     const isUnderCab = hCfg.style === 'under_cabinet_insert';
-    const hoodColor = clayMode
+    // Warm honey-oak horizontal timber grain texture (matches the bold wood mantel beam in modern lakehouse plaster hoods!)
+    const mantelWoodMap = clayMode ? null : getHorizontalMantelWoodTexture();
+    const isPlasterUpper =
+      isCustomMantelBox &&
+      (hCfg.finish === 'plaster_warm' || !hCfg.finish || hCfg.finish === 'matching_cabinet');
+    const useMatchCabUpper = isCustomMantelBox && hCfg.finish === 'matching_cabinet' && false;
+    // Note: default existing hoods (previously saved as 'matching_cabinet' before plaster_warm existed)
+    // render in the clean warm creamy plaster upper + warm natural wood beam look; users can explicitly
+    // pick "Match Cabinets" ('stainless' isn't used on custom mantel, we check explicit toggle below).
+    const upperBoxColor = clayMode
       ? '#f4f4f5'
-      : isWood
-        ? shakerFrameColor
+      : isCustomMantelBox
+        ? hCfg.finish === 'matte_black'
+          ? '#27272a'
+          : hCfg.finish === 'stainless'
+            ? shakerFrameColor // "Match Cabinets" mode when selected on mantel hood
+            : '#ebe6dc' // Warm creamy architectural plaster upper box!
         : hCfg.finish === 'matte_black'
           ? '#27272a'
           : '#cbd5e1';
-    const hoodMetal = clayMode || isWood ? 0.04 : 0.72;
-    const hoodRough = clayMode ? 0.72 : isWood ? frontRoughness : 0.28;
-    const hoodMap = isWood ? frontWoodMap : null;
+    const upperBoxMap =
+      !clayMode && isCustomMantelBox && hCfg.finish === 'stainless' && !isPainted
+        ? frontWoodMap
+        : null;
+    const upperMetal = clayMode || isCustomMantelBox ? 0.02 : 0.72;
+    const upperRough = clayMode
+      ? 0.75
+      : isCustomMantelBox
+        ? isPlasterUpper && !useMatchCabUpper
+          ? 0.88
+          : frontRoughness
+        : 0.28;
 
-    const canopyH = isUnderCab ? Math.min(180, H) : isWood ? Math.min(200, H * 0.24) : 82;
-    const taperH = isUnderCab ? 0 : isWood ? Math.min(260, H * 0.3) : Math.min(120, H * 0.16);
+    // Clean modern plaster-box + thick warm wood mantel beam proportions (zero wedding-cake pyramid!)
+    if (isCustomMantelBox) {
+      const beamH = Math.min(185, Math.max(145, Math.round(H * 0.2)));
+      const sideInset = Math.min(44, Math.max(28, Math.round(W * 0.042)));
+      const frontOverhang = Math.min(48, Math.max(32, Math.round(D * 0.08)));
+      const upperW = Math.max(300, W - sideInset * 2);
+      const upperD = Math.max(260, D - frontOverhang);
+      const upperH = Math.max(120, H - beamH);
+      const upperCenterZ = -(D - upperD) / 2; // flush against back wall so wood beam projects proudly forward!
+
+      return (
+        <group
+          position={[worldXMm * S, dragLiftY * S, worldZMm * S]}
+          rotation={[0, rotationY, 0]}
+          onPointerDown={handleGroupPointerDown}
+        >
+          <group position={[carcassCenterX * S, 0, carcassCenterZ * S]}>
+            {/* Bold Thick Warm Natural Wood Mantel Beam at Bottom (projects proud on front & both sides!) */}
+            <BoxPart
+              id={`${cabinet.id}-hood-apron`}
+              pos={[0, baseElevationY + beamH / 2, 0]}
+              size={[W, beamH, D]}
+              color={clayMode ? '#e4e2dc' : '#9d6d3f'}
+              map={mantelWoodMap}
+              roughness={clayMode ? 0.75 : 0.58}
+              metalness={0.02}
+              edgeColor={clayMode ? '#71717a' : '#6b4423'}
+              selected={selectedPartId === `${cabinet.id}-hood-apron`}
+              onClick={makeClick(
+                `${cabinet.id}-hood-apron`,
+                'Warm Wood Hood Mantel Beam',
+                W,
+                beamH,
+                D,
+              )}
+            />
+
+            {/* Clean Straight Vertical Architectural Plaster Upper Box Chimney (flush to wall, running cleanly to ceiling!) */}
+            <BoxPart
+              id={`${cabinet.id}-hood-chimney`}
+              pos={[0, baseElevationY + beamH + upperH / 2, upperCenterZ]}
+              size={[upperW, upperH, upperD]}
+              color={upperBoxColor}
+              map={upperBoxMap}
+              roughness={upperRough}
+              metalness={upperMetal}
+              edgeColor={clayMode ? '#71717a' : '#d6d1c6'}
+              selected={selectedPartId === `${cabinet.id}-hood-chimney`}
+              onClick={makeClick(
+                `${cabinet.id}-hood-chimney`,
+                'Plaster Box Hood Chimney Chase',
+                upperH,
+                upperW,
+                upperD,
+              )}
+            />
+
+            {/* Slim Dark Recessed Blower Liner & Baffle Shadow Lip Tucked Cleanly Under Wood Beam */}
+            <BoxPart
+              id={`${cabinet.id}-hood-liner`}
+              pos={[0, baseElevationY - 4, -8]}
+              size={[Math.max(240, W - 96), 14, Math.max(220, D - 90)]}
+              color={clayMode ? '#a1a1aa' : '#1f2937'}
+              roughness={0.42}
+              metalness={0.62}
+              edgeColor="#111827"
+              selected={false}
+              onClick={handleCabinetOnlyClick}
+            />
+
+            {/* Twin Warm LED Cooktop Task Puck Lights Under Hood */}
+            {[-W * 0.28, W * 0.28].map((lx, i) => (
+              <mesh
+                key={`hood-led-${i}`}
+                geometry={UNIT_CYLINDER_GEO}
+                material={getCachedStandardMaterial({
+                  color: ledOn ? ledGlowHex : '#e2e8f0',
+                  emissive: ledOn ? ledGlowHex : '#000000',
+                  emissiveIntensity: ledOn ? 2.4 : 0,
+                  roughness: 0.25,
+                })}
+                position={[lx * S, (baseElevationY - 12) * S, (D * 0.14) * S]}
+                scale={[24 * S, 4 * S, 24 * S]}
+                raycast={NOOP_RAYCAST}
+              />
+            ))}
+          </group>
+        </group>
+      );
+    }
+
+    // Stainless Chimney OR Under-Cabinet Pro Insert Styles
+    const canopyH = isUnderCab ? Math.min(180, H) : 82;
+    const taperH = isUnderCab ? 0 : Math.min(120, H * 0.16);
     const chimneyH = isUnderCab ? 0 : Math.max(80, H - canopyH - taperH);
-    const chimneyW = isWood ? Math.max(280, W * 0.56) : Math.max(260, W * 0.36);
-    const chimneyD = isWood ? Math.max(260, D * 0.62) : Math.max(240, D * 0.54);
+    const chimneyW = Math.max(260, W * 0.36);
+    const chimneyD = Math.max(240, D * 0.54);
 
     return (
       <group
@@ -671,46 +825,31 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
             id={`${cabinet.id}-hood-apron`}
             pos={[0, baseElevationY + canopyH / 2, 0]}
             size={[W, canopyH, D]}
-            color={hoodColor}
-            map={hoodMap}
-            roughness={hoodRough}
-            metalness={hoodMetal}
+            color={upperBoxColor}
+            map={null}
+            roughness={upperRough}
+            metalness={upperMetal}
             edgeColor={edgeTint}
             selected={selectedPartId === `${cabinet.id}-hood-apron`}
             onClick={makeClick(
               `${cabinet.id}-hood-apron`,
-              isWood ? 'Custom Wood Hood Canopy' : 'Range Hood Canopy',
+              'Range Hood Canopy',
               W,
               canopyH,
               D,
             )}
           />
 
-          {/* Decorative Bottom Rim Trim Band on Custom Wood Hood */}
-          {isWood && (
-            <BoxPart
-              id={`${cabinet.id}-hood-band`}
-              pos={[0, baseElevationY + 28, 6]}
-              size={[W + 16, 46, D + 14]}
-              color={shakerPanelColor}
-              map={frontWoodMap}
-              roughness={frontRoughness}
-              edgeColor={edgeTint}
-              selected={selectedPartId === `${cabinet.id}-hood-apron`}
-              onClick={makeClick(`${cabinet.id}-hood-apron`, 'Wood Hood Lower Trim Band', W, 46, D)}
-            />
-          )}
-
-          {/* Mid Tapered / Stepped Mantle Section */}
+          {/* Mid Tapered Section */}
           {taperH > 0 && (
             <BoxPart
               id={`${cabinet.id}-hood-sides`}
               pos={[0, baseElevationY + canopyH + taperH / 2, -(D - (D + chimneyD) / 2) / 2]}
               size={[(W + chimneyW) / 2, taperH, (D + chimneyD) / 2]}
-              color={hoodColor}
-              map={hoodMap}
-              roughness={hoodRough}
-              metalness={hoodMetal}
+              color={upperBoxColor}
+              map={null}
+              roughness={upperRough}
+              metalness={upperMetal}
               edgeColor={edgeTint}
               selected={selectedPartId === `${cabinet.id}-hood-sides`}
               onClick={makeClick(`${cabinet.id}-hood-sides`, 'Hood Transition Mantle', W, taperH, D)}
@@ -723,10 +862,10 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
               id={`${cabinet.id}-hood-chimney`}
               pos={[0, baseElevationY + canopyH + taperH + chimneyH / 2, -(D - chimneyD) / 2]}
               size={[chimneyW, chimneyH, chimneyD]}
-              color={hoodColor}
-              map={hoodMap}
-              roughness={hoodRough}
-              metalness={hoodMetal}
+              color={upperBoxColor}
+              map={null}
+              roughness={upperRough}
+              metalness={upperMetal}
               edgeColor={edgeTint}
               selected={selectedPartId === `${cabinet.id}-hood-chimney`}
               onClick={makeClick(`${cabinet.id}-hood-chimney`, 'Hood Chimney Chase', chimneyH, chimneyW, chimneyD)}
@@ -743,10 +882,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
             metalness={0.78}
             edgeColor="#52525b"
             selected={false}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectCabinet(cabinet.id);
-            }}
+            onClick={handleCabinetOnlyClick}
           />
 
           {/* Twin Warm LED Cooktop Task Puck Lights Under Hood */}

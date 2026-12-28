@@ -382,7 +382,7 @@ export const CABINET_CATALOG: CabinetCatalogPreset[] = [
     extraConfig: {
       rangeHoodConfig: {
         style: 'custom_wood_shaker',
-        finish: 'matching_cabinet',
+        finish: 'plaster_warm',
         chimneyToCeiling: true,
         insertCfm: 600,
       },
