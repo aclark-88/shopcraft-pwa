@@ -9,8 +9,8 @@
 
 | Station | Tools to Bring Onsite |
 |---|---|
-| **Sheet Breakdown** | **Festool TS 55 / TS 60** + guide rails + **TSO Parallel Guides** (w/ Narrow Stock Pro & Flip Stops) + **Blue Rail Square** + **Strawbyte 2.2mm Waste Side Jigs (×2)** + **BORA Centipede `CK15S` (4'×8')** + **2× 2" Rigid XPS Foam Boards** |
-| **Precision Crosscut & Narrow Rips** | **Festool `CSC SYS 50`** + **`UG-CSC-SYS` Cart** + **`4× 5.0Ah HP` + `TCL 6 DUO` Energy Set (`578675`)** + **TSO Extended Miter Fence (`61-574`) & Sacrificial Pair** + **TSO 1,000mm Extended Rip Fence** + **Festool MFT/3** + **Benchdog 1150mm MK2 Fence & RH Support Fence** (+ Quad & Rail Dogs, **COMBI MAX 160mm**) |
+| **Sheet Breakdown** | **Festool TS 55 / TS 60** + guide rails + **TSO Parallel Guides** (w/ Narrow Stock Pro & Flip Stops) + **Blue Rail Square** + **Strawbyte 2.2mm Waste Side Jigs (×2)** + **BORA Centipede `CK15S` (4'×8', 30")** + **2× 2" Rigid XPS Foam Boards** *(+ 1.5" spacer/spoilboard to sit dead-flush at `33.5"` w/ MFT)* |
+| **Precision Crosscut & Narrow Rips** | **Festool `CSC SYS 50`** + **`UG-CSC-SYS` Cart** + **`4× 5.0Ah HP` + `TCL 6 DUO` Energy Set (`578675`)** + **TSO Extended Miter Fence (`61-574`) & Sacrificial Pair** + **TSO 1,000mm Extended Rip Fence** + **BORA Centipede `CK6S` (2'×4', 30")** + **TrackTubes Centipede MFT Bundle (Basic: `QuadTrack` + `TrackTop MFT` 96mm/20mm)** + **Benchdog 1150mm MK2 Fence & RH Support Fence** (+ Quad & Rail Dogs, **COMBI MAX 160mm**) |
 | **Dust Control** | **Festool CT 26** + **`CT-VA 20` Cyclone Pre-Separator** + **Bluetooth Hose Remote** *(auto-pairs directly with the 4× 5.0Ah Bluetooth batteries)* |
 | **Joinery & Routing** | **Lamello Zeta P2** (`Tenso P-14` & `Clamex P-14`) + **Festool Domino DF 500** (+ Pro Mount) + **Pocket-Hole Jig** *(1/2" setting + 1" fine-thread pan-head `SML-F1` screws)* + **Festool OF 1400 EQ** (+ `491469` edge guide, extension table, ToolCurve anti-tip) + **DeWalt 20V Trim Router** |
 | **Edge Banding** | **FastCap Quad Trimmer** + **Macro Flush Cut Pliers (`80487`)** + **SpeedRoller Pro (`98038`)** + banding iron + Edge Supply veneer rolls |
@@ -18,7 +18,7 @@
 | **Fastening, Clamping & Leveling** | **DeWalt `DCN681B` 18GA Narrow Crown Stapler** (1-1/4" staples), **18GA Brad Nailer**, **23GA Pin Nailer**, **ATOMIC Multi-Head Drill**, `DCD1007`, `DCF850B` + **FastCap Glu-Bot** + **Freebird Interiors `'The Team Player'` 3D Squares** *(2× Mini + 2× Original Midi)* + **CAV 90° Corner Alignment Jigs (×4, 18mm)** + **WEN `CL436R`** + **Bessey `BES8511` Alignment Clamps** + **Hafele AXILO Leveling System** (`637.76.360` + `637.76.361` + feet/plates) |
 | **Layout & Scribing** | **CAV Adjustable Scribe Jigs (×3, 16–24mm MK2)** + **CAV 10-Offset Scribing Block** + **U-Scribe Jigs** + **Pica `30402`** + **DeWalt Cross-Line Laser + `DW0737` / `DW0881T` Tripods**, **Bosch GLM165-40**, **Franklin ProSensor Stud Finder**, **Festool VECTURO OSC 18**, **KM Tools Pull Saws** & **Metric Brad Point Bits**, **FastCap `PSSR-25` Tapes** |
 
-**Leave in the Garage:** Integrated 10" DeWalt table saw, DeWalt thickness planer, DW618 router table (+ Whiteside `6009` Shaker set), and all sanders/finishing gear. Pre-mill solid hardwood & 5-piece Shaker doors/drawer fronts at home and transport them flat.
+**Leave in the Garage:** Integrated 10" DeWalt table saw, DeWalt thickness planer, DW618 router table (+ Whiteside `6009` Shaker set), **your garage Festool MFT/3 cart** *(replaced onsite by `CK6S` + TrackTubes)*, and all sanders/finishing gear. Pre-mill solid hardwood & 5-piece Shaker doors/drawer fronts at home and transport them flat.
 
 ---
 
@@ -97,14 +97,14 @@ For all **base & tall cabinets** sitting on **Hafele AXILO** legs under stone co
 ### Phase 1 — Jobsite Setup & Master Laser Datum (30 Min)
 1. Mount your **DeWalt cross-line laser** on the `DW0737` tripod and sweep the entire kitchen perimeter + island footprint to mark the **highest floor point** (your 0-datum for exact 36" finished counter height).
 2. Map every wall stud & utility with the **Franklin ProSensor** + **Pica `30402`** and double-check window/stone/plumbing spans with the **Bosch GLM165-40**.
-3. Deploy the **BORA `CK15S` + 2× 2" XPS foam**, **MFT/3 + Benchdog 1150mm MK2**, **`CSC SYS 50` on `UG-CSC-SYS`**, and park the **CT 26 + `CT-VA 20`** in the middle.
+3. Deploy the **BORA `CK15S` (30") + 2× 2" XPS foam**, **BORA `CK6S` (30") + TrackTubes `QuadTrack` & `TrackTop MFT` + Benchdog 1150mm MK2** (matched flush at `33.5"` height), **`CSC SYS 50` on `UG-CSC-SYS`**, and park the **CT 26 + `CT-VA 20`** in the middle.
 
 ### Phase 2 — Sheet Breakdown, Full-Length Edge Banding & MFT Crosscuts
 1. **Caliper & straight-edge prep:** Caliper your actual 3/4" carcass ply thickness (e.g., `18.3mm` vs `18.5mm`) into ShopCraft before cutting, and trim `~6mm` off one long factory edge on each sheet so your **TSO Parallel Guides** hook onto a dead-straight reference edge.
 2. **Wide rips (>11") on the BORA `CK15S`:** Use your **TS 55/60 + TSO Parallel Guides** to batch-rip all identical depths (base sides/bottoms, tall tower sides, island panels) on one fence lock.
 3. **Turn rip offcuts into stretchers on the `CSC SYS 50`:** Feed the leftover full-length rip offcuts directly onto your **`CSC SYS 50` + TSO 1,000mm Extended Rip Fence** to batch-rip 100mm top stretchers, 80mm nailers, flush fillers, and toe-kick fascia skins with near-zero waste.
 4. **Edge band full 96" strips BEFORE crosscutting:** Iron Edge Supply veneer onto the reference front edge of the long ripped strips (sides/bottoms + front stretchers), roll with **FastCap SpeedRoller Pro**, and flush-trim with the **FastCap Quad Trimmer** (or **DeWalt trim router** on thick banding). Immediately mark `↑ FRONT` along the banded edge.
-5. **Precision crosscuts on the MFT/3 (BORA `CK15S` as Outfeed Table):** Park the **BORA `CK15S`** right beside the **MFT/3** (shim heights flush if needed so 96" strips glide flat without tipping). Place the **edge-banded front edge tight against the Benchdog 1150mm MK2 fence** so the TS 55/60 enters the banding cleanly with zero chip-out, batch-cut every identical height/width before moving a flip stop, and label every panel immediately (`Cab ID`, `L/R/B/Back/Str`, `↑ FRONT`, `X` inside).
+5. **Precision crosscuts on the TrackTubes MFT (BORA `CK15S` as Outfeed Table):** Park the **BORA `CK15S`** right beside the **`CK6S` + TrackTubes MFT** (both dead-flush at `33.5"` with a 1.5" spacer/spoilboard under the `CK15S` foam so 96" strips glide flat). Place the **edge-banded front edge tight against the Benchdog 1150mm MK2 fence** so the TS 55/60 enters the banding cleanly with zero chip-out, batch-cut every identical height/width before moving a flip stop, and label every panel immediately (`Cab ID`, `L/R/B/Back/Str`, `↑ FRONT`, `X` inside).
 
 ### Phase 3 — Flat Milling & Hardware Pre-Mount (Before Any Box Assembly!)
 1. **Rout LED & floating-shelf grooves:** Run your **OF 1400 EQ** hooked to the CT 26 + `CT-VA 20` for dead-clean recessed LED channels on the floating white oak shelves and any 1/4" back rabbets.
