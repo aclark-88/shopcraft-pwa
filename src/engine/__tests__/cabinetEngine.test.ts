@@ -286,6 +286,76 @@ describe('Full Cabinet-to-Parts Engine & Specialized Cabinets', () => {
     expect(thinBackResult.parts.some((p) => p.id === 'db1-rear-nailers')).toBe(true);
   });
 
+  it('toggles Sides-on-Bottom (AXILO) vs Bottom-Between-Sides, rear scribe recess, and AXILO legs vs ladder base', () => {
+    const baseCab: Cabinet = {
+      id: 'b-axilo',
+      roomId: 'r1',
+      label: 'B1',
+      name: '30" Drawer Base',
+      type: 'base_drawer_bank',
+      width: 762,
+      height: 868,
+      depth: 610,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      doorConfig: { count: 0 },
+      drawerStack: [
+        { id: 's1', moduleUnits32mm: 5, slotType: 'drawer' },
+        { id: 's2', moduleUnits32mm: 9, slotType: 'drawer' },
+        { id: 's3', moduleUnits32mm: 10, slotType: 'drawer' },
+      ],
+      shelfCount: 0,
+      joineryMethod: 'zeta_p2',
+    };
+
+    // Sides on Bottom + AXILO Legs + 10mm Rear Scribe Recess
+    const axiloRes = buildCabinet(
+      baseCab,
+      makeSpecs({
+        bottomStyle: 'sides_on_bottom',
+        toeKickStyle: 'axilo_legs',
+        backRecessMm: 10,
+      }),
+    );
+    const axiloSides = axiloRes.parts.find((p) => p.id === 'b-axilo-sides');
+    const axiloBottom = axiloRes.parts.find((p) => p.id === 'b-axilo-bottom');
+    const axiloStretchers = axiloRes.parts.find((p) => p.id === 'b-axilo-top-stretchers');
+    expect(axiloSides?.length).toBe(749.5); // 768 - 18.5
+    expect(axiloBottom?.length).toBe(762); // Full width W under sides
+    expect(axiloStretchers?.length).toBe(725); // Captured between sides (W - 2T)
+    expect(axiloRes.interiorDepth).toBe(581.5); // 610 - 18.5 - 10mm recess
+    expect(axiloRes.parts.some((p) => p.id === 'b-axilo-tk-fascia')).toBe(true);
+    expect(axiloRes.parts.some((p) => p.id === 'b-axilo-tk-rails')).toBe(false);
+
+    // Classic Bottom-Between-Sides + Separate Ladder Base
+    const classicRes = buildCabinet(
+      baseCab,
+      makeSpecs({
+        bottomStyle: 'between_sides',
+        toeKickStyle: 'separate_ladder',
+        backRecessMm: 0,
+      }),
+    );
+    expect(classicRes.parts.find((p) => p.id === 'b-axilo-sides')?.length).toBe(768);
+    expect(classicRes.parts.find((p) => p.id === 'b-axilo-bottom')?.length).toBe(725);
+    expect(classicRes.parts.some((p) => p.id === 'b-axilo-tk-rails')).toBe(true);
+    expect(classicRes.parts.some((p) => p.id === 'b-axilo-tk-sleepers')).toBe(true);
+
+    // Wall cabinets always keep bottom captured between full-height sides (even when sides_on_bottom is enabled)
+    const wallCab: Cabinet = {
+      ...baseCab,
+      id: 'w1',
+      label: 'W1',
+      type: 'wall',
+      height: 768,
+      depth: 330,
+      doorConfig: { count: 2, swing: 'pair' },
+      drawerStack: [],
+    };
+    const wallRes = buildCabinet(wallCab, makeSpecs({ bottomStyle: 'sides_on_bottom' }));
+    expect(wallRes.parts.find((p) => p.id === 'w1-sides')?.length).toBe(768);
+    expect(wallRes.parts.find((p) => p.id === 'w1-bottom')?.length).toBe(725);
+  });
+
   it('builds Induction Cooktop Base with false top front (no top drawer box) and lower drawers', () => {
     const inductionCab: Cabinet = {
       id: 'ic1',

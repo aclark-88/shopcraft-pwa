@@ -1206,22 +1206,40 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   const isDiagCorner = geom.shape === 'diagonal_corner';
   const effectiveDeckDepth = isDiagCorner ? cabinet.width : geom.maxDepthMm;
 
-  // Available interior depth depends on back panel construction
+  // Available interior depth depends on back panel construction & optional rear scribe recess
   const backThicknessUsed =
     specs.backStyle === 'full_inset' ? specs.fullBackThickness : specs.thinBackThickness;
+  const backRecessMm = Math.max(0, specs.backRecessMm ?? 0);
   const interiorDepth = roundMm(
     specs.backStyle === 'full_inset'
-      ? Math.min(geom.leftDepthMm, geom.rightDepthMm) - specs.fullBackThickness
-      : Math.min(geom.leftDepthMm, geom.rightDepthMm) - specs.thinBackThickness - T,
+      ? Math.min(geom.leftDepthMm, geom.rightDepthMm) - specs.fullBackThickness - backRecessMm
+      : Math.min(geom.leftDepthMm, geom.rightDepthMm) - specs.thinBackThickness - T - backRecessMm,
   );
 
   // Side panels (2x — split into distinct Left/Right parts when angled/tapered depths differ!)
+  // Wall cabinets & integrated-notched cabinets always capture bottom between sides;
+  // base/tall cabinets support Sides ON TOP of Full-Width Bottom (AXILO direct compression).
   const isIntegratedToeKick = hasToeKick && specs.toeKickStyle === 'integrated_notched';
-  const sideHeight = isIntegratedToeKick ? cabinet.height : boxHeight;
+  const isSidesOnBottom =
+    !isWall &&
+    !isIntegratedToeKick &&
+    (specs.bottomStyle ?? 'sides_on_bottom') === 'sides_on_bottom';
+  const sideHeight = isIntegratedToeKick
+    ? cabinet.height
+    : isSidesOnBottom
+      ? roundMm(boxHeight - T)
+      : boxHeight;
   const sideMillingNotes: string[] = [
-    `Butt-jointed carcass (${joineryLabel}, zero dadoes/rabbets)`,
+    isSidesOnBottom
+      ? `Sides sit ON TOP of full-width bottom (${joineryLabel} — direct compression into AXILO legs)`
+      : `Butt-jointed carcass (${joineryLabel}, bottom captured between sides)`,
     `32mm system holes: Ø${specs.systemHoleDiameter}mm, ${specs.systemHoleSetback}mm front setback`,
   ];
+  if (backRecessMm > 0) {
+    sideMillingNotes.push(
+      `Rear ${backRecessMm}mm scribe lip behind back panel for scribing to wavy walls`,
+    );
+  }
   if (isIntegratedToeKick) {
     sideMillingNotes.push(
       `Integrated toe-kick notch: ${specs.toeKickHeight}mm H × ${specs.toeKickDepth}mm D at front bottom`,
@@ -1333,8 +1351,12 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     );
   }
 
-  // Bottom Deck (1x — butt-jointed between sides; rough blank + track-saw angle rip callout for angled/corner)
-  const deckAngleNotes: string[] = [`Butt-joint between sides (${joineryLabel})`];
+  // Bottom Deck (1x — full width under sides for AXILO compression, or butt-jointed between sides)
+  const deckAngleNotes: string[] = [
+    isSidesOnBottom
+      ? `Full-width bottom panel UNDER both sides (${joineryLabel} — direct load path into AXILO feet)`
+      : `Butt-joint between sides (${joineryLabel})`,
+  ];
   if (isDiagCorner) {
     deckAngleNotes.push(
       `Pentagonal 45° corner blank (${cabinet.width}×${cabinet.width}mm): track-saw 45° clip across front corner leaving ${geom.returnLegDepthMm}mm return legs (${geom.frontFaceWidthMm}mm diagonal front)`,
@@ -1365,7 +1387,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       category: 'carcass',
       materialGroup: 'carcass_ply',
       materialLabel: `3/4" Carcass Ply (${T}mm)`,
-      length: isDiagCorner ? cabinet.width : openingWidth,
+      length: isDiagCorner || isSidesOnBottom ? cabinet.width : openingWidth,
       width: effectiveDeckDepth,
       thickness: T,
       quantity: 1,
@@ -1518,7 +1540,10 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
           thickness: specs.fullBackThickness,
           quantity: 1,
           grainLocked: true,
-          millingNotes: [`Full-thickness inset back held with ${joineryLabel}`],
+          millingNotes: [
+            `Full-thickness inset back held with ${joineryLabel}`,
+            ...(backRecessMm > 0 ? [`Recessed ${backRecessMm}mm from rear edge for wall scribing`] : []),
+          ],
           finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Dog Bowl Niche)'] : [],
         }),
       );
@@ -1545,7 +1570,10 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         grainLocked: true,
         millingNotes: isVentilatedApplianceBack
           ? ['Cut out rear opening behind appliance for power & water ventilation']
-          : ['Captured behind 3/4" rear nailer strips'],
+          : [
+              'Captured behind 3/4" rear nailer strips (saves 3/4" carcass ply)',
+              ...(backRecessMm > 0 ? [`Recessed ${backRecessMm}mm from rear edge for wall scribing`] : []),
+            ],
         finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Dog Bowl Niche)'] : [],
       }),
     );
@@ -1571,8 +1599,32 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     joineryJoints += 4;
   }
 
-  // Toe-Kick Ladder Base (when floor cabinet & separate_ladder)
-  if (hasToeKick && specs.toeKickStyle === 'separate_ladder') {
+  // Toe-Kick Base: Hafele AXILO Legs vs Separate Ladder Base
+  if (hasToeKick && specs.toeKickStyle === 'axilo_legs') {
+    const legCount = cabinet.width >= 900 ? 6 : 4;
+    parts.push(
+      makePart({
+        id: `${cabinet.id}-tk-fascia`,
+        cabinetId: cabinet.id,
+        cabinetLabel: cabinet.label,
+        name: 'Clip-On Toe-Kick Fascia (AXILO)',
+        category: 'toe_kick',
+        materialGroup: 'carcass_ply',
+        materialLabel: `3/4" Carcass Ply (${T}mm)`,
+        length: cabinet.width,
+        width: Math.max(40, roundMm(specs.toeKickHeight - 3)),
+        thickness: T,
+        quantity: 1,
+        grainLocked: false,
+        edgeBanding: { length1: true, length2: false, width1: false, width2: false },
+        millingNotes: [
+          `Hafele AXILO adjustable legs (${legCount}× feet + plates under side gables) — zero ladder rails/sleepers needed`,
+          `Clips onto front AXILO legs at ${specs.toeKickDepth}mm setback (3mm floor clearance)`,
+        ],
+        finishTags: [],
+      }),
+    );
+  } else if (hasToeKick && specs.toeKickStyle === 'separate_ladder') {
     const ladderDepth = roundMm(Math.max(100, cabinet.depth - specs.toeKickDepth));
     const sleeperCount = Math.max(2, Math.ceil(cabinet.width / 450) + 1);
     const sleeperLength = roundMm(Math.max(50, ladderDepth - 2 * T));

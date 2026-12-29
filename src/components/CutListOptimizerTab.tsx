@@ -337,6 +337,117 @@ export function CutListOptimizerTab({
         </div>
       </div>
 
+      {/* Live Carcass Construction & Sheet-Saver Toggle Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-bold tracking-[0.12em] text-zinc-500 uppercase">
+              Back:
+            </span>
+            <div className="inline-flex rounded border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-950">
+              <button
+                type="button"
+                onClick={() => onUpdateSpecs({ backStyle: 'full_inset' })}
+                className={`rounded px-2.5 py-1 text-xs font-semibold transition ${
+                  specs.backStyle === 'full_inset'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                3/4&quot; Full Back
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSpecs({ backStyle: 'captured_nailers' })}
+                className={`rounded px-2.5 py-1 text-xs font-semibold transition ${
+                  specs.backStyle === 'captured_nailers'
+                    ? 'bg-amber-600 text-white dark:bg-amber-500 dark:text-zinc-950'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                1/4&quot; Back + Nailers
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-bold tracking-[0.12em] text-zinc-500 uppercase">
+              Bottom:
+            </span>
+            <div className="inline-flex rounded border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-950">
+              <button
+                type="button"
+                onClick={() => onUpdateSpecs({ bottomStyle: 'sides_on_bottom' })}
+                className={`rounded px-2.5 py-1 text-xs font-semibold transition ${
+                  (specs.bottomStyle ?? 'sides_on_bottom') === 'sides_on_bottom'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                Sides on Bottom (AXILO)
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSpecs({ bottomStyle: 'between_sides' })}
+                className={`rounded px-2.5 py-1 text-xs font-semibold transition ${
+                  specs.bottomStyle === 'between_sides'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                Between Sides
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-bold tracking-[0.12em] text-zinc-500 uppercase">
+              Base:
+            </span>
+            <div className="inline-flex rounded border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-700 dark:bg-zinc-950">
+              <button
+                type="button"
+                onClick={() => onUpdateSpecs({ toeKickStyle: 'axilo_legs' })}
+                className={`rounded px-2.5 py-1 text-xs font-semibold transition ${
+                  specs.toeKickStyle === 'axilo_legs'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                AXILO Legs
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSpecs({ toeKickStyle: 'separate_ladder' })}
+                className={`rounded px-2.5 py-1 text-xs font-semibold transition ${
+                  specs.toeKickStyle === 'separate_ladder'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                Ladder Base
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() =>
+            onUpdateSpecs({ backRecessMm: (specs.backRecessMm ?? 0) > 0 ? 0 : 10 })
+          }
+          className={`rounded border px-2.5 py-1 text-xs font-semibold transition ${
+            (specs.backRecessMm ?? 0) > 0
+              ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              : 'border-zinc-300 bg-zinc-50 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400'
+          }`}
+        >
+          {(specs.backRecessMm ?? 0) > 0
+            ? `✓ ${specs.backRecessMm}mm Rear Scribe Lip`
+            : '+ 10mm Rear Scribe Lip'}
+        </button>
+      </div>
+
       {/* Crisp Architectural Summary Strip */}
       <div className="grid grid-cols-2 divide-x divide-zinc-200 overflow-hidden rounded-md border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 lg:grid-cols-4">
         <div className="p-4">

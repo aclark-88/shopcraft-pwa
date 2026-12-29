@@ -336,6 +336,39 @@ export function ShopSpecsDrawer({
               />
             </div>
 
+            {/* Carcass Bottom Panel Style Toggle (AXILO Compression vs Classic) */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="mb-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                Base &amp; Tall Bottom Construction
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ bottomStyle: 'sides_on_bottom' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    (specs.bottomStyle ?? 'sides_on_bottom') === 'sides_on_bottom'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>Sides on Bottom (AXILO)</div>
+                  <div className="font-normal opacity-80">Full-width bottom under sides · Stretchers captured</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ bottomStyle: 'between_sides' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.bottomStyle === 'between_sides'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>Bottom Between Sides</div>
+                  <div className="font-normal opacity-80">Full-height sides · Classic European butt-joint</div>
+                </button>
+              </div>
+            </div>
+
             {/* Carcass Back Panel Style Toggle */}
             <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
               <div className="mb-2 text-sm font-medium text-slate-800 dark:text-slate-100">
@@ -351,8 +384,8 @@ export function ShopSpecsDrawer({
                       : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
-                  <div>Full-Thickness Inset</div>
-                  <div className="font-normal opacity-80">Screwed/stapled, Domino, or Zeta P2</div>
+                  <div>Full-Thickness Inset (3/4&quot;)</div>
+                  <div className="font-normal opacity-80">Max rigidity · Zero dadoes · Uses more 3/4&quot; ply</div>
                 </button>
                 <button
                   type="button"
@@ -364,7 +397,7 @@ export function ShopSpecsDrawer({
                   }`}
                 >
                   <div>1/4&quot; Captured + Nailers</div>
-                  <div className="font-normal opacity-80">6mm back + 3/4&quot; strips</div>
+                  <div className="font-normal opacity-80">Saves 3–4 sheets of 3/4&quot; ply · Lighter boxes</div>
                 </button>
               </div>
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -400,6 +433,16 @@ export function ShopSpecsDrawer({
                     />
                   </>
                 )}
+                <DimensionInput
+                  label="Rear Scribe Recess"
+                  helper="0mm flush, or 10mm lip for scribing to wavy walls"
+                  valueMm={specs.backRecessMm ?? 0}
+                  unit={specs.unit}
+                  minMm={0}
+                  maxMm={20}
+                  stepMm={1}
+                  onChangeMm={(v) => onUpdateSpecs({ backRecessMm: v })}
+                />
               </div>
             </div>
 
@@ -832,7 +875,19 @@ export function ShopSpecsDrawer({
               <div className="mb-2 text-sm font-medium text-slate-800 dark:text-slate-100">
                 Toe-Kick Base Style
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ toeKickStyle: 'axilo_legs' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.toeKickStyle === 'axilo_legs'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>Hafele AXILO Legs</div>
+                  <div className="font-normal opacity-80">Zero ladder ply · Clip-on fascia</div>
+                </button>
                 <button
                   type="button"
                   onClick={() => onUpdateSpecs({ toeKickStyle: 'separate_ladder' })}
@@ -843,7 +898,7 @@ export function ShopSpecsDrawer({
                   }`}
                 >
                   <div>Separate Ladder Base</div>
-                  <div className="font-normal opacity-80">Easier leveling on lakehouse floor</div>
+                  <div className="font-normal opacity-80">3/4&quot; ply rails &amp; sleepers</div>
                 </button>
                 <button
                   type="button"

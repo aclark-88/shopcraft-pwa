@@ -373,7 +373,9 @@ export function formatJoineryShort(method: JoineryMethod): string {
 
 export type BackPanelStyle = 'full_inset' | 'captured_nailers';
 
-export type ToeKickStyle = 'separate_ladder' | 'integrated_notched';
+export type CarcassBottomStyle = 'sides_on_bottom' | 'between_sides';
+
+export type ToeKickStyle = 'axilo_legs' | 'separate_ladder' | 'integrated_notched';
 
 export type BlumSlideSeries = 'tandem_563h' | 'movento_763';
 
@@ -440,6 +442,10 @@ export interface ShopSpecs {
   carcassThickness: number;
   /** Carcass back construction: full-thickness inset or 1/4" captured + nailers */
   backStyle: BackPanelStyle;
+  /** Carcass bottom construction for floor cabinets: sides sitting ON TOP of full-width bottom (AXILO) vs bottom between sides */
+  bottomStyle: CarcassBottomStyle;
+  /** Rear scribe recess behind cabinet back panel (mm; 0mm flush or 10mm scribe lip) */
+  backRecessMm: number;
   /** Default carcass joinery method for new cabinets (also overridable per cabinet) */
   defaultJoineryMethod: JoineryMethod;
   /** Full-thickness inset back panel thickness (default 18.5mm) */
@@ -615,80 +621,108 @@ export function getBlumSlideSpec(
 export const DEFAULT_SHOP_TOOLS: ShopToolItem[] = [
   {
     id: 'festool-track-saw',
-    name: 'Festool Track Saw (TS 55 / TS 60) + Guide Rails',
+    name: 'Festool Track Saw (TS 55 / TS 60) + Guide Rails + VECTURO OSC 18',
     category: 'saws',
     enabled: true,
-    notes: '2.2mm kerf · Primary sheet breakdown & finish rip/crosscuts',
+    notes: '2.2mm kerf · Primary sheet breakdown, finish rip/crosscuts & jobsite notching/scribing',
   },
   {
     id: 'dewalt-table-saw',
-    name: '10" DeWalt Jobsite Table Saw + TSO Upgraded Rip Fence + JessEm Stock Guides',
+    name: '10" DeWalt Jobsite Table Saw + TSO Upgraded Rip Fence + JessEm Stock Guides + BOW XTENDER',
     category: 'saws',
     enabled: true,
-    notes: 'Repeatable narrow rips, Shaker stiles/rails, drawer box grooves & stretchers',
+    notes: 'Garage repeatable narrow rips, Shaker stiles/rails, drawer box grooves & stretchers',
   },
   {
     id: 'dewalt-miter-saw',
-    name: 'DeWalt DWS779 / DWS780 12" Miter Saw + Rockler Micro-Adjust Flip-Stop Fence',
+    name: 'DeWalt DWS779 / DWS780 12" Miter Saw + Rockler Flip-Stop Fence + Inspire Dust Plate',
     category: 'saws',
     enabled: true,
-    notes: 'Precision crosscutting for Shaker frames, fillers, trim & toe-kick stock',
+    notes: 'Precision crosscutting for Shaker frames, fillers, trim & ceiling fascia',
+  },
+  {
+    id: 'lamello-zeta-p2',
+    name: 'Lamello Zeta P2 + P-System Connector Systainer (Tenso P-14 / Clamex P-14)',
+    category: 'joinery',
+    enabled: true,
+    notes: 'Self-clamping glue joints (Tenso) & flat-pack knockdown (Clamex) frameless carcass joinery',
   },
   {
     id: 'festool-domino',
     name: 'Festool Domino DF 500 Q-Set + Pro Mount (4/5/6/8/10mm Tenons)',
     category: 'joinery',
     enabled: true,
-    notes: 'Butt-jointed carcasses, face-aligned frames & fixed appliance shelves',
+    notes: 'Flush face-aligned end panels, fixed appliance shelves & carcass joinery',
   },
   {
-    id: 'lamello-zeta-p2',
-    name: 'Lamello Zeta P2 + P-System Connector Systainer',
-    category: 'joinery',
+    id: 'festool-of-1400',
+    name: 'Festool OF 1400 EQ Plunge Router + 491469 Edge Guide + Extension Table + ToolCurve Anti-Tip',
+    category: 'routing',
     enabled: true,
-    notes: 'Clamex/Tenso knockdown & glue-assisted frameless carcass joinery',
+    notes: 'Dust-free recessed LED channel dadoes, back rabbets, template routing & LR 32 ready',
+  },
+  {
+    id: 'dewalt-trim-router',
+    name: 'DeWalt 20V Cordless Compact Trim Router',
+    category: 'routing',
+    enabled: true,
+    notes: 'Cordless onsite flush trimming, edge-banding skim cuts, panel scribing & light profiles',
+  },
+  {
+    id: 'dewalt-router-table',
+    name: 'DeWalt DW618 2-1/4 HP Router Table + Whiteside 6009 Shaker Set + JessEm/Amana 1/2" Bits',
+    category: 'routing',
+    enabled: true,
+    notes: '5-piece Shaker cope-and-stick rails/stiles, JessEm metric setting gauge & KM brass bushings',
   },
   {
     id: 'thickness-planer',
-    name: 'Benchtop Thickness Planer (S4S Hardwood Milling)',
+    name: 'DeWalt Benchtop Thickness Planer + iGaging Digital Readout (Garage)',
     category: 'routing',
     enabled: true,
     notes: 'Milling 4/4 rough hardwood to exact calipered 19mm Shaker stile/rail stock',
   },
   {
-    id: 'dewalt-router-table',
-    name: 'DeWalt DW618 2-1/4 HP Router Table + POWERTEC Paddle Switch + JessEm/Amana 1/2" Bits',
+    id: 'edge-banding-kit',
+    name: 'FastCap Edge Banding Suite (Quad Trimmer, Macro Flush Pliers 80487, SpeedRoller Pro + Iron)',
     category: 'routing',
     enabled: true,
-    notes: '5-piece Shaker cope-and-stick rails/stiles, flush-trim & edge profiles',
+    notes: 'Pre-glued wood veneer banding application & flush trimming onsite or in garage',
   },
   {
     id: 'mft3-benchdog-tso',
-    name: 'Festool MFT/3 + TSO Parallel Guides (w/ Narrow Stock Pro) + Benchdog 1150mm MK2 & UJK Parf Fences',
+    name: 'Festool MFT/3 + TSO Parallel Guides (w/ Narrow Stock Pro) + Benchdog 1150mm MK2 & UJK Parf',
     category: 'mft_layout',
     enabled: true,
-    notes: 'Dead-square repeatable panel crosscuts and batch sheet breakdown',
+    notes: 'Dead-square repeatable panel crosscuts, batch rips & COMBI MAX 160mm / Pica 30402 layout',
   },
   {
-    id: 'rockler-blum-jigs',
-    name: 'Rockler Blum Undermount Slide & Drilling Jigs + MAX Hardware Jig + Bessey BES8511 Clamps',
+    id: 'true-position-hardware-jigs',
+    name: 'True Position Tools MAX Hardware & Shelf-Pin Jig + Milescraft 7300 + Kreg/RUITOOL/Rockler Jigs',
     category: 'joinery',
     enabled: true,
-    notes: 'Repeatable Blum rear hook bores, slide alignment & cabinet installation',
+    notes: 'Hand-calibrated 32mm shelf pins, long pulls, 35mm Euro hinges, Blum slide & door mounting jigs',
+  },
+  {
+    id: 'hafele-axilo-clamps',
+    name: 'Hafele AXILO Leveling Foot System (Adjusting + Extension Tools) + Bessey BES8511 & WEN CL436R',
+    category: 'mft_layout',
+    enabled: true,
+    notes: 'Laser-level base cabinets from the front without toe-kick ladders + cabinet alignment clamps',
   },
   {
     id: 'dewalt-festool-drilling',
-    name: 'DeWalt 20V XR/ATOMIC Drills, Impact, 18GA Stapler + KM Tools Metric Brad Point & Forstner Bits',
+    name: 'DeWalt 20V Drills (ATOMIC Multi-Head, DCD1007, DCF850B), 18GA Stapler, 18GA Brad & 23GA Pin Nailers',
     category: 'drilling_sanding',
     enabled: true,
-    notes: '5mm 32mm-system holes, 6mm Blum hook bores, drawer assembly & install',
+    notes: 'KM Tools 15-pc metric negative-rake brad points, Rockler Forstners & Festool 3.5mm Centrotec',
   },
   {
     id: 'festool-sanding-dust',
-    name: 'Festool Sanders (150mm & 80×133mm) + Festool CT & Rockler HEPA Dust Extractors',
+    name: 'Festool CT 26 Dust Extractor + Rockler HEPA Extractor (+ Festool 150mm & RTS 400 Sanders)',
     category: 'dust',
     enabled: true,
-    notes: 'Dust-free finish prep & tool-activated extraction across saws/routers',
+    notes: 'Tool-activated HEPA dust extraction across track saw, OF 1400, Zeta P2, Domino & miter saw',
   },
 ];
 
@@ -712,6 +746,8 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   // Materials (calipered actuals)
   carcassThickness: 18.5,
   backStyle: 'full_inset',
+  bottomStyle: 'sides_on_bottom',
+  backRecessMm: 0,
   defaultJoineryMethod: 'screw_staple',
   fullBackThickness: 18.5,
   thinBackThickness: 6,
@@ -738,7 +774,7 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   topStretcherWidth: 100,
   toeKickHeight: 100,
   toeKickDepth: 75,
-  toeKickStyle: 'separate_ladder',
+  toeKickStyle: 'axilo_legs',
   backsplashAllowance: 20,
 
   // Faux-Inset Illusion System (flush vertical fillers & end panels — zero fake floating door face frames!)

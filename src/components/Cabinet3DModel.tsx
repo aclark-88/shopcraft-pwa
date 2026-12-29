@@ -1502,6 +1502,15 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
   const openingW = build.openingWidth;
   const backT =
     specs.backStyle === 'full_inset' ? specs.fullBackThickness : specs.thinBackThickness;
+  const backRecess = Math.max(0, specs.backRecessMm ?? 0);
+  const isIntegratedToeKick = !isWall && specs.toeKickStyle === 'integrated_notched';
+  const isSidesOnBottom =
+    !isWall &&
+    !isIntegratedToeKick &&
+    (specs.bottomStyle ?? 'sides_on_bottom') === 'sides_on_bottom';
+  const sideRenderH = isSidesOnBottom ? boxH - T : boxH;
+  const sideRenderCenterY = isSidesOnBottom ? boxBottomY + T + sideRenderH / 2 : boxCenterY;
+  const bottomRenderW = isSidesOnBottom ? W : openingW;
   const usesFullTop =
     isWall ||
     cabinet.type === 'tall' ||
@@ -2339,31 +2348,31 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
       {/* Left Carcass Side */}
       <BoxPart
         id={`${cabinet.id}-sides`}
-        pos={[-W / 2 + T / 2 - ex, boxCenterY, 0]}
-        size={[T, boxH, D]}
+        pos={[-W / 2 + T / 2 - ex, sideRenderCenterY, 0]}
+        size={[T, sideRenderH, D]}
         color={plyColor}
         selected={selectedPartId === `${cabinet.id}-sides`}
-        onClick={makeClick(`${cabinet.id}-sides`, 'Carcass Left Side', boxH, D, T)}
+        onClick={makeClick(`${cabinet.id}-sides`, 'Carcass Left Side', sideRenderH, D, T)}
       />
 
       {/* Right Carcass Side */}
       <BoxPart
         id={`${cabinet.id}-sides-r`}
-        pos={[W / 2 - T / 2 + ex, boxCenterY, 0]}
-        size={[T, boxH, D]}
+        pos={[W / 2 - T / 2 + ex, sideRenderCenterY, 0]}
+        size={[T, sideRenderH, D]}
         color={plyColor}
         selected={selectedPartId === `${cabinet.id}-sides`}
-        onClick={makeClick(`${cabinet.id}-sides`, 'Carcass Right Side', boxH, D, T)}
+        onClick={makeClick(`${cabinet.id}-sides`, 'Carcass Right Side', sideRenderH, D, T)}
       />
 
-      {/* Bottom Deck (Butt-jointed between sides) */}
+      {/* Bottom Deck (Full width under sides for AXILO compression, or between sides) */}
       <BoxPart
         id={`${cabinet.id}-bottom`}
         pos={[0, boxBottomY + T / 2, 0]}
-        size={[openingW, T, D]}
+        size={[bottomRenderW, T, D]}
         color={cabinet.type === 'island_feeding_niche' ? nicheLinerColor : plyColor}
         selected={selectedPartId === `${cabinet.id}-bottom`}
-        onClick={makeClick(`${cabinet.id}-bottom`, 'Carcass Bottom Deck', openingW, D, T)}
+        onClick={makeClick(`${cabinet.id}-bottom`, 'Carcass Bottom Deck', bottomRenderW, D, T)}
       />
 
       {/* Top Deck OR Front/Rear Top Stretchers */}
@@ -2401,7 +2410,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
             pos={[
               0,
               boxBottomY + boxH - T / 2 + ex * 0.4,
-              -D / 2 + backT + specs.topStretcherWidth / 2,
+              -D / 2 + backRecess + backT + specs.topStretcherWidth / 2,
             ]}
             size={[openingW, T, specs.topStretcherWidth]}
             color={plyColor}
@@ -2468,7 +2477,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
       ) : (
         <BoxPart
           id={specs.backStyle === 'full_inset' ? `${cabinet.id}-back-full` : `${cabinet.id}-back-thin`}
-          pos={[0, boxCenterY, -D / 2 + backT / 2 - ex]}
+          pos={[0, boxCenterY, -D / 2 + backRecess + backT / 2 - ex]}
           size={[openingW, build.interiorHeight, backT]}
           color={cabinet.type === 'island_feeding_niche' ? nicheLinerColor : backColor}
           selected={
