@@ -379,7 +379,7 @@ export type ToeKickStyle = 'axilo_legs' | 'separate_ladder' | 'integrated_notche
 
 export type DrawerJoineryMethod = 'pocket_hole' | 'rabbet_staple' | 'butt_staple';
 
-export type BlumSlideSeries = 'tandem_563h' | 'movento_763';
+export type BlumSlideSeries = 'tandem_563h' | 'tandem_563f' | 'movento_763';
 
 export type StandardSheetSize = '4x8' | '5x5';
 
@@ -584,9 +584,15 @@ export interface ShopSpecs {
 export interface BlumSlideSpecValues {
   series: BlumSlideSeries;
   label: string;
+  /** Official Blum Inside Drawer Width (IDW) deduction from cabinet opening: 42mm (563H/763) or 49mm (563F) */
   insideWidthDeduction: number;
+  /** Official Blum maximum drawer side thickness: 16mm (5/8") for 563H/763, 19mm (3/4") for 563F */
+  maxSideThicknessMm: number;
+  /** Official Blum minimum inside drawer width for locking devices (170mm / 6-11/16") */
+  minInsideWidthMm: number;
   bottomRecess: number;
   verticalClearance: number;
+  /** Measured from OUTSIDE of drawer box per Blum spec (e.g. 35mm total = 12.7mm side + 22.3mm min into captured back) */
   rearNotchWidth: number;
   rearNotchHeight: number;
   rearHookBore: {
@@ -602,6 +608,7 @@ export function getBlumSlideSpec(
   specs: Pick<ShopSpecs, 'blumSlideSeries' | 'tipOnBlumotion'>,
 ): BlumSlideSpecValues {
   const isMovento = specs.blumSlideSeries === 'movento_763';
+  const is563F = specs.blumSlideSeries === 'tandem_563f';
   const rearNotchWidth = isMovento ? (specs.tipOnBlumotion ? 125 : 50) : 35;
 
   return {
@@ -610,8 +617,12 @@ export function getBlumSlideSpec(
       ? specs.tipOnBlumotion
         ? 'Blum Movento 763/769 + TIP-ON BLUMOTION'
         : 'Blum Movento 763/769'
-      : 'Blum Tandem 563H',
-    insideWidthDeduction: 42,
+      : is563F
+        ? 'Blum Tandem 563F (5/8"–3/4" Sides)'
+        : 'Blum Tandem 563H (1/2"–5/8" Sides)',
+    insideWidthDeduction: is563F ? 49 : 42,
+    maxSideThicknessMm: is563F ? 19 : 16,
+    minInsideWidthMm: 170,
     bottomRecess: 13,
     verticalClearance: isMovento ? 23 : 21,
     rearNotchWidth,

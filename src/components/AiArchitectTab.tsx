@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { db } from '../db/database';
 import type { Cabinet, Room } from '../types/cabinet';
-import type { ShopSpecs } from '../types/specs';
+import { getBlumSlideSpec, type ShopSpecs } from '../types/specs';
 import {
   askCabinetArchitect,
   editPhotorealisticRender,
@@ -503,7 +503,7 @@ export function AiArchitectTab({
             <div className="text-zinc-600 dark:text-zinc-300">
               Auto-synced context: <strong>{room?.name}</strong> ({cabinets.length} cabinets) ·{' '}
               <strong>{specs.carcassThickness}mm</strong> ply ·{' '}
-              <strong>{specs.blumSlideSeries === 'tandem_563h' ? 'Blum Tandem 563H' : 'Blum Movento'}</strong> ·{' '}
+              <strong>{getBlumSlideSpec(specs).label}</strong> ·{' '}
               <strong>{specs.shopTools.filter((t) => t.enabled).length} shop tools</strong> (No CNC)
             </div>
             {attachedSketchPng && (

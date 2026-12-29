@@ -448,6 +448,8 @@ export interface BlumDrawerCalculation {
   openingWidth: number;
   openingHeight: number;
   insideWidth: number;
+  /** Official Blum Inside Drawer Width deduction applied (42mm for 563H/763; 49mm for 563F) */
+  insideWidthDeduction: number;
   outsideWidth: number;
   maxBoxHeight: number;
   boxDepth: number;
@@ -526,7 +528,8 @@ export interface ValidationIssue {
     | 'CABINET_COLLISION'
     | 'WINDOW_COLLISION'
     | 'LED_GROOVE_TOO_DEEP'
-    | 'NARROW_DRAWER_BOX';
+    | 'NARROW_DRAWER_BOX'
+    | 'DRAWER_SIDE_THICKNESS_EXCEEDED';
   cabinetId?: string;
   cabinetLabel?: string;
   message: string;

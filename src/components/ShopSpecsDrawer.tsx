@@ -793,7 +793,7 @@ export function ShopSpecsDrawer({
               3. Blum Undermount Slide Engine
             </h3>
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <button
                   type="button"
                   onClick={() =>
@@ -802,26 +802,43 @@ export function ShopSpecsDrawer({
                       tipOnBlumotion: false,
                     })
                   }
-                  className={`min-h-12 rounded-xl border px-3 py-2.5 text-left transition ${
+                  className={`min-h-12 rounded-xl border px-3 py-2 text-left transition ${
                     specs.blumSlideSeries === 'tandem_563h'
                       ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
                       : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
-                  <div className="text-sm font-bold">Blum Tandem 563H</div>
-                  <div className="text-xs opacity-80">−21mm height · 35mm notch</div>
+                  <div className="text-xs font-bold">Blum Tandem 563H</div>
+                  <div className="text-[11px] opacity-80">1/2"–5/8" · Open −42mm</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSpecs({
+                      blumSlideSeries: 'tandem_563f',
+                      tipOnBlumotion: false,
+                    })
+                  }
+                  className={`min-h-12 rounded-xl border px-3 py-2 text-left transition ${
+                    specs.blumSlideSeries === 'tandem_563f'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-bold">Blum Tandem 563F</div>
+                  <div className="text-[11px] opacity-80">5/8"–3/4" · Open −49mm</div>
                 </button>
                 <button
                   type="button"
                   onClick={() => onUpdateSpecs({ blumSlideSeries: 'movento_763' })}
-                  className={`min-h-12 rounded-xl border px-3 py-2.5 text-left transition ${
+                  className={`min-h-12 rounded-xl border px-3 py-2 text-left transition ${
                     specs.blumSlideSeries === 'movento_763'
                       ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
                       : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
-                  <div className="text-sm font-bold">Blum Movento 763/769</div>
-                  <div className="text-xs opacity-80">−23mm height · 50mm notch</div>
+                  <div className="text-xs font-bold">Blum Movento 763</div>
+                  <div className="text-[11px] opacity-80">1/2"–5/8" · Open −42mm</div>
                 </button>
               </div>
 
@@ -844,27 +861,38 @@ export function ShopSpecsDrawer({
                 </label>
               )}
 
-              {/* Live Blum Constants Card */}
-              <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-3 font-mono text-xs text-slate-700 dark:bg-slate-900/90 dark:text-slate-300">
-                <div>
-                  <span className="text-slate-500">Inside Width:</span> Opening − 42mm
+              {specs.drawerBoxThickness > blum.maxSideThicknessMm && (
+                <div className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+                  ⚠ Drawer side thickness ({specs.drawerBoxThickness}mm) exceeds {blum.label} max ({blum.maxSideThicknessMm}mm). Switch to 1/2"–5/8" stock or select Blum Tandem 563F (−49mm).
+                </div>
+              )}
+
+              {/* Live Official Blum Spec Constants Card */}
+              <div className="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-slate-100 p-3 font-mono text-[11px] text-slate-700 dark:bg-slate-900/90 dark:text-slate-300 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <span className="text-slate-500">Sub-Front &amp; Back Cut (= Inside W):</span>{' '}
+                  <strong className="text-slate-950 dark:text-white">
+                    Opening − {blum.insideWidthDeduction}mm
+                  </strong>{' '}
+                  ({blum.insideWidthDeduction === 42 ? '1-21/32"' : '1-15/16"'})
+                </div>
+                <div className="sm:col-span-2">
+                  <span className="text-slate-500">Outside Box W (@ {specs.drawerBoxThickness}mm sides):</span>{' '}
+                  <strong className="text-slate-950 dark:text-white">
+                    Opening − {Math.round((blum.insideWidthDeduction - 2 * specs.drawerBoxThickness) * 10) / 10}mm
+                  </strong>{' '}
+                  ({Math.round(((blum.insideWidthDeduction - 2 * specs.drawerBoxThickness) / 2) * 10) / 10}mm gap/side)
                 </div>
                 <div>
-                  <span className="text-slate-500">Bottom Recess:</span> {blum.bottomRecess}mm
+                  <span className="text-slate-500">Max Side / Min IDW:</span> ≤{blum.maxSideThicknessMm}mm / {blum.minInsideWidthMm}mm
                 </div>
                 <div>
-                  <span className="text-slate-500">Max Box H:</span> Opening −{' '}
-                  {blum.verticalClearance}mm
+                  <span className="text-slate-500">Bottom Recess / Max H:</span> {blum.bottomRecess}mm / −{blum.verticalClearance}mm
                 </div>
-                <div>
-                  <span className="text-slate-500">Rear Notch:</span> {blum.rearNotchWidth} ×{' '}
-                  {blum.rearNotchHeight}mm
-                </div>
-                <div className="col-span-2">
-                  <span className="text-slate-500">Rear Hook Bore:</span> Ø
-                  {blum.rearHookBore.diameter}mm × {blum.rearHookBore.depth}mm D,{' '}
-                  {blum.rearHookBore.heightFromBottomUnderside}mm up from underside of bottom,{' '}
-                  {blum.rearHookBore.insetFromInsideSide}mm in from inside of side
+                <div className="sm:col-span-2">
+                  <span className="text-slate-500">Rear Notch:</span> {blum.rearNotchWidth}×{blum.rearNotchHeight}mm from outside (cut{' '}
+                  {Math.ceil(Math.max(0, blum.rearNotchWidth - specs.drawerBoxThickness) + 2)}×{blum.rearNotchHeight}mm on captured back) ·{' '}
+                  <span className="text-slate-500">Hook Bore:</span> Ø{blum.rearHookBore.diameter}×{blum.rearHookBore.depth}mm ({blum.rearHookBore.heightFromBottomUnderside}mm up / {blum.rearHookBore.insetFromInsideSide}mm in)
                 </div>
               </div>
             </div>

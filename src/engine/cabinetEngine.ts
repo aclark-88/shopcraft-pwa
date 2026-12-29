@@ -8,7 +8,7 @@ import type {
   ShakerFrontCalculation,
   ValidationIssue,
 } from '../types/cabinet';
-import type { CrownMoldingStyle, ShopSpecs, StandardBlumSlideLength } from '../types/specs';
+import { getBlumSlideSpec, type CrownMoldingStyle, type ShopSpecs, type StandardBlumSlideLength } from '../types/specs';
 import { roundMm } from '../utils/units';
 import {
   calculate32mmFrontHeight,
@@ -210,14 +210,21 @@ function appendBlumDrawerBoxParts(
     }),
   );
 
-  const drawerJoineryNote =
-    (specs.drawerJoineryMethod ?? 'pocket_hole') === 'pocket_hole'
-      ? 'Outward pocket holes on captured sub-front & back (≥32mm up, 1" fine pan-head SML-F1, spotless outer sides)'
-      : specs.drawerJoineryMethod === 'rabbet_staple'
-        ? '6mm×12.7mm inside-end rabbets on sub-front & back + ±15° angled 18ga staples from front/rear'
-        : 'Butt joints + 1-1/4" 18ga narrow crown staples';
+  const joineryMethod = specs.drawerJoineryMethod ?? 'pocket_hole';
+  const rabbetDepth = joineryMethod === 'rabbet_staple' ? 6 : 0;
+  const subFrontAndBackCutLength = roundMm(drawer.insideWidth + 2 * rabbetDepth);
+  const capturedBackNotchMin = roundMm(Math.max(0, drawer.rearNotchWidth - specs.drawerBoxThickness));
+  const capturedBackNotchCut = Math.ceil(capturedBackNotchMin + 2);
+  const outerClearancePerSide = roundMm((drawer.openingWidth - drawer.outsideWidth) / 2);
 
-  // Drawer Front (1x — fits between sides, width = insideWidth)
+  const drawerJoineryNote =
+    joineryMethod === 'pocket_hole'
+      ? 'Captured between sides: Outward pocket holes on sub-front & back (≥32mm up, 1" fine pan-head SML-F1, spotless outer sides)'
+      : joineryMethod === 'rabbet_staple'
+        ? `6mm×${specs.drawerBoxThickness}mm inside-end rabbets on sub-front & back (cut length = Inside W + 12mm so assembled Inside W stays exact ${drawer.insideWidth}mm)`
+        : 'Captured between sides: Butt joints + 1-1/4" 18ga narrow crown staples';
+
+  // Drawer Sub-Front (1x — captured between sides; exact cut width = Opening - 42mm for 563H/763 or -49mm for 563F!)
   parts.push(
     makePart({
       id: `${cabinet.id}-${drawer.slotId}-box-front`,
@@ -227,14 +234,14 @@ function appendBlumDrawerBoxParts(
       category: 'drawer_box',
       materialGroup: 'drawer_box_maple',
       materialLabel: `1/2" Maple Drawer Stock (${specs.drawerBoxThickness}mm)`,
-      length: drawer.insideWidth,
+      length: subFrontAndBackCutLength,
       width: drawer.maxBoxHeight,
       thickness: specs.drawerBoxThickness,
       quantity: 1,
       grainLocked: true,
       millingNotes: [
-        `Inside drawer width: ${drawer.insideWidth}mm (Opening − 42mm)`,
-        `Outside drawer width: ${drawer.outsideWidth}mm`,
+        `Inside drawer width (Blum spec): ${drawer.insideWidth}mm (Opening ${drawer.openingWidth}mm − ${drawer.insideWidthDeduction}mm)`,
+        `Outside drawer box width: ${drawer.outsideWidth}mm (${outerClearancePerSide}mm gap/side + ${specs.drawerBoxThickness}mm side = ${roundMm(drawer.insideWidthDeduction / 2)}mm/side)`,
         `Bottom groove: ${drawer.bottomRecess}mm recess`,
         drawerJoineryNote,
       ],
@@ -242,7 +249,7 @@ function appendBlumDrawerBoxParts(
     }),
   );
 
-  // Drawer Back (1x — fits between sides, notched & bored for Blum undermount hooks)
+  // Drawer Back (1x — captured between sides, notched & bored for Blum undermount hooks)
   parts.push(
     makePart({
       id: `${cabinet.id}-${drawer.slotId}-box-back`,
@@ -252,13 +259,14 @@ function appendBlumDrawerBoxParts(
       category: 'drawer_box',
       materialGroup: 'drawer_box_maple',
       materialLabel: `1/2" Maple Drawer Stock (${specs.drawerBoxThickness}mm)`,
-      length: drawer.insideWidth,
+      length: subFrontAndBackCutLength,
       width: drawer.maxBoxHeight,
       thickness: specs.drawerBoxThickness,
       quantity: 1,
       grainLocked: true,
       millingNotes: [
-        `Rear Notch (each side): ${drawer.rearNotchWidth}mm W × ${drawer.rearNotchHeight}mm H`,
+        `Inside drawer width (Blum spec): ${drawer.insideWidth}mm (Opening ${drawer.openingWidth}mm − ${drawer.insideWidthDeduction}mm)`,
+        `Rear Notch (each side): ${drawer.rearNotchWidth}mm from box outside × ${drawer.rearNotchHeight}mm H (cut ${capturedBackNotchCut}×${drawer.rearNotchHeight}mm on captured back beyond ${specs.drawerBoxThickness}mm side)`,
         `Rear Hook Bore (each side): Ø${bore.diameter}mm × ${bore.depth}mm deep, ${bore.heightFromBottomUnderside}mm up from underside of bottom, ${bore.insetFromInsideSide}mm in from inside of side`,
       ],
       finishTags: ['Clear Topcoat'],
@@ -2006,15 +2014,28 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         });
       }
 
-      if (drawerCalc.insideWidth < 100) {
+      const blumSpec = getBlumSlideSpec(specs);
+      if (drawerCalc.insideWidth < blumSpec.minInsideWidthMm) {
         issues.push({
           id: `${cabinet.id}-${slot.id}-narrow-box`,
           severity: 'warning',
           code: 'NARROW_DRAWER_BOX',
           cabinetId: cabinet.id,
           cabinetLabel: cabinet.label,
-          message: `${slotLabel}: inside drawer width is very narrow (${drawerCalc.insideWidth}mm).`,
-          suggestion: 'Verify minimum locking device width for Blum undermount slides.',
+          message: `${slotLabel}: inside drawer width (${drawerCalc.insideWidth}mm) is below Blum's official ${blumSpec.minInsideWidthMm}mm (6-11/16") minimum for locking devices.`,
+          suggestion: 'Widen cabinet or verify narrow-drawer Blum locking device compatibility.',
+        });
+      }
+      if (specs.drawerBoxThickness > blumSpec.maxSideThicknessMm) {
+        issues.push({
+          id: `${cabinet.id}-${slot.id}-thick-side`,
+          severity: 'error',
+          code: 'DRAWER_SIDE_THICKNESS_EXCEEDED',
+          cabinetId: cabinet.id,
+          cabinetLabel: cabinet.label,
+          message: `${slotLabel}: ${specs.drawerBoxThickness}mm drawer side exceeds ${blumSpec.label} maximum (${blumSpec.maxSideThicknessMm}mm).`,
+          suggestion:
+            'Use 1/2"–5/8" (≤16mm) drawer stock for Blum 563H/763 (−42mm), or switch Master Settings to Blum Tandem 563F (−49mm) for 3/4" sides.',
         });
       }
     }

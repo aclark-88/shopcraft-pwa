@@ -552,4 +552,56 @@ describe('Full Cabinet-to-Parts Engine & Specialized Cabinets', () => {
     const forcedBuild = buildCabinet(yesCrownPantry, roomNoCrown);
     expect(forcedBuild.parts.some((p) => p.id.endsWith('-crown-riser'))).toBe(true);
   });
+
+  it('enforces official Blum 563H (-42mm) and 563F (-49mm) sub-front/back widths and max side thickness guardrails', () => {
+    const db4: Cabinet = {
+      id: 'db4-blum',
+      roomId: 'r1',
+      label: 'DB4',
+      name: '36" 2-Deep Pot Drawer Bank',
+      type: 'base_drawer_bank',
+      width: 914,
+      height: 868,
+      depth: 610,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      doorConfig: { count: 0 },
+      drawerStack: [
+        { id: 'd1', moduleUnits32mm: 12, slotType: 'drawer', label: 'Upper Pot Drawer' },
+        { id: 'd2', moduleUnits32mm: 12, slotType: 'drawer', label: 'Bottom Pot Drawer' },
+      ],
+      shelfCount: 0,
+      joineryMethod: 'screw_staple',
+    };
+
+    // 1. Blum Tandem 563H + 1/2" (12.7mm) sides: Opening 877mm -> Sub-Front & Back = 835mm (-42mm), Outside = 860.4mm
+    const res563H = buildCabinet(
+      db4,
+      makeSpecs({ blumSlideSeries: 'tandem_563h', drawerBoxThickness: 12.7, drawerJoineryMethod: 'pocket_hole' }),
+    );
+    expect(res563H.openingWidth).toBe(877);
+    expect(res563H.drawers[0].insideWidth).toBe(835);
+    expect(res563H.drawers[0].insideWidthDeduction).toBe(42);
+    expect(res563H.drawers[0].outsideWidth).toBe(860.4);
+    expect(res563H.parts.find((p) => p.id === 'db4-blum-d1-box-front')?.length).toBe(835);
+    expect(res563H.parts.find((p) => p.id === 'db4-blum-d1-box-back')?.length).toBe(835);
+    expect(res563H.issues.some((i) => i.code === 'DRAWER_SIDE_THICKNESS_EXCEEDED')).toBe(false);
+
+    // 2. Guardrail: 19mm (3/4") sides on 563H (max 16mm) triggers DRAWER_SIDE_THICKNESS_EXCEEDED error
+    const resTooThick = buildCabinet(
+      db4,
+      makeSpecs({ blumSlideSeries: 'tandem_563h', drawerBoxThickness: 19 }),
+    );
+    expect(resTooThick.issues.some((i) => i.code === 'DRAWER_SIDE_THICKNESS_EXCEEDED')).toBe(true);
+
+    // 3. Blum Tandem 563F + 3/4" (19mm) sides: Opening 877mm -> Sub-Front & Back = 828mm (-49mm), Outside = 866mm (-11mm)
+    const res563F = buildCabinet(
+      db4,
+      makeSpecs({ blumSlideSeries: 'tandem_563f', drawerBoxThickness: 19, drawerJoineryMethod: 'pocket_hole' }),
+    );
+    expect(res563F.drawers[0].insideWidth).toBe(828);
+    expect(res563F.drawers[0].insideWidthDeduction).toBe(49);
+    expect(res563F.drawers[0].outsideWidth).toBe(866);
+    expect(res563F.parts.find((p) => p.id === 'db4-blum-d1-box-front')?.length).toBe(828);
+    expect(res563F.issues.some((i) => i.code === 'DRAWER_SIDE_THICKNESS_EXCEEDED')).toBe(false);
+  });
 });

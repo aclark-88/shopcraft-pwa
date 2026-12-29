@@ -575,7 +575,7 @@ export function Elevations2DView({ build, specs }: Elevations2DViewProps) {
               <strong>32mm Holes:</strong> Ø{specs.systemHoleDiameter}mm @ {specs.systemHoleSetback}mm setback, 32mm OC
             </div>
             <div>
-              <strong>Blum Series:</strong> {blum.label} · Rear Notch {blum.rearNotchWidth}×{blum.rearNotchHeight}mm
+              <strong>Blum Series:</strong> {blum.label} · Sub-Front/Back = Opening − {blum.insideWidthDeduction}mm · Notch {blum.rearNotchWidth}×{blum.rearNotchHeight}mm
             </div>
           </div>
         </div>

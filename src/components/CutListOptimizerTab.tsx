@@ -19,10 +19,11 @@ import type {
   MaterialGroup,
   Room,
 } from '../types/cabinet';
-import type {
-  MaterialPricing,
-  ShopSpecs,
-  StandardSheetSize,
+import {
+  getBlumSlideSpec,
+  type MaterialPricing,
+  type ShopSpecs,
+  type StandardSheetSize,
 } from '../types/specs';
 import { buildCabinet } from '../engine/cabinetEngine';
 import { validateRoomBuild } from '../engine/validator';
@@ -985,8 +986,10 @@ export function CutListOptimizerTab({
                     <tr className="bg-[#18181b] text-[10px] font-bold tracking-[0.12em] text-white uppercase">
                       <th className="px-4 py-2.5">Cab / Drawer</th>
                       <th className="px-3 py-2.5">32mm Front H</th>
-                      <th className="px-3 py-2.5">Inside W (−42)</th>
-                      <th className="px-3 py-2.5">Outside W</th>
+                      <th className="px-3 py-2.5">
+                        Sub-Front &amp; Back W (Open −{getBlumSlideSpec(specs).insideWidthDeduction}mm)
+                      </th>
+                      <th className="px-3 py-2.5">Outside Box W</th>
                       <th className="px-3 py-2.5">Max Box H</th>
                       <th className="px-3 py-2.5">Slide / Depth</th>
                       <th className="px-3 py-2.5">Rear Notch &amp; Hook Bore</th>
@@ -1001,13 +1004,13 @@ export function CutListOptimizerTab({
                           </td>
                           <td className="px-3 py-2.5">{formatDimension(d.frontHeight, specs.unit, 0)}</td>
                           <td className="px-3 py-2.5 font-bold text-zinc-950 dark:text-white">
-                            {formatDimension(d.insideWidth, specs.unit, 0)}
+                            {formatDimension(d.insideWidth, specs.unit, 1)}
                           </td>
-                          <td className="px-3 py-2.5">{formatDimension(d.outsideWidth, specs.unit, 0)}</td>
-                          <td className="px-3 py-2.5">{formatDimension(d.maxBoxHeight, specs.unit, 0)}</td>
+                          <td className="px-3 py-2.5">{formatDimension(d.outsideWidth, specs.unit, 1)}</td>
+                          <td className="px-3 py-2.5">{formatDimension(d.maxBoxHeight, specs.unit, 1)}</td>
                           <td className="px-3 py-2.5">{formatDimension(d.slideLength, specs.unit, 0)}</td>
                           <td className="px-3 py-2.5 text-[11px] text-zinc-500">
-                            {d.rearNotchWidth}×{d.rearNotchHeight}mm · Ø6×10mm @ 11mm up / 7mm in
+                            {d.rearNotchWidth}×{d.rearNotchHeight}mm (cut {Math.ceil(Math.max(0, d.rearNotchWidth - specs.drawerBoxThickness) + 2)}mm on back) · Ø6×10mm
                           </td>
                         </tr>
                       )),

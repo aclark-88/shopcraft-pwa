@@ -103,13 +103,16 @@ export interface BlumDrawerInput {
 }
 
 /**
- * Deterministic Blum Undermount Slide drawer box math (Tandem 563H vs Movento 763/769).
- * - Inside Drawer Width (both): Cabinet Opening Width - 42mm
- * - Outside Drawer Width (both): Inside Width + (2 * Actual Drawer Side Thickness)
- * - Bottom Recess (both): 13mm
- * - Max Drawer Box Height: Opening Height - 21mm (Tandem) vs Opening Height - 23mm (Movento)
- * - Rear Notch: 35x13mm (Tandem) vs 50x13mm (Movento) vs 125x13mm (Movento + TIP-ON BLUMOTION)
- * - Rear Hook Bore: Ø6mm x 10mm deep, 11mm up from underside of bottom, 7mm in from inside of side
+ * Deterministic Blum Undermount Slide drawer box math (official Blum spec sheet):
+ * - Tandem 563H & Movento 763 (max 16mm / 5/8" sides): Inside Drawer Width = Cabinet Opening − 42mm (1-21/32")
+ * - Tandem 563F (max 19mm / 3/4" sides): Inside Drawer Width = Cabinet Opening − 49mm (1-15/16")
+ * - Captured Sub-Front & Back Cut Width = Inside Drawer Width (where the decorative drawer front screws on!)
+ * - Outside Drawer Width = Inside Width + (2 × Actual Drawer Side Thickness)
+ *   (e.g., 12.7mm / 1/2" sides on 563H → Opening − 16.6mm = 8.3mm runner gap/side + 12.7mm side = 21mm/side)
+ * - Bottom Recess: 13mm (1/2")
+ * - Max Drawer Box Height: Opening Height − 21mm (Tandem) vs Opening Height − 23mm (Movento)
+ * - Rear Notch (from box outside): 35×13mm (Tandem) vs 50×13mm (Movento) vs 125×13mm (Movento + TIP-ON)
+ * - Rear Hook Bore: Ø6mm × 10mm deep, 11mm up from underside of bottom, 7mm in from inside of side
  */
 export function calculateBlumDrawerBox(input: BlumDrawerInput): BlumDrawerCalculation {
   const {
@@ -159,6 +162,7 @@ export function calculateBlumDrawerBox(input: BlumDrawerInput): BlumDrawerCalcul
     openingWidth: roundMm(openingWidth),
     openingHeight: roundMm(openingHeight),
     insideWidth,
+    insideWidthDeduction: slideSpec.insideWidthDeduction,
     outsideWidth,
     maxBoxHeight,
     boxDepth,

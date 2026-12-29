@@ -1,5 +1,5 @@
 import type { CabinetBuildResult, CutPart, MaterialGroup } from '../types/cabinet';
-import type { ShopSpecs, StandardBlumSlideLength, StandardSheetSize } from '../types/specs';
+import { getBlumSlideSpec, type ShopSpecs, type StandardBlumSlideLength, type StandardSheetSize } from '../types/specs';
 import { MM_PER_INCH, roundMm } from '../utils/units';
 import {
   optimizeAllSheetGoods,
@@ -307,13 +307,9 @@ export function calculateProjectMaterials(
     2,
   );
 
+  const blumSpec = getBlumSlideSpec(specs);
   const hardware: HardwareBomSummary = {
-    blumSlideSeriesLabel:
-      specs.blumSlideSeries === 'tandem_563h'
-        ? 'Blum Tandem 563H'
-        : specs.tipOnBlumotion
-          ? 'Blum Movento 763/769 + TIP-ON BLUMOTION'
-          : 'Blum Movento 763/769',
+    blumSlideSeriesLabel: blumSpec.label,
     slidesByLength,
     totalSlidePairs,
     slidesCostUsd,
