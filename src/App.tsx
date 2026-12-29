@@ -18,6 +18,7 @@ import {
   useStudioCopilotGlobalStatus,
 } from './engine/studioCopilotStore';
 import {
+  createBackupSnapshot,
   db,
   ensureInitialData,
   updateShopSpecs,
@@ -71,6 +72,7 @@ export function App() {
   const suppressNextDirtyRef = useRef(false);
   const lastFingerprintRef = useRef<string | null>(null);
   const autoPushTimerRef = useRef<number | null>(null);
+  const autoSnapshotTimerRef = useRef<number | null>(null);
   const initialSyncDoneRef = useRef(false);
   const rateLimitUntilRef = useRef<number>(0);
   const lastPushAtRef = useRef<number>(0);
@@ -257,8 +259,13 @@ export function App() {
     };
   }, [autoSyncEnabled, runSmartSync]);
 
-  // Batched auto-push: waits 30s after the last edit AND enforces >=45s between GitHub Gist writes
-  // so active designing never trips GitHub's secondary Gist mutation rate limit!
+  // Initial startup safety baseline snapshot (works offline + populates localStorage emergency mirror!)
+  useEffect(() => {
+    if (!ready) return;
+    void createBackupSnapshot('Session Startup Checkpoint', { minIntervalMs: 600_000 }).catch(() => {});
+  }, [ready]);
+
+  // Batched auto-push + automatic local rolling snapshots (even offline in the lakehouse!)
   useEffect(() => {
     if (!ready) return;
     if (lastFingerprintRef.current === null) {
@@ -272,6 +279,12 @@ export function App() {
       suppressNextDirtyRef.current = false;
       return;
     }
+
+    // Layer 1 + 3: Always schedule a local rolling IndexedDB snapshot + localStorage mirror (independent of Wi-Fi / Gist!)
+    if (autoSnapshotTimerRef.current) window.clearTimeout(autoSnapshotTimerRef.current);
+    autoSnapshotTimerRef.current = window.setTimeout(() => {
+      void createBackupSnapshot('Auto-Checkpoint', { minIntervalMs: 180_000 }).catch(() => {});
+    }, 8_000);
 
     hasLocalChangesRef.current = true;
     if (!autoSyncEnabled) return;

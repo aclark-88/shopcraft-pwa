@@ -8,10 +8,13 @@ import {
   ExternalLink,
   Hammer,
   HardDrive,
+  History,
   KeyRound,
+  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -35,15 +38,28 @@ import { formatDimension } from '../utils/units';
 import { shareOrDownloadFile } from '../utils/ipadShare';
 import {
   applyJoineryToAllCabinets,
+  createBackupSnapshot,
+  deleteBackupSnapshot,
   exportDatabaseToJson,
+  getBackupSnapshotPayload,
+  getEmergencyMirrorInfo,
   importDatabaseFromJson,
+  listBackupSnapshots,
   resetShopSpecs,
+  restoreBackupSnapshot,
+  restoreFromEmergencyMirror,
   syncFloorCabinetHeightsToToeKick,
+  toggleSnapshotPin,
+  type BackupSnapshotSummary,
 } from '../db/database';
 import {
+  LAST_KNOWN_GOOD_FILENAME,
+  listGistRevisions,
   pullBackupFromPrivateGist,
   pushBackupToPrivateGist,
+  restoreGistFileOrRevision,
   smartSyncWithPrivateGist,
+  type GistRevisionItem,
 } from '../db/gistSync';
 import { DimensionInput } from './DimensionInput';
 
@@ -102,6 +118,124 @@ export function ShopSpecsDrawer({
     persisted: boolean;
     usageMb: number;
   } | null>(null);
+  const [snapshots, setSnapshots] = useState<BackupSnapshotSummary[]>([]);
+  const [mirrorInfo, setMirrorInfo] = useState(() => getEmergencyMirrorInfo());
+  const [recoveryTab, setRecoveryTab] = useState<'local' | 'cloud'>('local');
+  const [cloudHistoryLoading, setCloudHistoryLoading] = useState(false);
+  const [cloudRevisions, setCloudRevisions] = useState<GistRevisionItem[]>([]);
+  const [cloudDailyFiles, setCloudDailyFiles] = useState<string[]>([]);
+  const [cloudHasLastKnownGood, setCloudHasLastKnownGood] = useState(false);
+  const [resolvedCloudGistId, setResolvedCloudGistId] = useState<string>('');
+
+  const refreshLocalRecovery = async () => {
+    const list = await listBackupSnapshots().catch(() => []);
+    setSnapshots(list);
+    setMirrorInfo(getEmergencyMirrorInfo());
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshLocalRecovery();
+  }, [open]);
+
+  const handleSaveManualCheckpoint = async () => {
+    const created = await createBackupSnapshot('Manual Checkpoint', {
+      pinned: true,
+      forceDuplicate: true,
+    });
+    await refreshLocalRecovery();
+    if (created) {
+      setBackupStatus(
+        `Saved pinned checkpoint (${created.roomsCount} rooms · ${created.wallsCount} walls · ${created.cabinetsCount} cabinets) + refreshed emergency mirror.`,
+      );
+    }
+  };
+
+  const handleRestoreLocalSnapshot = async (snap: BackupSnapshotSummary) => {
+    if (
+      !window.confirm(
+        `Restore snapshot from ${new Date(snap.createdAt).toLocaleString()} (${snap.roomsCount} rooms, ${snap.wallsCount} walls, ${snap.cabinetsCount} cabinets)?\n\nA safety snapshot of your current state will be saved first.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      const sum = await restoreBackupSnapshot(snap.id);
+      await refreshLocalRecovery();
+      setBackupStatus(
+        `Restored local snapshot: ${sum.projects} project(s), ${sum.rooms} room(s), ${sum.cabinets} cabinet(s).`,
+      );
+      onSyncCompleted?.();
+    } catch (err) {
+      setBackupStatus(err instanceof Error ? err.message : 'Snapshot restore failed.');
+    }
+  };
+
+  const handleDownloadSnapshot = async (snap: BackupSnapshotSummary) => {
+    const json = await getBackupSnapshotPayload(snap.id);
+    if (!json) return;
+    const stamp = new Date(snap.createdAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const file = new File([json], `shopcraft-snapshot-${stamp}.json`, {
+      type: 'application/json',
+    });
+    await shareOrDownloadFile(file, {
+      title: `ShopCraft Snapshot (${stamp})`,
+      preferDownloadOnDesktop: true,
+    });
+  };
+
+  const handleLoadCloudHistory = async () => {
+    if (!githubGistToken.trim()) {
+      setBackupStatus('Enter your GitHub Personal Access Token first to browse Cloud History.');
+      return;
+    }
+    setCloudHistoryLoading(true);
+    try {
+      const res = await listGistRevisions(githubGistToken, githubGistId, 15);
+      setResolvedCloudGistId(res.gistId);
+      setCloudRevisions(res.revisions);
+      setCloudDailyFiles(res.dailyFiles);
+      setCloudHasLastKnownGood(res.hasLastKnownGood);
+      setRecoveryTab('cloud');
+      setBackupStatus(
+        `Loaded ${res.revisions.length} cloud Gist revision(s) & ${res.dailyFiles.length} daily archive(s).`,
+      );
+    } catch (err) {
+      setBackupStatus(err instanceof Error ? err.message : 'Could not load cloud history.');
+    } finally {
+      setCloudHistoryLoading(false);
+    }
+  };
+
+  const handleRestoreCloud = async (opts: { version?: string; filename?: string; label: string }) => {
+    const targetGistId = resolvedCloudGistId || githubGistId;
+    if (!githubGistToken.trim() || !targetGistId) return;
+    if (
+      !window.confirm(
+        `Restore "${opts.label}" from your Private GitHub Gist?\n\nA local safety checkpoint of your current state will be saved first.`,
+      )
+    ) {
+      return;
+    }
+    setGistBusy(true);
+    try {
+      const sum = await restoreGistFileOrRevision({
+        token: githubGistToken,
+        gistId: targetGistId,
+        version: opts.version,
+        filename: opts.filename,
+      });
+      await refreshLocalRecovery();
+      setBackupStatus(
+        `Restored cloud backup (${opts.label}): ${sum.projects} project(s), ${sum.rooms} room(s), ${sum.cabinets} cabinet(s). Click "Force Push" if you want this restored state to become the active cloud HEAD.`,
+      );
+      onSyncCompleted?.();
+    } catch (err) {
+      setBackupStatus(err instanceof Error ? err.message : 'Cloud restore failed.');
+    } finally {
+      setGistBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (open && focusSyncSection) {
@@ -1475,6 +1609,291 @@ export function ShopSpecsDrawer({
                   {syncError && (
                     <div className="text-rose-600 dark:text-rose-400">
                       Last sync error: {syncError}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 4-Layer Redundant Backups & Time-Machine Recovery */}
+            <div className="space-y-3 rounded-xl border border-emerald-300/80 bg-white p-3.5 dark:border-emerald-800/70 dark:bg-slate-800/70">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Redundant Backups &amp; Time-Machine Recovery
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      4 layers: Rolling local snapshots (25×) · Emergency localStorage mirror · Protected Gist last-known-good · 7-day cloud archives &amp; commit history
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveManualCheckpoint()}
+                  className="flex min-h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500"
+                >
+                  <Pin className="h-3.5 w-3.5" />
+                  Save Checkpoint Now
+                </button>
+              </div>
+
+              {/* Layer Health Pills */}
+              <div className="grid grid-cols-1 gap-2 font-mono text-[11px] sm:grid-cols-3">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">1. Local Snapshots</div>
+                  <div className="mt-0.5 font-bold text-slate-900 dark:text-white">
+                    {snapshots.length} saved ({snapshots.filter((s) => s.pinned).length} pinned)
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">2. Emergency Mirror</div>
+                  <div className="mt-0.5 font-bold text-slate-900 dark:text-white">
+                    {mirrorInfo.available
+                      ? `Active · ${mirrorInfo.wallsCount ?? 0}W / ${mirrorInfo.cabinetsCount ?? 0}C (${mirrorInfo.sizeKb ?? 0} KB)`
+                      : 'Pending first save'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">3. Cloud Guardrail</div>
+                  <div className="mt-0.5 font-bold text-slate-900 dark:text-white">
+                    {githubGistToken.trim() ? 'Daily + Last-Known-Good' : 'Add Gist token above'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Local vs Cloud Recovery Tabs */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-700">
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRecoveryTab('local')}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                      recoveryTab === 'local'
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    Local Snapshots ({snapshots.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecoveryTab('cloud');
+                      if (cloudRevisions.length === 0 && githubGistToken.trim()) {
+                        void handleLoadCloudHistory();
+                      }
+                    }}
+                    className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold ${
+                      recoveryTab === 'cloud'
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    Cloud Gist History
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {mirrorInfo.available && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm('Restore from the emergency localStorage mirror? A safety snapshot will be saved first.')) return;
+                        try {
+                          const sum = await restoreFromEmergencyMirror();
+                          await refreshLocalRecovery();
+                          setBackupStatus(`Restored emergency mirror: ${sum.rooms} room(s), ${sum.cabinets} cabinet(s).`);
+                          onSyncCompleted?.();
+                        } catch (err) {
+                          setBackupStatus(err instanceof Error ? err.message : 'Mirror restore failed.');
+                        }
+                      }}
+                      className="rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200"
+                    >
+                      Restore Mirror
+                    </button>
+                  )}
+                  {recoveryTab === 'cloud' && (
+                    <button
+                      type="button"
+                      disabled={cloudHistoryLoading}
+                      onClick={() => void handleLoadCloudHistory()}
+                      className="rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200"
+                    >
+                      {cloudHistoryLoading ? 'Loading...' : 'Refresh Cloud'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {recoveryTab === 'local' ? (
+                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  {snapshots.length === 0 ? (
+                    <p className="py-2 text-xs text-slate-500 dark:text-slate-400">
+                      No local snapshots yet — click <strong>Save Checkpoint Now</strong> or make any edit to record your first snapshot.
+                    </p>
+                  ) : (
+                    snapshots.map((snap) => (
+                      <div
+                        key={snap.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                            {snap.pinned && <Pin className="h-3 w-3 text-amber-500" />}
+                            <span className="truncate">{snap.reason}</span>
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                            {new Date(snap.createdAt).toLocaleString()} · {snap.roomsCount}R · {snap.wallsCount}W · {snap.cabinetsCount} Cabs
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleRestoreLocalSnapshot(snap)}
+                            className="rounded bg-slate-900 px-2 py-1 text-[11px] font-bold text-white hover:bg-slate-700 dark:bg-white dark:text-slate-950"
+                          >
+                            Restore
+                          </button>
+                          <button
+                            type="button"
+                            title={snap.pinned ? 'Unpin snapshot' : 'Pin snapshot (keep forever)'}
+                            onClick={async () => {
+                              await toggleSnapshotPin(snap.id);
+                              await refreshLocalRecovery();
+                            }}
+                            className={`rounded border p-1 ${
+                              snap.pinned
+                                ? 'border-amber-400 bg-amber-50 text-amber-600 dark:bg-amber-950/40'
+                                : 'border-slate-300 text-slate-500 dark:border-slate-600'
+                            }`}
+                          >
+                            <Pin className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Download JSON"
+                            onClick={() => void handleDownloadSnapshot(snap)}
+                            className="rounded border border-slate-300 p-1 text-slate-600 hover:bg-slate-200 dark:border-slate-600 dark:text-slate-300"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete snapshot"
+                            onClick={async () => {
+                              await deleteBackupSnapshot(snap.id);
+                              await refreshLocalRecovery();
+                            }}
+                            className="rounded border border-slate-300 p-1 text-slate-500 hover:text-rose-600 dark:border-slate-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+                  {cloudHasLastKnownGood && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-2 text-xs dark:border-emerald-800 dark:bg-emerald-950/40">
+                      <div>
+                        <div className="font-bold text-emerald-900 dark:text-emerald-200">
+                          Protected Last-Known-Good Backup
+                        </div>
+                        <div className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                          {LAST_KNOWN_GOOD_FILENAME} — immune to accidental wall/cabinet wipes
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={gistBusy}
+                        onClick={() =>
+                          void handleRestoreCloud({
+                            filename: LAST_KNOWN_GOOD_FILENAME,
+                            label: 'Protected Last-Known-Good',
+                          })
+                        }
+                        className="shrink-0 rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-600 disabled:opacity-50"
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  )}
+
+                  {cloudDailyFiles.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Daily Cloud Archives
+                      </div>
+                      {cloudDailyFiles.map((fname) => (
+                        <div
+                          key={fname}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                            {fname}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={gistBusy}
+                            onClick={() => void handleRestoreCloud({ filename: fname, label: fname })}
+                            className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white disabled:opacity-50 dark:bg-white dark:text-slate-950"
+                          >
+                            Restore
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {cloudRevisions.length === 0 ? (
+                    <p className="py-2 text-xs text-slate-500 dark:text-slate-400">
+                      {cloudHistoryLoading
+                        ? 'Fetching GitHub Gist commit history...'
+                        : 'Click "Refresh Cloud" above to load your full GitHub Gist commit history.'}
+                    </p>
+                  ) : (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Recent GitHub Gist Revisions (Full Time Machine)
+                      </div>
+                      {cloudRevisions.map((rev, idx) => (
+                        <div
+                          key={rev.version}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <div className="font-mono text-[11px]">
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {new Date(rev.committedAt).toLocaleString()}
+                            </span>{' '}
+                            {idx === 0 && (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                CURRENT
+                              </span>
+                            )}
+                            <div className="text-[10px] text-slate-500">
+                              #{rev.version.slice(0, 7)} · +{rev.additions} / −{rev.deletions} lines
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={gistBusy}
+                            onClick={() =>
+                              void handleRestoreCloud({
+                                version: rev.version,
+                                label: `Gist Revision ${new Date(rev.committedAt).toLocaleString()}`,
+                              })
+                            }
+                            className="shrink-0 rounded bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-700 disabled:opacity-50 dark:bg-white dark:text-slate-950"
+                          >
+                            Restore
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

@@ -1,12 +1,65 @@
 import {
+  createBackupSnapshot,
   db,
   ensureInitialData,
   exportDatabaseToJson,
   importDatabaseFromJson,
+  type ShopCraftBackupPayload,
 } from './database';
 
 export const BACKUP_FILENAME = 'shopcraft-backup.json';
+export const LAST_KNOWN_GOOD_FILENAME = 'shopcraft-last-known-good.json';
 const BACKUP_DESCRIPTION = 'ShopCraft Offline Cabinet Designer Backup (Private)';
+const SYNC_HWM_KEY = 'shopcraft_sync_hwm_v1';
+const LAST_DAILY_ARCHIVE_KEY = 'shopcraft_last_daily_archive_v1';
+
+interface SyncHighWaterMark {
+  wallsCount: number;
+  cabinetsCount: number;
+  updatedAt: number;
+}
+
+function readSyncHwm(): SyncHighWaterMark | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(SYNC_HWM_KEY);
+    return raw ? (JSON.parse(raw) as SyncHighWaterMark) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSyncHwm(hwm: SyncHighWaterMark): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(SYNC_HWM_KEY, JSON.stringify(hwm));
+  } catch {
+    // ignore
+  }
+}
+
+function countPayloadStructure(jsonText: string): {
+  wallsCount: number;
+  cabinetsCount: number;
+} {
+  try {
+    const parsed = JSON.parse(jsonText) as Partial<ShopCraftBackupPayload>;
+    const wallsCount = Array.isArray(parsed.rooms)
+      ? parsed.rooms.reduce((sum, r) => sum + (r.walls?.length ?? 0), 0)
+      : 0;
+    const cabinetsCount = Array.isArray(parsed.cabinets) ? parsed.cabinets.length : 0;
+    return { wallsCount, cabinetsCount };
+  } catch {
+    return { wallsCount: 0, cabinetsCount: 0 };
+  }
+}
+
+export interface GistRevisionItem {
+  version: string;
+  committedAt: string;
+  additions: number;
+  deletions: number;
+}
 
 // In-memory ETag & last-pushed content hash to eliminate redundant API calls & avoid GitHub secondary rate limits
 const gistEtagCache = new Map<string, string>();
@@ -161,6 +214,43 @@ export async function pushBackupToPrivateGist(
     ? `https://api.github.com/gists/${targetGistId}`
     : 'https://api.github.com/gists';
 
+  // Redundant Cloud Backup Layer:
+  // 1) Always update shopcraft-backup.json
+  // 2) Write a rolling daily archive file (shopcraft-daily-YYYY-MM-DD.json) once per calendar day
+  // 3) Protect shopcraft-last-known-good.json against sudden wall/cabinet drops (never overwrite it during an accidental wipe!)
+  const { wallsCount, cabinetsCount } = countPayloadStructure(content);
+  const hwm = readSyncHwm();
+  const isSuspiciousDrop =
+    Boolean(hwm) &&
+    ((hwm!.wallsCount > 0 && wallsCount < hwm!.wallsCount) ||
+      (hwm!.cabinetsCount >= 4 && cabinetsCount <= hwm!.cabinetsCount - 3));
+
+  const filesPayload: Record<string, { content: string }> = {
+    [BACKUP_FILENAME]: { content },
+  };
+
+  if (isSuspiciousDrop) {
+    // Freeze last-known-good untouched and pin a local emergency snapshot!
+    await createBackupSnapshot(
+      `Guardrail: Wall/Cabinet Drop Detected (${wallsCount}W/${cabinetsCount}C vs ${hwm!.wallsCount}W/${hwm!.cabinetsCount}C)`,
+      { pinned: true, forceDuplicate: true },
+    ).catch(() => {});
+  } else {
+    filesPayload[LAST_KNOWN_GOOD_FILENAME] = { content };
+    writeSyncHwm({ wallsCount, cabinetsCount, updatedAt: Date.now() });
+  }
+
+  const todayKey = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  let lastDaily = '';
+  try {
+    lastDaily = typeof window !== 'undefined' ? window.localStorage?.getItem(LAST_DAILY_ARCHIVE_KEY) ?? '' : '';
+  } catch {
+    lastDaily = '';
+  }
+  if (!isSuspiciousDrop && lastDaily !== todayKey) {
+    filesPayload[`shopcraft-daily-${todayKey}.json`] = { content };
+  }
+
   const res = await fetch(endpoint, {
     method: isUpdate ? 'PATCH' : 'POST',
     headers: {
@@ -171,9 +261,7 @@ export async function pushBackupToPrivateGist(
     body: JSON.stringify({
       description: BACKUP_DESCRIPTION,
       public: false,
-      files: {
-        [BACKUP_FILENAME]: { content },
-      },
+      files: filesPayload,
     }),
   });
 
@@ -181,6 +269,14 @@ export async function pushBackupToPrivateGist(
     const errText = await res.text();
     throwIfRateLimited(res, errText);
     throw new Error(`GitHub Gist push failed (${res.status}): ${errText.slice(0, 140)}`);
+  }
+
+  if (!isSuspiciousDrop && lastDaily !== todayKey) {
+    try {
+      window.localStorage?.setItem(LAST_DAILY_ARCHIVE_KEY, todayKey);
+    } catch {
+      // ignore
+    }
   }
 
   const etag = res.headers.get('etag');
@@ -262,7 +358,13 @@ export async function pullBackupFromPrivateGist(
     throw new Error(`Gist ${cleanId} does not contain ${BACKUP_FILENAME}.`);
   }
 
-  const summary = await importDatabaseFromJson(jsonText);
+  const summary = await importDatabaseFromJson(jsonText, {
+    preImportReason: 'Before Cloud Gist Pull',
+  });
+  const pulledCounts = countPayloadStructure(jsonText);
+  if (pulledCounts.wallsCount > 0 || pulledCounts.cabinetsCount > 0) {
+    writeSyncHwm({ ...pulledCounts, updatedAt: Date.now() });
+  }
   lastPushedContentHash = fastHash(await exportDatabaseToJson());
   const syncedAt = Date.now();
   const current = await ensureInitialData();
@@ -280,6 +382,124 @@ export async function pullBackupFromPrivateGist(
     ...summary,
     remoteUpdatedAt: data.updated_at,
   };
+}
+
+/**
+ * Lists recent GitHub Gist commit revisions (native cloud Time Machine) for 1-click recovery.
+ */
+export async function listGistRevisions(
+  token: string,
+  gistId?: string,
+  limit = 15,
+): Promise<{ gistId: string; revisions: GistRevisionItem[]; dailyFiles: string[]; hasLastKnownGood: boolean }> {
+  const cleanToken = token.trim();
+  let cleanId = gistId?.trim() || '';
+  if (!cleanId) {
+    const discovered = await findExistingBackupGist(cleanToken);
+    if (!discovered) throw new Error('No ShopCraft backup Gist found on this GitHub account.');
+    cleanId = discovered.gistId;
+  }
+
+  const [commitsRes, gistRes] = await Promise.all([
+    fetch(`https://api.github.com/gists/${cleanId}/commits?per_page=${limit}`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${cleanToken}`,
+      },
+    }),
+    fetch(`https://api.github.com/gists/${cleanId}`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${cleanToken}`,
+      },
+    }),
+  ]);
+
+  if (!commitsRes.ok) {
+    const errText = await commitsRes.text();
+    throwIfRateLimited(commitsRes, errText);
+    throw new Error(`Could not load Gist history (${commitsRes.status}): ${errText.slice(0, 120)}`);
+  }
+
+  const rawCommits = (await commitsRes.json()) as {
+    version: string;
+    committed_at: string;
+    change_status?: { additions?: number; deletions?: number };
+  }[];
+
+  let dailyFiles: string[] = [];
+  let hasLastKnownGood = false;
+  if (gistRes.ok) {
+    const gistData = (await gistRes.json()) as GistApiResponse;
+    const filenames = Object.keys(gistData.files ?? {});
+    dailyFiles = filenames
+      .filter((f) => f.startsWith('shopcraft-daily-') && f.endsWith('.json'))
+      .sort()
+      .reverse();
+    hasLastKnownGood = filenames.includes(LAST_KNOWN_GOOD_FILENAME);
+  }
+
+  return {
+    gistId: cleanId,
+    revisions: rawCommits.map((c) => ({
+      version: c.version,
+      committedAt: c.committed_at,
+      additions: c.change_status?.additions ?? 0,
+      deletions: c.change_status?.deletions ?? 0,
+    })),
+    dailyFiles,
+    hasLastKnownGood,
+  };
+}
+
+/**
+ * Restores a specific GitHub Gist commit revision OR a named archive file
+ * (e.g., `shopcraft-last-known-good.json` or `shopcraft-daily-YYYY-MM-DD.json`).
+ */
+export async function restoreGistFileOrRevision(options: {
+  token: string;
+  gistId: string;
+  version?: string;
+  filename?: string;
+}): Promise<{ projects: number; rooms: number; cabinets: number }> {
+  const cleanToken = options.token.trim();
+  const cleanId = options.gistId.trim();
+  const targetFile = options.filename ?? BACKUP_FILENAME;
+  const url = options.version
+    ? `https://api.github.com/gists/${cleanId}/${options.version}`
+    : `https://api.github.com/gists/${cleanId}`;
+
+  const res = await fetch(url, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${cleanToken}`,
+    },
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throwIfRateLimited(res, errText);
+    throw new Error(`Could not fetch Gist revision (${res.status}): ${errText.slice(0, 120)}`);
+  }
+
+  const data = (await res.json()) as GistApiResponse;
+  const file = data.files?.[targetFile] ?? data.files?.[BACKUP_FILENAME];
+  let jsonText = file?.content;
+  if (!jsonText && file?.raw_url) {
+    const rawRes = await fetch(file.raw_url);
+    jsonText = await rawRes.text();
+  }
+  if (!jsonText) {
+    throw new Error(`File ${targetFile} not found in Gist revision.`);
+  }
+
+  const summary = await importDatabaseFromJson(jsonText, {
+    preImportReason: options.version
+      ? `Before Cloud Revision Restore (${options.version.slice(0, 7)})`
+      : `Before Cloud Archive Restore (${targetFile})`,
+  });
+  lastPushedContentHash = null; // allow user to re-push restored version if desired
+  return summary;
 }
 
 /**

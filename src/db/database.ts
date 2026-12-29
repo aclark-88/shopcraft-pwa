@@ -9,6 +9,89 @@ import type {
 } from '../types/cabinet';
 import { DEFAULT_SHOP_SPECS, mergeDefaultShopTools, type ShopSpecs } from '../types/specs';
 
+export interface BackupSnapshotRecord {
+  id: string;
+  createdAt: number;
+  reason: string;
+  pinned?: boolean;
+  projectsCount: number;
+  roomsCount: number;
+  wallsCount: number;
+  cabinetsCount: number;
+  contentHash: string;
+  payloadJson: string;
+}
+
+export type BackupSnapshotSummary = Omit<BackupSnapshotRecord, 'payloadJson'>;
+
+const EMERGENCY_MIRROR_KEY = 'shopcraft_emergency_mirror_v1';
+const MAX_AUTO_SNAPSHOTS = 25;
+
+function computeFastHash(text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${text.length}:${h >>> 0}`;
+}
+
+function writeEmergencyMirror(jsonText: string, meta: {
+  savedAt: number;
+  projectsCount: number;
+  roomsCount: number;
+  wallsCount: number;
+  cabinetsCount: number;
+}): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    // Keep under ~3.5MB to stay safely inside Safari/iPadOS localStorage limits
+    if (jsonText.length > 3_500_000) return;
+    window.localStorage.setItem(
+      EMERGENCY_MIRROR_KEY,
+      JSON.stringify({ ...meta, payloadJson: jsonText }),
+    );
+  } catch {
+    // Ignore QuotaExceededError / private browsing restrictions
+  }
+}
+
+export function getEmergencyMirrorInfo(): {
+  available: boolean;
+  savedAt?: number;
+  sizeKb?: number;
+  projectsCount?: number;
+  roomsCount?: number;
+  wallsCount?: number;
+  cabinetsCount?: number;
+} {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return { available: false };
+    const raw = window.localStorage.getItem(EMERGENCY_MIRROR_KEY);
+    if (!raw) return { available: false };
+    const parsed = JSON.parse(raw) as {
+      savedAt?: number;
+      projectsCount?: number;
+      roomsCount?: number;
+      wallsCount?: number;
+      cabinetsCount?: number;
+      payloadJson?: string;
+    };
+    if (!parsed.payloadJson) return { available: false };
+    return {
+      available: true,
+      savedAt: parsed.savedAt,
+      sizeKb: Math.round(parsed.payloadJson.length / 1024),
+      projectsCount: parsed.projectsCount,
+      roomsCount: parsed.roomsCount,
+      wallsCount: parsed.wallsCount,
+      cabinetsCount: parsed.cabinetsCount,
+    };
+  } catch {
+    return { available: false };
+  }
+}
+
 export class ShopCraftDatabase extends Dexie {
   projects!: Table<Project, string>;
   rooms!: Table<Room, string>;
@@ -16,6 +99,7 @@ export class ShopCraftDatabase extends Dexie {
   sketches!: Table<SketchData, string>;
   checklistItems!: Table<ChecklistPartState, string>;
   settings!: Table<AppSettingsRecord, 'singleton'>;
+  snapshots!: Table<BackupSnapshotRecord, string>;
 
   constructor() {
     super('ShopCraftDB');
@@ -26,6 +110,15 @@ export class ShopCraftDatabase extends Dexie {
       sketches: 'id, roomId, updatedAt',
       checklistItems: 'id, cabinetId, partId, cut, milled, assembled',
       settings: 'id',
+    });
+    this.version(2).stores({
+      projects: 'id, name, updatedAt',
+      rooms: 'id, projectId, name, updatedAt',
+      cabinets: 'id, roomId, label, type',
+      sketches: 'id, roomId, updatedAt',
+      checklistItems: 'id, cabinetId, partId, cut, milled, assembled',
+      settings: 'id',
+      snapshots: 'id, createdAt, pinned, reason',
     });
   }
 }
@@ -311,12 +404,65 @@ export async function ensureInitialData(): Promise<AppSettingsRecord> {
   const projectCount = await db.projects.count();
 
   if (projectCount === 0) {
-    const seed = buildSeedData();
-    await db.transaction('rw', [db.projects, db.rooms, db.cabinets], async () => {
-      await db.projects.put(seed.project);
-      await db.rooms.bulkPut(seed.rooms);
-      await db.cabinets.bulkPut(seed.cabinets);
-    });
+    // Redundant Layer-3 auto-recovery: if IndexedDB was wiped by browser eviction, restore from localStorage mirror!
+    let restoredFromMirror = false;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const rawMirror = window.localStorage.getItem(EMERGENCY_MIRROR_KEY);
+        if (rawMirror) {
+          const mirror = JSON.parse(rawMirror) as { payloadJson?: string };
+          if (mirror.payloadJson) {
+            const parsed = JSON.parse(mirror.payloadJson) as Partial<ShopCraftBackupPayload>;
+            if (
+              parsed.schemaVersion === 1 &&
+              Array.isArray(parsed.projects) &&
+              parsed.projects.length > 0 &&
+              Array.isArray(parsed.rooms) &&
+              Array.isArray(parsed.cabinets)
+            ) {
+              await db.transaction(
+                'rw',
+                [db.projects, db.rooms, db.cabinets, db.sketches, db.checklistItems, db.settings],
+                async () => {
+                  await db.projects.bulkPut(parsed.projects!);
+                  await db.rooms.bulkPut(parsed.rooms!);
+                  await db.cabinets.bulkPut(parsed.cabinets!);
+                  if (Array.isArray(parsed.sketches)) await db.sketches.bulkPut(parsed.sketches);
+                  if (Array.isArray(parsed.checklistItems))
+                    await db.checklistItems.bulkPut(parsed.checklistItems);
+                  if (parsed.settings?.shopSpecs) {
+                    await db.settings.put({
+                      ...parsed.settings,
+                      id: 'singleton',
+                      geminiApiKey: existingSettings?.geminiApiKey ?? '',
+                      githubGistToken: existingSettings?.githubGistToken ?? '',
+                      shopSpecs: {
+                        ...DEFAULT_SHOP_SPECS,
+                        ...parsed.settings.shopSpecs,
+                        shopTools: mergeDefaultShopTools(parsed.settings.shopSpecs.shopTools),
+                      },
+                      updatedAt: Date.now(),
+                    });
+                  }
+                },
+              );
+              restoredFromMirror = true;
+            }
+          }
+        }
+      }
+    } catch {
+      restoredFromMirror = false;
+    }
+
+    if (!restoredFromMirror) {
+      const seed = buildSeedData();
+      await db.transaction('rw', [db.projects, db.rooms, db.cabinets], async () => {
+        await db.projects.put(seed.project);
+        await db.rooms.bulkPut(seed.rooms);
+        await db.cabinets.bulkPut(seed.cabinets);
+      });
+    }
   }
 
   if (!existingSettings) {
@@ -433,6 +579,7 @@ export async function syncFloorCabinetHeightsToToeKick(
 }
 
 export async function resetShopSpecs(): Promise<ShopSpecs> {
+  await createBackupSnapshot('Before Resetting Defaults').catch(() => {});
   const current = await ensureInitialData();
   const nextSpecs: ShopSpecs = { ...DEFAULT_SHOP_SPECS };
   await db.settings.put({
@@ -474,7 +621,10 @@ export async function exportDatabaseToJson(): Promise<string> {
   return JSON.stringify(payload, null, 2);
 }
 
-export async function importDatabaseFromJson(jsonText: string): Promise<{
+export async function importDatabaseFromJson(
+  jsonText: string,
+  options?: { skipPreImportSnapshot?: boolean; preImportReason?: string },
+): Promise<{
   projects: number;
   rooms: number;
   cabinets: number;
@@ -485,6 +635,13 @@ export async function importDatabaseFromJson(jsonText: string): Promise<{
   }
 
   const existing = await ensureInitialData();
+
+  // Safety Layer 1: Always preserve a point-in-time snapshot BEFORE overwriting local tables
+  if (!options?.skipPreImportSnapshot) {
+    await createBackupSnapshot(
+      options?.preImportReason ?? 'Before Backup Import / Cloud Pull',
+    ).catch(() => {});
+  }
 
   await db.transaction(
     'rw',
@@ -522,11 +679,139 @@ export async function importDatabaseFromJson(jsonText: string): Promise<{
     },
   );
 
+  // Immediately refresh localStorage mirror with the newly imported state
+  const freshJson = await exportDatabaseToJson();
+  const wallsCount = parsed.rooms.reduce((acc, r) => acc + (r.walls?.length ?? 0), 0);
+  writeEmergencyMirror(freshJson, {
+    savedAt: Date.now(),
+    projectsCount: parsed.projects.length,
+    roomsCount: parsed.rooms.length,
+    wallsCount,
+    cabinetsCount: parsed.cabinets.length,
+  });
+
   return {
     projects: parsed.projects.length,
     rooms: parsed.rooms.length,
     cabinets: parsed.cabinets.length,
   };
+}
+
+/**
+ * Layer 1 + Layer 3 Redundant Backup:
+ * Saves a rolling point-in-time snapshot into IndexedDB (`db.snapshots`) AND mirrors
+ * the latest full JSON to `localStorage` so no single storage failure or bad edit can lose work.
+ */
+export async function createBackupSnapshot(
+  reason: string,
+  opts?: { pinned?: boolean; minIntervalMs?: number; forceDuplicate?: boolean },
+): Promise<BackupSnapshotSummary | null> {
+  const payloadJson = await exportDatabaseToJson();
+  const parsed = JSON.parse(payloadJson) as ShopCraftBackupPayload;
+  const projectsCount = parsed.projects.length;
+  const roomsCount = parsed.rooms.length;
+  const wallsCount = parsed.rooms.reduce((acc, r) => acc + (r.walls?.length ?? 0), 0);
+  const cabinetsCount = parsed.cabinets.length;
+
+  // Strip exportedAt before hashing so identical data produces an identical hash
+  const hashable = JSON.stringify({
+    projects: parsed.projects,
+    rooms: parsed.rooms,
+    cabinets: parsed.cabinets,
+    checklistItems: parsed.checklistItems,
+    shopSpecs: parsed.settings?.shopSpecs,
+  });
+  const contentHash = computeFastHash(hashable);
+  const now = Date.now();
+
+  // Always keep emergency localStorage mirror up to date
+  writeEmergencyMirror(payloadJson, {
+    savedAt: now,
+    projectsCount,
+    roomsCount,
+    wallsCount,
+    cabinetsCount,
+  });
+
+  const latest = await db.snapshots.orderBy('createdAt').reverse().first();
+  if (!opts?.forceDuplicate && !opts?.pinned && latest) {
+    if (latest.contentHash === contentHash) return null;
+    if (opts?.minIntervalMs && now - latest.createdAt < opts.minIntervalMs) return null;
+  }
+
+  const record: BackupSnapshotRecord = {
+    id: `snap-${now}-${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: now,
+    reason,
+    pinned: Boolean(opts?.pinned),
+    projectsCount,
+    roomsCount,
+    wallsCount,
+    cabinetsCount,
+    contentHash,
+    payloadJson,
+  };
+  await db.snapshots.put(record);
+
+  // Prune unpinned auto-snapshots beyond MAX_AUTO_SNAPSHOTS
+  const all = await db.snapshots.orderBy('createdAt').reverse().toArray();
+  const unpinned = all.filter((s) => !s.pinned);
+  if (unpinned.length > MAX_AUTO_SNAPSHOTS) {
+    const toDelete = unpinned.slice(MAX_AUTO_SNAPSHOTS).map((s) => s.id);
+    await db.snapshots.bulkDelete(toDelete);
+  }
+
+  const { payloadJson: _omit, ...summary } = record;
+  return summary;
+}
+
+export async function listBackupSnapshots(): Promise<BackupSnapshotSummary[]> {
+  const all = await db.snapshots.orderBy('createdAt').reverse().toArray();
+  return all.map(({ payloadJson: _omit, ...summary }) => summary);
+}
+
+export async function getBackupSnapshotPayload(snapshotId: string): Promise<string | null> {
+  const snap = await db.snapshots.get(snapshotId);
+  return snap?.payloadJson ?? null;
+}
+
+export async function toggleSnapshotPin(snapshotId: string): Promise<void> {
+  const snap = await db.snapshots.get(snapshotId);
+  if (!snap) return;
+  await db.snapshots.put({ ...snap, pinned: !snap.pinned });
+}
+
+export async function deleteBackupSnapshot(snapshotId: string): Promise<void> {
+  await db.snapshots.delete(snapshotId);
+}
+
+export async function restoreBackupSnapshot(snapshotId: string): Promise<{
+  projects: number;
+  rooms: number;
+  cabinets: number;
+}> {
+  const snap = await db.snapshots.get(snapshotId);
+  if (!snap) throw new Error('Snapshot not found.');
+  return importDatabaseFromJson(snap.payloadJson, {
+    preImportReason: 'Before Snapshot Restore',
+  });
+}
+
+export async function restoreFromEmergencyMirror(): Promise<{
+  projects: number;
+  rooms: number;
+  cabinets: number;
+}> {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    throw new Error('Emergency localStorage mirror is unavailable.');
+  }
+  const raw = window.localStorage.getItem(EMERGENCY_MIRROR_KEY);
+  if (!raw) throw new Error('No emergency localStorage mirror found on this device.');
+  const parsed = JSON.parse(raw) as { payloadJson?: string };
+  if (!parsed.payloadJson) throw new Error('Emergency mirror payload is empty.');
+  return importDatabaseFromJson(parsed.payloadJson, {
+    preImportReason: 'Before Emergency Mirror Restore',
+  });
 }
 
 // --- Multi-Project & Multi-Room Management Helpers ---
@@ -661,6 +946,7 @@ export async function duplicateProject(sourceProjectId: string): Promise<Project
 export async function deleteProjectCascade(projectId: string): Promise<boolean> {
   const allProjects = await db.projects.toArray();
   if (allProjects.length <= 1) return false;
+  await createBackupSnapshot('Before Deleting Project', { pinned: true }).catch(() => {});
 
   const rooms = await db.rooms.where('projectId').equals(projectId).toArray();
   const roomIds = rooms.map((r) => r.id);
@@ -733,6 +1019,7 @@ export async function deleteRoomCascade(roomId: string): Promise<boolean> {
   if (!room) return false;
   const siblingRooms = await db.rooms.where('projectId').equals(room.projectId).toArray();
   if (siblingRooms.length <= 1) return false;
+  await createBackupSnapshot(`Before Deleting Room (${room.name})`, { pinned: true }).catch(() => {});
 
   const cabinets = await db.cabinets.where('roomId').equals(roomId).toArray();
   const cabIds = cabinets.map((c) => c.id);
