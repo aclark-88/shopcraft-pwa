@@ -643,42 +643,91 @@ export const DEFAULT_SHOP_TOOLS: ShopToolItem[] = [
     name: 'Festool Track Saw (TS 55 / TS 60) + Guide Rails + VECTURO OSC 18',
     category: 'saws',
     enabled: true,
-    notes: '2.2mm kerf · Primary sheet breakdown, finish rip/crosscuts & jobsite notching/scribing',
+    notes: '2.2mm kerf · Primary sheet breakdown w/ TSO Parallel Guides, Strawbyte 2.2mm Waste Side Jigs & jobsite scribing',
+  },
+  {
+    id: 'festool-csc-sys-50',
+    name: 'Festool CSC SYS 50 Cordless Table Saw (576821) + UG-CSC-SYS Cart (577001) + 4× 5.0Ah HP / TCL 6 DUO Energy Set (578675)',
+    category: 'saws',
+    enabled: true,
+    notes: 'TSO Extended Miter Fence (61-574) & Sacrificial Pair + TSO 1,000mm Extended Rip Fence + folding roller stand · Onsite stretchers, nailers, 100mm ladders, 25×13mm drawer notches & -10° bevel scribes',
+  },
+  {
+    id: 'bora-centipede-tracktubes',
+    name: 'BORA Centipede CK15S (4×8, 30") + CK6S (2×4, 30") + TrackTubes Centipede MFT Bundle (QuadTrack + TrackTop MFT)',
+    category: 'mft_layout',
+    enabled: true,
+    notes: 'Portable onsite sheet breakdown & MFT crosscut station w/ Benchdog 1150mm MK2 + RH Support Fence, 2× 2" XPS foam & Gorilla Gripper panel carrier',
+  },
+  {
+    id: 'rockler-drawer-cabinet-jigs',
+    name: 'Rockler Undermount Drawer Slide Jig + JIG IT Undermount Drilling Guide + Drawer Front Installation Clamps + JIG IT Hinge Plate Template A',
+    category: 'joinery',
+    enabled: true,
+    notes: 'Rockler cart kit w/ Make it Snappy #6 self-centering bits · Flat Blum 563H runner layout, Ø6×10mm rear hook bores, ±2mm Shaker front alignment & frameless full-overlay Euro hinge plates',
+  },
+  {
+    id: 'freebird-cav-assembly-jigs',
+    name: 'Freebird Interiors "The Team Player" 3D Squares (2× Mini + 2× Midi) + CAV 90° Corner & Scribing Bundle + U-Scribe Jigs',
+    category: 'mft_layout',
+    enabled: true,
+    notes: 'Hands-free 3D 90° carcass & pocket-hole drawer assembly (zero UV ply skate), 16–24mm MK2 scribe jigs & 10-offset scribing block',
+  },
+  {
+    id: 'pocket-hole-jig',
+    name: 'Pocket-Hole Jig (1/2" Setting for 1" SML-F1 Fine Pan-Head Screws)',
+    category: 'joinery',
+    enabled: true,
+    notes: 'Outward-facing pocket holes on captured 12.7mm drawer sub-fronts & backs (≥32mm up from bottom) — 100% spotless outer UV maple sides',
+  },
+  {
+    id: 'festool-sanding-dust',
+    name: 'Festool CT 26 Dust Extractor + CT-VA 20 Cyclone Pre-Separator (204083) + Bluetooth Hose Remote',
+    category: 'dust',
+    enabled: true,
+    notes: 'Auto-pairs w/ 4× 5.0Ah HP Bluetooth batteries · Center-hub HEPA cyclone dust extraction across TS 55/60, CSC SYS 50, OF 1400 & Zeta P2',
+  },
+  {
+    id: 'festool-systainer-storage',
+    name: 'Festool Systainer³ SYS3-COMBI M 337 (577767) + SYS3 ORG M 89 Organizers (204853)',
+    category: 'drilling_sanding',
+    enabled: true,
+    notes: 'Modular onsite fastener, Blum T51.1901 clip, FastCap Glu-Bot / Titebond Melamine, edge banding & 18GA/23GA staple/pin storage',
   },
   {
     id: 'dewalt-table-saw',
-    name: '10" DeWalt Jobsite Table Saw + TSO Upgraded Rip Fence + JessEm Stock Guides + BOW XTENDER',
+    name: '10" DeWalt Jobsite Table Saw + TSO Upgraded Rip Fence + JessEm Stock Guides + BOW XTENDER (Garage)',
     category: 'saws',
     enabled: true,
-    notes: 'Garage repeatable narrow rips, Shaker stiles/rails, drawer box grooves & stretchers',
+    notes: 'Garage pre-milling for Shaker stiles/rails, solid hardwood rips & batch stock prep',
   },
   {
     id: 'dewalt-miter-saw',
-    name: 'DeWalt DWS779 / DWS780 12" Miter Saw + Rockler Flip-Stop Fence + Inspire Dust Plate',
+    name: 'DeWalt DWS779 / DWS780 12" Miter Saw + Rockler Flip-Stop Fence + Inspire Dust Plate (Garage)',
     category: 'saws',
     enabled: true,
-    notes: 'Precision crosscutting for Shaker frames, fillers, trim & ceiling fascia',
+    notes: 'Garage crosscutting for 5-piece Shaker frames, tall crown & solid hardwood trim',
   },
   {
     id: 'lamello-zeta-p2',
     name: 'Lamello Zeta P2 + P-System Connector Systainer (Tenso P-14 / Clamex P-14)',
     category: 'joinery',
     enabled: true,
-    notes: 'Self-clamping glue joints (Tenso) & flat-pack knockdown (Clamex) frameless carcass joinery',
+    notes: 'Self-clamping glue joints (Tenso) & flat-pack knockdown (Clamex) for 90" tall oven, fridge & pantry towers',
   },
   {
     id: 'festool-domino',
     name: 'Festool Domino DF 500 Q-Set + Pro Mount (4/5/6/8/10mm Tenons)',
     category: 'joinery',
     enabled: true,
-    notes: 'Flush face-aligned end panels, fixed appliance shelves & carcass joinery',
+    notes: 'Doubled double-oven support shelf, floating white oak shelves, stepped hood & flush face-aligned frames',
   },
   {
     id: 'festool-of-1400',
     name: 'Festool OF 1400 EQ Plunge Router + 491469 Edge Guide + Extension Table + ToolCurve Anti-Tip',
     category: 'routing',
     enabled: true,
-    notes: 'Dust-free recessed LED channel dadoes, back rabbets, template routing & LR 32 ready',
+    notes: 'Batch 6×6mm rear back grooves (18.5mm inset), recessed LED channel dadoes & template routing',
   },
   {
     id: 'dewalt-trim-router',
@@ -689,10 +738,10 @@ export const DEFAULT_SHOP_TOOLS: ShopToolItem[] = [
   },
   {
     id: 'dewalt-router-table',
-    name: 'DeWalt DW618 2-1/4 HP Router Table + Whiteside 6009 Shaker Set + JessEm/Amana 1/2" Bits',
+    name: 'DeWalt DW618 2-1/4 HP Router Table + Whiteside 6009 Shaker Set + JessEm/Amana 1/2" Bits (Garage)',
     category: 'routing',
     enabled: true,
-    notes: '5-piece Shaker cope-and-stick rails/stiles, JessEm metric setting gauge & KM brass bushings',
+    notes: 'Garage pre-milling for all 5-piece Shaker doors, drawer fronts, island panels & applied tall ends',
   },
   {
     id: 'thickness-planer',
@@ -706,44 +755,54 @@ export const DEFAULT_SHOP_TOOLS: ShopToolItem[] = [
     name: 'FastCap Edge Banding Suite (Quad Trimmer, Macro Flush Pliers 80487, SpeedRoller Pro + Iron)',
     category: 'routing',
     enabled: true,
-    notes: 'Pre-glued wood veneer banding application & flush trimming onsite or in garage',
+    notes: 'Pre-glued wood veneer banding on full 96" rip strips before MFT crosscuts',
   },
   {
     id: 'mft3-benchdog-tso',
-    name: 'Festool MFT/3 + TSO Parallel Guides (w/ Narrow Stock Pro) + Benchdog 1150mm MK2 & UJK Parf',
+    name: 'Festool MFT/3 Cart (Garage) + TSO Parallel Guides (w/ Narrow Stock Pro) + UJK Parf + COMBI MAX 160mm',
     category: 'mft_layout',
     enabled: true,
-    notes: 'Dead-square repeatable panel crosscuts, batch rips & COMBI MAX 160mm / Pica 30402 layout',
+    notes: 'Garage MFT cart stays home; TSO Parallel Guides, Rail Square & COMBI MAX 160mm travel onsite',
   },
   {
     id: 'true-position-hardware-jigs',
-    name: 'True Position Tools MAX Hardware & Shelf-Pin Jig + Milescraft 7300 + Kreg/RUITOOL/Rockler Jigs',
+    name: 'True Position Tools MAX Hardware & Shelf-Pin Jig + Milescraft 7300 + Kreg KHI-Slide / RUITOOL Door Jigs',
     category: 'joinery',
     enabled: true,
-    notes: 'Hand-calibrated 32mm shelf pins, long pulls, 35mm Euro hinges, Blum slide & door mounting jigs',
+    notes: '32mm pantry shelf pins, pulls/knobs, 35mm Euro hinge cups & solo door hanging',
   },
   {
     id: 'hafele-axilo-clamps',
-    name: 'Hafele AXILO Leveling Foot System (Adjusting + Extension Tools) + Bessey BES8511 & WEN CL436R',
+    name: 'Bessey BES8511 Cabinet Alignment Clamps + WEN CL436R + DeWalt Laser (DW0737/DW0881T) + Hafele AXILO (Optional)',
     category: 'mft_layout',
     enabled: true,
-    notes: 'Laser-level base cabinets from the front without toe-kick ladders + cabinet alignment clamps',
+    notes: 'Dead-flush frameless box ganging, laser leveling for 100mm toe-kick ladders (or optional AXILO legs) & Franklin stud mapping',
   },
   {
     id: 'dewalt-festool-drilling',
-    name: 'DeWalt 20V Drills (ATOMIC Multi-Head, DCD1007, DCF850B), 18GA Stapler, 18GA Brad & 23GA Pin Nailers',
+    name: 'DeWalt 20V Drills (ATOMIC Multi-Head, DCD1007, DCF850B), DCN681B 18GA Stapler, 18GA Brad & 23GA Pin Nailers',
     category: 'drilling_sanding',
     enabled: true,
-    notes: 'KM Tools 15-pc metric negative-rake brad points, Rockler Forstners & Festool 3.5mm Centrotec',
-  },
-  {
-    id: 'festool-sanding-dust',
-    name: 'Festool CT 26 Dust Extractor + Rockler HEPA Extractor (+ Festool 150mm & RTS 400 Sanders)',
-    category: 'dust',
-    enabled: true,
-    notes: 'Tool-activated HEPA dust extraction across track saw, OF 1400, Zeta P2, Domino & miter saw',
+    notes: 'Sub-flush 1-1/4" anti-skate tack staples, KM Tools metric negative-rake brad points & Festool 3.5mm Centrotec',
   },
 ];
+
+/**
+ * Merges newly added/updated built-in shop tools into an existing saved tool list,
+ * preserving user enable/disable preferences and any custom-* tools.
+ */
+export function mergeDefaultShopTools(existing?: ShopToolItem[]): ShopToolItem[] {
+  if (!existing || existing.length === 0) {
+    return DEFAULT_SHOP_TOOLS.map((t) => ({ ...t }));
+  }
+  const existingById = new Map(existing.map((t) => [t.id, t]));
+  const mergedBuiltIns = DEFAULT_SHOP_TOOLS.map((def) => {
+    const prev = existingById.get(def.id);
+    return prev ? { ...def, enabled: prev.enabled } : { ...def };
+  });
+  const customTools = existing.filter((t) => t.id.startsWith('custom-'));
+  return [...mergedBuiltIns, ...customTools];
+}
 
 export const DEFAULT_MATERIAL_PRICING: MaterialPricing = {
   carcassPlySheetUsd: 95,

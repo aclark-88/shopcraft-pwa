@@ -7,7 +7,7 @@ import type {
   Room,
   SketchData,
 } from '../types/cabinet';
-import { DEFAULT_SHOP_SPECS, type ShopSpecs } from '../types/specs';
+import { DEFAULT_SHOP_SPECS, mergeDefaultShopTools, type ShopSpecs } from '../types/specs';
 
 export class ShopCraftDatabase extends Dexie {
   projects!: Table<Project, string>;
@@ -333,14 +333,11 @@ export async function ensureInitialData(): Promise<AppSettingsRecord> {
     return fresh;
   }
 
-  // Merge with DEFAULT_SHOP_SPECS so newly added spec fields always have defaults
+  // Merge with DEFAULT_SHOP_SPECS so newly added spec fields & new shop tools always populate
   const mergedSpecs: ShopSpecs = {
     ...DEFAULT_SHOP_SPECS,
     ...existingSettings.shopSpecs,
-    shopTools:
-      existingSettings.shopSpecs?.shopTools && existingSettings.shopSpecs.shopTools.length > 0
-        ? existingSettings.shopSpecs.shopTools
-        : DEFAULT_SHOP_SPECS.shopTools,
+    shopTools: mergeDefaultShopTools(existingSettings.shopSpecs?.shopTools),
     pricing: {
       ...DEFAULT_SHOP_SPECS.pricing,
       ...(existingSettings.shopSpecs?.pricing ?? {}),
@@ -514,7 +511,11 @@ export async function importDatabaseFromJson(jsonText: string): Promise<{
           githubGistToken: existing.githubGistToken,
           githubGistId: existing.githubGistId ?? parsed.settings.githubGistId,
           autoSyncEnabled: existing.autoSyncEnabled ?? parsed.settings.autoSyncEnabled,
-          shopSpecs: { ...DEFAULT_SHOP_SPECS, ...parsed.settings.shopSpecs },
+          shopSpecs: {
+            ...DEFAULT_SHOP_SPECS,
+            ...parsed.settings.shopSpecs,
+            shopTools: mergeDefaultShopTools(parsed.settings.shopSpecs.shopTools),
+          },
           updatedAt: Date.now(),
         });
       }

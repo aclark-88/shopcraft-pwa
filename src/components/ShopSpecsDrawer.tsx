@@ -21,6 +21,7 @@ import {
   DOOR_STYLE_OPTIONS,
   getBlumSlideSpec,
   JOINERY_OPTIONS,
+  mergeDefaultShopTools,
   PAINT_COLOR_PRESETS,
   WOOD_SPECIES_OPTIONS,
   type ShopSpecs,
@@ -1258,13 +1259,27 @@ export function ShopSpecsDrawer({
           {/* Section 6: My Shop Tools (Full Cabinet Shop, No CNC) */}
           {showSec('tools') && (
           <section className="space-y-3">
-            <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              <Hammer className="h-3.5 w-3.5 text-amber-500" />
-              6. My Shop Tools (Full Cabinet Shop — No CNC)
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <Hammer className="h-3.5 w-3.5 text-amber-500" />
+                6. My Shop Tools ({specs.shopTools.filter((t) => t.enabled).length} Active — No CNC)
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateSpecs({ shopTools: mergeDefaultShopTools(specs.shopTools) });
+                  setBackupStatus(
+                    'Synced My Shop Tools with your latest Rockler cart, Festool CSC SYS 50, BORA/TrackTubes & UK jig loadout.',
+                  );
+                }}
+                className="rounded-lg border border-amber-400/70 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200"
+              >
+                Sync Latest Tool Loadout
+              </button>
+            </div>
             <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Pre-loaded from your confirmed workshop setup. Fed into cut-sequence tool recommendations and the AI Cabinet Architect.
+                Pre-loaded from your confirmed workshop + Rockler onsite kit. Fed into cut-sequence recommendations and the AI Cabinet Architect.
               </p>
               <div className="space-y-1.5">
                 {specs.shopTools.map((tool) => (
