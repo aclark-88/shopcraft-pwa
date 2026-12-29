@@ -1502,12 +1502,16 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
   const openingW = build.openingWidth;
   const backT =
     specs.backStyle === 'full_inset' ? specs.fullBackThickness : specs.thinBackThickness;
+  const backGrooveD =
+    specs.backStyle === 'captured_nailers' ? Math.max(0, specs.backGrooveDepthMm ?? 6) : 0;
+  const backNailerInset =
+    specs.backStyle === 'captured_nailers' ? Math.max(T, specs.backNailerInsetMm ?? T) : 0;
   const backRecess = Math.max(0, specs.backRecessMm ?? 0);
   const isIntegratedToeKick = !isWall && specs.toeKickStyle === 'integrated_notched';
   const isSidesOnBottom =
     !isWall &&
     !isIntegratedToeKick &&
-    (specs.bottomStyle ?? 'sides_on_bottom') === 'sides_on_bottom';
+    (specs.bottomStyle ?? 'between_sides') === 'sides_on_bottom';
   const sideRenderH = isSidesOnBottom ? boxH - T : boxH;
   const sideRenderCenterY = isSidesOnBottom ? boxBottomY + T + sideRenderH / 2 : boxCenterY;
   const bottomRenderW = isSidesOnBottom ? W : openingW;
@@ -2333,17 +2337,105 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
           );
         })()}
 
-      {/* Toe-Kick Ladder Base */}
-      {!isWall && (
+      {/* Toe-Kick Base: Separate Side-Aligned Ladder (Default) vs Hafele AXILO Leveling Feet vs Integrated Notched */}
+      {!isWall && specs.toeKickStyle === 'axilo_legs' ? (() => {
+        const legCols = W >= 900 ? [-W / 2 + 42, 0, W / 2 - 42] : [-W / 2 + 42, W / 2 - 42];
+        const frontLegZ = D / 2 - specs.toeKickDepth - 24;
+        const rearLegZ = -D / 2 + 48;
+        const legY = tkH / 2 - ex * 0.45;
+        return (
+          <group>
+            {legCols.map((lx, idx) => (
+              <group key={`axilo-col-${idx}`}>
+                <mesh
+                  geometry={UNIT_CYLINDER_GEO}
+                  position={[lx * S, legY * S, frontLegZ * S]}
+                  scale={[16 * S, tkH * S, 16 * S]}
+                  material={getCachedStandardMaterial({ color: '#27272a', roughness: 0.6 })}
+                  onClick={makeClick(`${cabinet.id}-tk-fascia`, 'Hafele AXILO Leveling Foot (Front)', tkH, 32, 32)}
+                />
+                <mesh
+                  geometry={UNIT_CYLINDER_GEO}
+                  position={[lx * S, legY * S, rearLegZ * S]}
+                  scale={[16 * S, tkH * S, 16 * S]}
+                  material={getCachedStandardMaterial({ color: '#27272a', roughness: 0.6 })}
+                  onClick={makeClick(`${cabinet.id}-tk-fascia`, 'Hafele AXILO Leveling Foot (Rear)', tkH, 32, 32)}
+                />
+              </group>
+            ))}
+            <BoxPart
+              id={`${cabinet.id}-tk-fascia`}
+              pos={[0, tkH / 2 + 1.5 - ex * 0.45, D / 2 - specs.toeKickDepth - T / 2 + ex * 0.5]}
+              size={[W - 2, Math.max(40, tkH - 3), T]}
+              color={toeKickColor}
+              selected={selectedPartId === `${cabinet.id}-tk-fascia`}
+              onClick={makeClick(`${cabinet.id}-tk-fascia`, 'Clip-On AXILO Toe-Kick Fascia', W, Math.max(40, tkH - 3), T)}
+            />
+          </group>
+        );
+      })() : !isWall && specs.toeKickStyle === 'separate_ladder' ? (() => {
+        const ladderD = Math.max(100, D - specs.toeKickDepth);
+        const frontRailZ = D / 2 - specs.toeKickDepth - T / 2;
+        const rearRailZ = -D / 2 + T / 2;
+        const sleeperLen = Math.max(50, ladderD - 2 * T);
+        const sleeperCenterZ = (frontRailZ + rearRailZ) / 2;
+        const sleeperCount = Math.max(2, Math.ceil(W / 450) + 1);
+        // Outer sleepers sit FLUSH directly under Left & Right 768mm cabinet sides!
+        const sleeperXs: number[] = Array.from({ length: sleeperCount }, (_, i) =>
+          sleeperCount === 1
+            ? 0
+            : -W / 2 + T / 2 + ((W - T) * i) / (sleeperCount - 1),
+        );
+        const ladderY = tkH / 2 - ex * 0.55;
+        return (
+          <group>
+            <BoxPart
+              id={`${cabinet.id}-tk-rails`}
+              pos={[0, ladderY, frontRailZ]}
+              size={[W - 1, tkH, T]}
+              color={toeKickColor}
+              selected={selectedPartId === `${cabinet.id}-tk-rails`}
+              onClick={makeClick(`${cabinet.id}-tk-rails`, 'Separate Toe-Kick Ladder Front Rail', W, tkH, T)}
+            />
+            <BoxPart
+              id={`${cabinet.id}-tk-rails-r`}
+              pos={[0, ladderY, rearRailZ]}
+              size={[W - 1, tkH, T]}
+              color={toeKickColor}
+              selected={selectedPartId === `${cabinet.id}-tk-rails`}
+              onClick={makeClick(`${cabinet.id}-tk-rails`, 'Separate Toe-Kick Ladder Rear Rail', W, tkH, T)}
+            />
+            {sleeperXs.map((sx, idx) => (
+              <BoxPart
+                key={`tk-sleeper-${idx}`}
+                id={`${cabinet.id}-tk-sleepers-${idx}`}
+                pos={[sx, ladderY, sleeperCenterZ]}
+                size={[T, tkH, sleeperLen]}
+                color={plyColor}
+                selected={selectedPartId === `${cabinet.id}-tk-sleepers`}
+                onClick={makeClick(
+                  `${cabinet.id}-tk-sleepers`,
+                  idx === 0 || idx === sleeperXs.length - 1
+                    ? 'Toe-Kick Cross Sleeper (Aligned Under Side)'
+                    : 'Toe-Kick Center Cross Sleeper',
+                  sleeperLen,
+                  tkH,
+                  T,
+                )}
+              />
+            ))}
+          </group>
+        );
+      })() : !isWall ? (
         <BoxPart
           id={`${cabinet.id}-tk-rails`}
-          pos={[0, tkH / 2 - ex * 0.4, -specs.toeKickDepth / 2]}
-          size={[W - 2, tkH, D - specs.toeKickDepth]}
+          pos={[0, tkH / 2 - ex * 0.4, D / 2 - specs.toeKickDepth - T / 2]}
+          size={[openingW, tkH, T]}
           color={toeKickColor}
           selected={selectedPartId === `${cabinet.id}-tk-rails`}
-          onClick={makeClick(`${cabinet.id}-tk-rails`, 'Toe-Kick Base', W, tkH, T)}
+          onClick={makeClick(`${cabinet.id}-tk-rails`, 'Integrated Toe-Kick Board', openingW, tkH, T)}
         />
-      )}
+      ) : null}
 
       {/* Left Carcass Side */}
       <BoxPart
@@ -2365,10 +2457,10 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
         onClick={makeClick(`${cabinet.id}-sides`, 'Carcass Right Side', sideRenderH, D, T)}
       />
 
-      {/* Bottom Deck (Full width under sides for AXILO compression, or between sides) */}
+      {/* Bottom Deck (Captured between full-height sides by default, or full width under sides) */}
       <BoxPart
         id={`${cabinet.id}-bottom`}
-        pos={[0, boxBottomY + T / 2, 0]}
+        pos={[0, boxBottomY + T / 2 - ex * 0.15, 0]}
         size={[bottomRenderW, T, D]}
         color={cabinet.type === 'island_feeding_niche' ? nicheLinerColor : plyColor}
         selected={selectedPartId === `${cabinet.id}-bottom`}
@@ -2410,7 +2502,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
             pos={[
               0,
               boxBottomY + boxH - T / 2 + ex * 0.4,
-              -D / 2 + backRecess + backT + specs.topStretcherWidth / 2,
+              -D / 2 + backRecess + backNailerInset + backT + specs.topStretcherWidth / 2,
             ]}
             size={[openingW, T, specs.topStretcherWidth]}
             color={plyColor}
@@ -2426,7 +2518,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
         </>
       )}
 
-      {/* Back Panel (Split/Ventilated for Appliance Cabinet, Full Inset or 1/4" Captured otherwise) */}
+      {/* Back Panel (1/4" Grooved Back + 3/4" Inset Rear Nailers OR Full 3/4" Inset Back) */}
       {cabinet.type === 'appliance_cabinet' && cabinet.applianceConfig?.ventilatedBack ? (
         <>
           <BoxPart
@@ -2434,7 +2526,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
             pos={[
               0,
               boxBottomY + T + cabinet.applianceConfig.cutoutElevationFromBottom / 2,
-              -D / 2 + backT / 2 - ex,
+              -D / 2 + backRecess + backNailerInset + backT / 2 - ex * 0.75,
             ]}
             size={[openingW, Math.max(40, cabinet.applianceConfig.cutoutElevationFromBottom - T), backT]}
             color={backColor}
@@ -2456,7 +2548,7 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
                       cabinet.applianceConfig.cutoutHeight,
                   ) /
                     2,
-                -D / 2 + backT / 2 - ex,
+                -D / 2 + backRecess + backNailerInset + backT / 2 - ex * 0.75,
               ]}
               size={[
                 openingW,
@@ -2477,8 +2569,16 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
       ) : (
         <BoxPart
           id={specs.backStyle === 'full_inset' ? `${cabinet.id}-back-full` : `${cabinet.id}-back-thin`}
-          pos={[0, boxCenterY, -D / 2 + backRecess + backT / 2 - ex]}
-          size={[openingW, build.interiorHeight, backT]}
+          pos={[0, boxCenterY, -D / 2 + backRecess + backNailerInset + backT / 2 - ex * 0.75]}
+          size={[
+            specs.backStyle === 'captured_nailers'
+              ? openingW + (backGrooveD > 0 ? Math.max(0, 2 * backGrooveD - 1) : 0)
+              : openingW,
+            specs.backStyle === 'captured_nailers'
+              ? build.interiorHeight + (backGrooveD > 0 ? Math.max(0, 2 * backGrooveD - 1) : 0)
+              : build.interiorHeight,
+            backT,
+          ]}
           color={cabinet.type === 'island_feeding_niche' ? nicheLinerColor : backColor}
           selected={
             selectedPartId === `${cabinet.id}-back-full` ||
@@ -2486,12 +2586,42 @@ export const Cabinet3DModel = memo(function Cabinet3DModel({
           }
           onClick={makeClick(
             specs.backStyle === 'full_inset' ? `${cabinet.id}-back-full` : `${cabinet.id}-back-thin`,
-            'Carcass Back Panel',
+            specs.backStyle === 'captured_nailers' ? '1/4" Grooved Back Panel' : 'Full 3/4" Inset Back Panel',
             build.interiorHeight,
             openingW,
             backT,
           )}
         />
+      )}
+
+      {/* 3/4" Inset Rear Nailer Strips (Top & Bottom — seated behind 1/4" grooved back inside 3/4" rear inset!) */}
+      {specs.backStyle === 'captured_nailers' && (
+        <>
+          <BoxPart
+            id={`${cabinet.id}-rear-nailers-top`}
+            pos={[
+              0,
+              boxBottomY + boxH - T - specs.nailerStripWidth / 2,
+              -D / 2 + backRecess + T / 2 - ex * 1.15,
+            ]}
+            size={[openingW, specs.nailerStripWidth, T]}
+            color={plyColor}
+            selected={selectedPartId === `${cabinet.id}-rear-nailers`}
+            onClick={makeClick(`${cabinet.id}-rear-nailers`, 'Top 3/4" Inset Rear Nailer', openingW, specs.nailerStripWidth, T)}
+          />
+          <BoxPart
+            id={`${cabinet.id}-rear-nailers-bot`}
+            pos={[
+              0,
+              boxBottomY + T + specs.nailerStripWidth / 2,
+              -D / 2 + backRecess + T / 2 - ex * 1.15,
+            ]}
+            size={[openingW, specs.nailerStripWidth, T]}
+            color={plyColor}
+            selected={selectedPartId === `${cabinet.id}-rear-nailers`}
+            onClick={makeClick(`${cabinet.id}-rear-nailers`, 'Bottom 3/4" Inset Rear Nailer', openingW, specs.nailerStripWidth, T)}
+          />
+        </>
       )}
 
       {/* Appliance Cabinet Reinforced Shelf, Cutout Header & Built-In Microwave Drawer 3D */}

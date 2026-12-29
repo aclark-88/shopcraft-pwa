@@ -17,7 +17,14 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { getBlumSlideSpec, JOINERY_OPTIONS, type ShopSpecs } from '../types/specs';
+import {
+  DOOR_STYLE_OPTIONS,
+  getBlumSlideSpec,
+  JOINERY_OPTIONS,
+  PAINT_COLOR_PRESETS,
+  WOOD_SPECIES_OPTIONS,
+  type ShopSpecs,
+} from '../types/specs';
 import { calculateDoorOverlay } from '../engine/math';
 import {
   testGeminiConnection,
@@ -30,6 +37,7 @@ import {
   exportDatabaseToJson,
   importDatabaseFromJson,
   resetShopSpecs,
+  syncFloorCabinetHeightsToToeKick,
 } from '../db/database';
 import {
   pullBackupFromPrivateGist,
@@ -79,8 +87,12 @@ export function ShopSpecsDrawer({
 }: ShopSpecsDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const syncSectionRef = useRef<HTMLElement>(null);
+  const [activeCategory, setActiveCategory] = useState<
+    'all' | 'carcass' | 'materials' | 'drawers' | 'style' | 'tools'
+  >('all');
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [joineryApplyMsg, setJoineryApplyMsg] = useState<string | null>(null);
+  const [toeKickSyncMsg, setToeKickSyncMsg] = useState<string | null>(null);
   const [gistBusy, setGistBusy] = useState(false);
   const [geminiTesting, setGeminiTesting] = useState(false);
   const [geminiTestResult, setGeminiTestResult] = useState<GeminiConnectionTestResult | null>(null);
@@ -209,6 +221,48 @@ export function ShopSpecsDrawer({
 
   const overlay = calculateDoorOverlay(specs);
   const blum = getBlumSlideSpec(specs);
+  const ctThick = specs.countertop?.enabled !== false ? (specs.countertop?.thicknessMm ?? 38) : 0;
+  const standardTotalBaseH = 768 + specs.toeKickHeight;
+  const finishedCounterH = standardTotalBaseH + ctThick;
+  const showSec = (cat: 'carcass' | 'materials' | 'drawers' | 'style' | 'tools') =>
+    activeCategory === 'all' || activeCategory === cat;
+
+  const handleToeKickHeightChange = async (nextHeightMm: number) => {
+    const prev = specs.toeKickHeight;
+    onUpdateSpecs({ toeKickHeight: nextHeightMm });
+    if (Math.abs(nextHeightMm - prev) >= 0.1) {
+      const updatedCount = await syncFloorCabinetHeightsToToeKick(prev, nextHeightMm);
+      if (updatedCount > 0) {
+        setToeKickSyncMsg(
+          `Synced ${updatedCount} floor cabinet(s) so carcass boxes stay locked at 768mm (32mm grid) + ${nextHeightMm}mm base.`,
+        );
+        window.setTimeout(() => setToeKickSyncMsg(null), 4500);
+      }
+    }
+  };
+
+  const handleApplyStandard32mmPreset = async () => {
+    const prevTk = specs.toeKickHeight;
+    onUpdateSpecs({
+      bottomStyle: 'between_sides',
+      backStyle: 'captured_nailers',
+      backGrooveDepthMm: 6,
+      backNailerInsetMm: specs.carcassThickness,
+      backRecessMm: 0,
+      toeKickStyle: 'separate_ladder',
+      toeKickHeight: 100,
+      toeKickDepth: 75,
+      defaultJoineryMethod: 'screw_staple',
+      drawerJoineryMethod: 'pocket_hole',
+    });
+    if (prevTk !== 100) {
+      await syncFloorCabinetHeightsToToeKick(prevTk, 100);
+    }
+    setToeKickSyncMsg(
+      'Applied Standard 32mm Preset: 768mm Captured-Bottom Box · 100mm Separate Toe-Kick Ladder · 1/4" Grooved Back + 3/4" Inset Nailers.',
+    );
+    window.setTimeout(() => setToeKickSyncMsg(null), 4500);
+  };
 
   const handleExport = async () => {
     const json = await exportDatabaseToJson();
@@ -259,10 +313,10 @@ export function ShopSpecsDrawer({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                My Shop Specs
+                Master Project Settings
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Calipered materials, 32mm rules &amp; Blum undermount engine
+                Project-wide carcass assembly, toe-kick/feet, materials, joinery &amp; style
               </p>
             </div>
           </div>
@@ -270,15 +324,76 @@ export function ShopSpecsDrawer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close My Shop Specs"
+            aria-label="Close Master Project Settings"
             className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
+        {/* Sticky Live Project Standards Bar + Quick Section Tabs */}
+        <div className="shrink-0 space-y-2 border-b border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-900 px-3 py-2 text-[11px] text-white dark:bg-slate-950">
+            <div className="font-mono">
+              <span className="text-amber-400 font-bold">768mm Box</span> (24×32mm) +{' '}
+              <span className="font-bold">{specs.toeKickHeight}mm</span>{' '}
+              {specs.toeKickStyle === 'separate_ladder'
+                ? 'Separate Ladder'
+                : specs.toeKickStyle === 'axilo_legs'
+                  ? 'AXILO Feet'
+                  : 'Notched'}{' '}
+              = <span className="font-bold">{standardTotalBaseH}mm</span>
+              {ctThick > 0 && (
+                <span className="text-slate-300">
+                  {' '}
+                  · +{ctThick}mm Top = <strong className="text-emerald-300">{finishedCounterH}mm</strong>
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleApplyStandard32mmPreset()}
+              className="rounded bg-amber-400 px-2.5 py-1 text-[10px] font-extrabold text-slate-950 uppercase hover:bg-amber-300"
+            >
+              Apply 32mm Standard
+            </button>
+          </div>
+
+          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+            {(
+              [
+                ['all', 'All Settings'],
+                ['carcass', 'Carcass & Toe-Kick'],
+                ['materials', 'Materials'],
+                ['drawers', 'Drawers & 32mm'],
+                ['style', 'Doors & Style'],
+                ['tools', 'Tools & Sync'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActiveCategory(key)}
+                className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                  activeCategory === key
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Scrollable Content */}
         <div className="safe-bottom flex-1 space-y-6 overflow-y-auto p-4 pb-12">
+          {toeKickSyncMsg && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+              {toeKickSyncMsg}
+            </div>
+          )}
+
           {/* Live Hinge Overlay Guard Banner */}
           <div
             className={`flex items-start gap-3 rounded-xl border p-3.5 ${
@@ -308,35 +423,88 @@ export function ShopSpecsDrawer({
             </div>
           </div>
 
-          {/* Section 1: Material Thicknesses */}
+          {/* Section 1: Master Carcass Assembly, Toe-Kick Base & Joinery */}
+          {showSec('carcass') && (
           <section className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              1. Actual Calipered Material Thicknesses
+              1. Master Carcass Assembly, Toe-Kick Base &amp; Joinery
             </h3>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <DimensionInput
-                label='Carcass Plywood (3/4" Nom.)'
-                helper="Typical actuals: 18.0, 18.25, 18.5, 19.0mm"
-                valueMm={specs.carcassThickness}
-                unit={specs.unit}
-                minMm={12}
-                maxMm={25}
-                stepMm={0.25}
-                onChangeMm={(v) => onUpdateSpecs({ carcassThickness: v })}
-              />
-              <DimensionInput
-                label="Edge Banding Thickness"
-                helper="Standard 0.5mm or 1.0mm PVC/wood tape"
-                valueMm={specs.edgeBandingThickness}
-                unit={specs.unit}
-                minMm={0}
-                maxMm={3}
-                stepMm={0.5}
-                onChangeMm={(v) => onUpdateSpecs({ edgeBandingThickness: v })}
-              />
+
+            {/* Toe-Kick / Base System (Separate Ladder Default vs Hafele AXILO Feet vs Notched) */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="mb-1 text-sm font-medium text-slate-800 dark:text-slate-100">
+                Toe-Kick / Base Leveling System
+              </div>
+              <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
+                Standard base carcasses stay locked at <strong>768mm (24 × 32mm)</strong> atop your chosen toe-kick or leveling foot height.
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ toeKickStyle: 'separate_ladder' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.toeKickStyle === 'separate_ladder'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>Separate Toe-Kick Ladder</div>
+                  <div className="font-normal opacity-80">Level once · Ribs aligned directly under 768mm sides</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ toeKickStyle: 'axilo_legs' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.toeKickStyle === 'axilo_legs'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>Hafele AXILO Leveling Feet</div>
+                  <div className="font-normal opacity-80">Adjustable feet + clip-on fascia (accounts for foot height)</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ toeKickStyle: 'integrated_notched' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.toeKickStyle === 'integrated_notched'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>Integrated Notched Sides</div>
+                  <div className="font-normal opacity-80">Full-height sides w/ front bottom cutout</div>
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <DimensionInput
+                  label={
+                    specs.toeKickStyle === 'axilo_legs'
+                      ? 'Leveling Foot Height (AXILO)'
+                      : 'Separate Toe-Kick Ladder Height'
+                  }
+                  helper="Auto-keeps floor carcass boxes locked at 768mm (32mm grid)"
+                  valueMm={specs.toeKickHeight}
+                  unit={specs.unit}
+                  minMm={75}
+                  maxMm={150}
+                  stepMm={5}
+                  onChangeMm={(v) => void handleToeKickHeightChange(v)}
+                />
+                <DimensionInput
+                  label="Toe-Kick Setback Depth"
+                  helper="Standard 75mm (3 in.) toe recess"
+                  valueMm={specs.toeKickDepth}
+                  unit={specs.unit}
+                  minMm={50}
+                  maxMm={120}
+                  stepMm={5}
+                  onChangeMm={(v) => onUpdateSpecs({ toeKickDepth: v })}
+                />
+              </div>
             </div>
 
-            {/* Carcass Bottom Panel Style Toggle (AXILO Compression vs Classic) */}
+            {/* Carcass Bottom Panel Style Toggle (Captured Between Sides Default vs Sides on Bottom) */}
             <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
               <div className="mb-2 text-sm font-medium text-slate-800 dark:text-slate-100">
                 Base &amp; Tall Bottom Construction
@@ -344,32 +512,32 @@ export function ShopSpecsDrawer({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => onUpdateSpecs({ bottomStyle: 'sides_on_bottom' })}
+                  onClick={() => onUpdateSpecs({ bottomStyle: 'between_sides' })}
                   className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
-                    (specs.bottomStyle ?? 'sides_on_bottom') === 'sides_on_bottom'
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    (specs.bottomStyle ?? 'between_sides') === 'between_sides'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
                       : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
-                  <div>Sides on Bottom (AXILO)</div>
-                  <div className="font-normal opacity-80">Full-width bottom under sides · Stretchers captured</div>
+                  <div>Captured Bottom Between Sides</div>
+                  <div className="font-normal opacity-80">Full-height 768mm sides · Direct load into toe-kick ladder</div>
                 </button>
                 <button
                   type="button"
-                  onClick={() => onUpdateSpecs({ bottomStyle: 'between_sides' })}
+                  onClick={() => onUpdateSpecs({ bottomStyle: 'sides_on_bottom' })}
                   className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
-                    specs.bottomStyle === 'between_sides'
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    specs.bottomStyle === 'sides_on_bottom'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
                       : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
-                  <div>Bottom Between Sides</div>
-                  <div className="font-normal opacity-80">Full-height sides · Classic European butt-joint</div>
+                  <div>Sides on Top of Bottom</div>
+                  <div className="font-normal opacity-80">Full-width bottom under sides (optional for AXILO feet)</div>
                 </button>
               </div>
             </div>
 
-            {/* Carcass Back Panel Style Toggle */}
+            {/* Carcass Back Panel Style Toggle (1/4" Grooved + 3/4" Inset Nailers Default vs Full 3/4") */}
             <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
               <div className="mb-2 text-sm font-medium text-slate-800 dark:text-slate-100">
                 Carcass Back Construction
@@ -377,27 +545,27 @@ export function ShopSpecsDrawer({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  onClick={() => onUpdateSpecs({ backStyle: 'captured_nailers' })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                    specs.backStyle === 'captured_nailers'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <div>1/4&quot; Grooved Back + 3/4&quot; Inset Nailers</div>
+                  <div className="font-normal opacity-80">6mm dado groove · 3/4&quot; rear inset for flush nailers · Saves ply</div>
+                </button>
+                <button
+                  type="button"
                   onClick={() => onUpdateSpecs({ backStyle: 'full_inset' })}
                   className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
                     specs.backStyle === 'full_inset'
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
                       : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
                   <div>Full-Thickness Inset (3/4&quot;)</div>
-                  <div className="font-normal opacity-80">Max rigidity · Zero dadoes · Uses more 3/4&quot; ply</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSpecs({ backStyle: 'captured_nailers' })}
-                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
-                    specs.backStyle === 'captured_nailers'
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                  }`}
-                >
-                  <div>1/4&quot; Captured + Nailers</div>
-                  <div className="font-normal opacity-80">Saves 3–4 sheets of 3/4&quot; ply · Lighter boxes</div>
+                  <div className="font-normal opacity-80">Zero dadoes · Uses 3–4 more sheets of 3/4&quot; ply</div>
                 </button>
               </div>
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -423,6 +591,26 @@ export function ShopSpecsDrawer({
                       onChangeMm={(v) => onUpdateSpecs({ thinBackThickness: v })}
                     />
                     <DimensionInput
+                      label='Back Dado Groove Depth (1/4")'
+                      helper="Cut into sides & bottom (+2×depth − 1mm on back cut)"
+                      valueMm={specs.backGrooveDepthMm ?? 6}
+                      unit={specs.unit}
+                      minMm={0}
+                      maxMm={10}
+                      stepMm={0.5}
+                      onChangeMm={(v) => onUpdateSpecs({ backGrooveDepthMm: v })}
+                    />
+                    <DimensionInput
+                      label='Rear Nailer Inset (3/4")'
+                      helper="Inset behind 1/4 in. back so 3/4 in. nailers sit flush"
+                      valueMm={specs.backNailerInsetMm ?? specs.carcassThickness}
+                      unit={specs.unit}
+                      minMm={12}
+                      maxMm={25}
+                      stepMm={0.5}
+                      onChangeMm={(v) => onUpdateSpecs({ backNailerInsetMm: v })}
+                    />
+                    <DimensionInput
                       label='3/4" Nailer Strip Width'
                       valueMm={specs.nailerStripWidth}
                       unit={specs.unit}
@@ -434,8 +622,8 @@ export function ShopSpecsDrawer({
                   </>
                 )}
                 <DimensionInput
-                  label="Rear Scribe Recess"
-                  helper="0mm flush, or 10mm lip for scribing to wavy walls"
+                  label="Extra Rear Scribe Lip"
+                  helper="0mm flush with nailers, or 10mm lip for wavy walls"
                   valueMm={specs.backRecessMm ?? 0}
                   unit={specs.unit}
                   minMm={0}
@@ -497,9 +685,67 @@ export function ShopSpecsDrawer({
               </div>
             </div>
 
+            {/* Project Drawer Box Joinery Method */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="mb-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                Drawer Box Joinery (1/2&quot; UV Maple Blanks)
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {(
+                  [
+                    ['pocket_hole', 'Pocket Holes (Spotless Sides)', 'Captured front/back · 1" fine SML-F1 ≥32mm up'],
+                    ['rabbet_staple', 'Rabbet + ±15° Staples', '6×12.7mm rabbet on front/back · front/rear staples'],
+                    ['butt_staple', 'Butt + Side Staples', 'Fastest shop box · staples through outer sides'],
+                  ] as const
+                ).map(([id, label, desc]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onUpdateSpecs({ drawerJoineryMethod: id })}
+                    className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
+                      (specs.drawerJoineryMethod ?? 'pocket_hole') === id
+                        ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    <div>{label}</div>
+                    <div className="mt-0.5 font-normal opacity-80">{desc}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+          )}
+
+          {/* Section 2: Project Materials & Calipered Thicknesses */}
+          {showSec('materials') && (
+          <section className="space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              2. Project Materials &amp; Actual Calipered Thicknesses
+            </h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <DimensionInput
-                label='Drawer Box Stock (1/2" Maple)'
+                label='Carcass Plywood (3/4" Nom.)'
+                helper="Typical actuals: 18.0, 18.25, 18.5, 19.0mm"
+                valueMm={specs.carcassThickness}
+                unit={specs.unit}
+                minMm={12}
+                maxMm={25}
+                stepMm={0.25}
+                onChangeMm={(v) => onUpdateSpecs({ carcassThickness: v })}
+              />
+              <DimensionInput
+                label="Edge Banding Thickness"
+                helper="Standard 0.5mm or 1.0mm wood/PVC veneer"
+                valueMm={specs.edgeBandingThickness}
+                unit={specs.unit}
+                minMm={0}
+                maxMm={3}
+                stepMm={0.5}
+                onChangeMm={(v) => onUpdateSpecs({ edgeBandingThickness: v })}
+              />
+              <DimensionInput
+                label='Drawer Box Stock (1/2" UV Maple)'
                 helper="Used for Blum outside drawer width math"
                 valueMm={specs.drawerBoxThickness}
                 unit={specs.unit}
@@ -509,7 +755,7 @@ export function ShopSpecsDrawer({
                 onChangeMm={(v) => onUpdateSpecs({ drawerBoxThickness: v })}
               />
               <DimensionInput
-                label='Drawer Box Bottom (1/4")'
+                label='Drawer Box Bottom (1/4" UV Maple)'
                 valueMm={specs.drawerBottomThickness}
                 unit={specs.unit}
                 minMm={4}
@@ -517,13 +763,34 @@ export function ShopSpecsDrawer({
                 stepMm={0.5}
                 onChangeMm={(v) => onUpdateSpecs({ drawerBottomThickness: v })}
               />
+              <DimensionInput
+                label="Top Stretcher Width (Base Cabs)"
+                helper="Standard 100mm front & rear stretchers"
+                valueMm={specs.topStretcherWidth}
+                unit={specs.unit}
+                minMm={60}
+                maxMm={150}
+                stepMm={5}
+                onChangeMm={(v) => onUpdateSpecs({ topStretcherWidth: v })}
+              />
+              <DimensionInput
+                label="Festool Track-Saw Blade Kerf"
+                valueMm={specs.bladeKerf}
+                unit={specs.unit}
+                minMm={1.5}
+                maxMm={4}
+                stepMm={0.1}
+                onChangeMm={(v) => onUpdateSpecs({ bladeKerf: v })}
+              />
             </div>
           </section>
+          )}
 
-          {/* Section 2: Blum Undermount Slide Engine */}
+          {/* Section 3: Blum Undermount Slide Engine */}
+          {showSec('drawers') && (
           <section className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              2. Blum Undermount Slide Engine
+              3. Blum Undermount Slide Engine
             </h3>
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-700/80 dark:bg-slate-800/70">
               <div className="grid grid-cols-2 gap-2">
@@ -602,12 +869,124 @@ export function ShopSpecsDrawer({
               </div>
             </div>
           </section>
+          )}
 
-          {/* Section 3: 5-Piece Shaker Doors & Fronts (Router Table Tenon & Groove) */}
+          {/* Section 4: Doors, Finish Style, Countertops, Faux-Inset & Reveals */}
+          {showSec('style') && (
           <section className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              3. 5-Piece Shaker Doors &amp; Drawer Fronts (Router Table Tenon &amp; Groove)
+              4. Doors, Finish Style &amp; Countertops
             </h3>
+
+            {/* Project-Wide Door Style & Finish */}
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {DOOR_STYLE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateSpecs({ doorStyle: opt.id })}
+                    className={`min-h-10 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                      specs.doorStyle === opt.id
+                        ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    {opt.shortLabel}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ finishType: 'painted' })}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    specs.finishType === 'painted'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  Painted Enamel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSpecs({ finishType: 'wood_grain' })}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    specs.finishType === 'wood_grain'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  Natural Wood Grain
+                </button>
+                {specs.finishType === 'painted' ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {PAINT_COLOR_PRESETS.slice(0, 8).map((c) => (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        title={c.name}
+                        onClick={() => onUpdateSpecs({ paintColorHex: c.hex })}
+                        style={{ backgroundColor: c.hex }}
+                        className={`h-6 w-6 rounded-full border-2 ${
+                          specs.paintColorHex === c.hex
+                            ? 'border-amber-500 ring-2 ring-amber-400'
+                            : 'border-slate-300'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {WOOD_SPECIES_OPTIONS.map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => onUpdateSpecs({ woodSpecies: w.id })}
+                        className={`rounded border px-2 py-1 text-[11px] font-semibold ${
+                          specs.woodSpecies === w.id
+                            ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                            : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-2.5 dark:border-slate-700/70 sm:grid-cols-2">
+                <DimensionInput
+                  label="Countertop Slab Thickness"
+                  helper="30mm (3cm) or 38mm (1-1/2 in.)"
+                  valueMm={specs.countertop?.thicknessMm ?? 38}
+                  unit={specs.unit}
+                  minMm={20}
+                  maxMm={50}
+                  stepMm={2}
+                  onChangeMm={(v) =>
+                    onUpdateSpecs({
+                      countertop: { ...specs.countertop, thicknessMm: v },
+                    })
+                  }
+                />
+                <DimensionInput
+                  label="Countertop Front Overhang"
+                  helper="Default 38mm (1-1/2 in. past carcass)"
+                  valueMm={specs.countertop?.frontOverhangMm ?? 38}
+                  unit={specs.unit}
+                  minMm={15}
+                  maxMm={60}
+                  stepMm={2}
+                  onChangeMm={(v) =>
+                    onUpdateSpecs({
+                      countertop: { ...specs.countertop, frontOverhangMm: v },
+                    })
+                  }
+                />
+              </div>
+            </div>
+
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 dark:border-slate-700/80 dark:bg-slate-800/70 dark:text-slate-300">
               <div className="font-semibold text-slate-800 dark:text-slate-100">
                 Door Joinery: Router Table — Matched Tenon &amp; Groove Bit Set
@@ -720,11 +1099,13 @@ export function ShopSpecsDrawer({
               )}
             </div>
           </section>
+          )}
 
-          {/* Section 4: 32mm System, Faux-Inset Illusion, Reveals, Toe-Kick & Backsplash */}
+          {/* Section 4B: Faux-Inset Illusion, Reveals & Saw Rules */}
+          {showSec('style') && (
           <section className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              4. 32mm System, Faux-Inset Illusion, Reveals &amp; Toe-Kick
+              5. Faux-Inset Illusion, Reveals &amp; Backsplash
             </h3>
 
             {/* Faux-Inset Illusion Card */}
@@ -813,24 +1194,6 @@ export function ShopSpecsDrawer({
                 onChangeMm={(v) => onUpdateSpecs({ maxHingeOverlay: v })}
               />
               <DimensionInput
-                label="Toe-Kick Height"
-                valueMm={specs.toeKickHeight}
-                unit={specs.unit}
-                minMm={75}
-                maxMm={150}
-                stepMm={5}
-                onChangeMm={(v) => onUpdateSpecs({ toeKickHeight: v })}
-              />
-              <DimensionInput
-                label="Toe-Kick Setback Depth"
-                valueMm={specs.toeKickDepth}
-                unit={specs.unit}
-                minMm={50}
-                maxMm={120}
-                stepMm={5}
-                onChangeMm={(v) => onUpdateSpecs({ toeKickDepth: v })}
-              />
-              <DimensionInput
                 label="Ledgestone Backsplash Allowance"
                 helper="15–25mm wall-offset/scribe clearance"
                 valueMm={specs.backsplashAllowance}
@@ -839,15 +1202,6 @@ export function ShopSpecsDrawer({
                 maxMm={40}
                 stepMm={1}
                 onChangeMm={(v) => onUpdateSpecs({ backsplashAllowance: v })}
-              />
-              <DimensionInput
-                label="Festool Track-Saw Blade Kerf"
-                valueMm={specs.bladeKerf}
-                unit={specs.unit}
-                minMm={1.5}
-                maxMm={4}
-                stepMm={0.1}
-                onChangeMm={(v) => onUpdateSpecs({ bladeKerf: v })}
               />
               <DimensionInput
                 label='DeWalt 10" Table Saw Blade Kerf'
@@ -870,57 +1224,15 @@ export function ShopSpecsDrawer({
                 onChangeMm={(v) => onUpdateSpecs({ sheetTrimMargin: v })}
               />
             </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
-              <div className="mb-2 text-sm font-medium text-slate-800 dark:text-slate-100">
-                Toe-Kick Base Style
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSpecs({ toeKickStyle: 'axilo_legs' })}
-                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
-                    specs.toeKickStyle === 'axilo_legs'
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                  }`}
-                >
-                  <div>Hafele AXILO Legs</div>
-                  <div className="font-normal opacity-80">Zero ladder ply · Clip-on fascia</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSpecs({ toeKickStyle: 'separate_ladder' })}
-                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
-                    specs.toeKickStyle === 'separate_ladder'
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                  }`}
-                >
-                  <div>Separate Ladder Base</div>
-                  <div className="font-normal opacity-80">3/4&quot; ply rails &amp; sleepers</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSpecs({ toeKickStyle: 'integrated_notched' })}
-                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
-                    specs.toeKickStyle === 'integrated_notched'
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                  }`}
-                >
-                  <div>Integrated Notched Sides</div>
-                  <div className="font-normal opacity-80">Full-height sides w/ cutout</div>
-                </button>
-              </div>
-            </div>
           </section>
+          )}
 
-          {/* Section 5: My Shop Tools (Full Cabinet Shop, No CNC) */}
+          {/* Section 6: My Shop Tools (Full Cabinet Shop, No CNC) */}
+          {showSec('tools') && (
           <section className="space-y-3">
             <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <Hammer className="h-3.5 w-3.5 text-amber-500" />
-              5. My Shop Tools (Full Cabinet Shop — No CNC)
+              6. My Shop Tools (Full Cabinet Shop — No CNC)
             </h3>
             <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-800/70">
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -985,11 +1297,13 @@ export function ShopSpecsDrawer({
               </div>
             </div>
           </section>
+          )}
 
-          {/* Section 6: Gemini API Key, Automatic Private GitHub Gist Sync & Offline Backups */}
+          {/* Section 7: Gemini API Key, Automatic Private GitHub Gist Sync & Offline Backups */}
+          {(showSec('tools') || focusSyncSection) && (
           <section ref={syncSectionRef} className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              6. Auto Cloud Sync (PC ↔ iPad), AI Key &amp; Backups
+              7. Auto Cloud Sync (PC ↔ iPad), AI Key &amp; Backups
             </h3>
 
             {storageInfo && (
@@ -1230,6 +1544,7 @@ export function ShopSpecsDrawer({
               </p>
             )}
           </section>
+          )}
         </div>
       </div>
     </div>

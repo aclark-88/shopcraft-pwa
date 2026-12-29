@@ -282,11 +282,15 @@ describe('Full Cabinet-to-Parts Engine & Specialized Cabinets', () => {
 
     const thinBackResult = buildCabinet(cab, makeSpecs({ backStyle: 'captured_nailers' }));
     expect(thinBackResult.interiorDepth).toBe(585.5); // 610 - 6 - 18.5
-    expect(thinBackResult.parts.some((p) => p.id === 'db1-back-thin')).toBe(true);
+    const thinBack = thinBackResult.parts.find((p) => p.id === 'db1-back-thin');
+    expect(thinBack).toBeDefined();
+    // 1/4" grooved back adds (2 * 6mm - 1mm slip) = +11mm to openingWidth (725+11=736) and interiorHeight (731+11=742)
+    expect(thinBack?.width).toBe(736);
+    expect(thinBack?.length).toBe(742);
     expect(thinBackResult.parts.some((p) => p.id === 'db1-rear-nailers')).toBe(true);
   });
 
-  it('toggles Sides-on-Bottom (AXILO) vs Bottom-Between-Sides, rear scribe recess, and AXILO legs vs ladder base', () => {
+  it('defaults to 768mm full-height sides, captured bottom, 1/4" grooved back + 3/4" nailers, and separate 100mm toe-kick ladder (with AXILO option)', () => {
     const baseCab: Cabinet = {
       id: 'b-axilo',
       roomId: 'r1',
@@ -304,15 +308,27 @@ describe('Full Cabinet-to-Parts Engine & Specialized Cabinets', () => {
         { id: 's3', moduleUnits32mm: 10, slotType: 'drawer' },
       ],
       shelfCount: 0,
-      joineryMethod: 'zeta_p2',
+      joineryMethod: 'screw_staple',
     };
 
-    // Sides on Bottom + AXILO Legs + 10mm Rear Scribe Recess
+    // NEW PROJECT DEFAULT: 768mm sides, captured bottom, 1/4" grooved back + 3/4" inset nailers, separate 100mm ladder
+    const defaultRes = buildCabinet(baseCab, DEFAULT_SHOP_SPECS);
+    expect(defaultRes.boxHeight).toBe(768);
+    expect(defaultRes.parts.find((p) => p.id === 'b-axilo-sides')?.length).toBe(768);
+    expect(defaultRes.parts.find((p) => p.id === 'b-axilo-bottom')?.length).toBe(725);
+    expect(defaultRes.parts.find((p) => p.id === 'b-axilo-top-stretchers')?.length).toBe(725);
+    expect(defaultRes.parts.some((p) => p.id === 'b-axilo-back-thin')).toBe(true);
+    expect(defaultRes.parts.some((p) => p.id === 'b-axilo-rear-nailers')).toBe(true);
+    expect(defaultRes.parts.some((p) => p.id === 'b-axilo-tk-rails')).toBe(true);
+    expect(defaultRes.parts.some((p) => p.id === 'b-axilo-tk-sleepers')).toBe(true);
+
+    // Optional: Sides on Bottom + Hafele AXILO Leveling Feet + Full 3/4" Back + 10mm Scribe Recess
     const axiloRes = buildCabinet(
       baseCab,
       makeSpecs({
         bottomStyle: 'sides_on_bottom',
         toeKickStyle: 'axilo_legs',
+        backStyle: 'full_inset',
         backRecessMm: 10,
       }),
     );
@@ -325,20 +341,6 @@ describe('Full Cabinet-to-Parts Engine & Specialized Cabinets', () => {
     expect(axiloRes.interiorDepth).toBe(581.5); // 610 - 18.5 - 10mm recess
     expect(axiloRes.parts.some((p) => p.id === 'b-axilo-tk-fascia')).toBe(true);
     expect(axiloRes.parts.some((p) => p.id === 'b-axilo-tk-rails')).toBe(false);
-
-    // Classic Bottom-Between-Sides + Separate Ladder Base
-    const classicRes = buildCabinet(
-      baseCab,
-      makeSpecs({
-        bottomStyle: 'between_sides',
-        toeKickStyle: 'separate_ladder',
-        backRecessMm: 0,
-      }),
-    );
-    expect(classicRes.parts.find((p) => p.id === 'b-axilo-sides')?.length).toBe(768);
-    expect(classicRes.parts.find((p) => p.id === 'b-axilo-bottom')?.length).toBe(725);
-    expect(classicRes.parts.some((p) => p.id === 'b-axilo-tk-rails')).toBe(true);
-    expect(classicRes.parts.some((p) => p.id === 'b-axilo-tk-sleepers')).toBe(true);
 
     // Wall cabinets always keep bottom captured between full-height sides (even when sides_on_bottom is enabled)
     const wallCab: Cabinet = {
@@ -409,7 +411,7 @@ describe('Full Cabinet-to-Parts Engine & Specialized Cabinets', () => {
       },
     };
 
-    const res = buildCabinet(appCab, DEFAULT_SHOP_SPECS);
+    const res = buildCabinet(appCab, makeSpecs({ backStyle: 'full_inset' }));
     expect(res.issues.some((i) => i.code === 'APPLIANCE_CUTOUT_TOO_WIDE')).toBe(true);
     expect(res.parts.some((p) => p.id === 'app1-appliance-shelf')).toBe(true);
     expect(res.parts.some((p) => p.id === 'app1-back-lower')).toBe(true);

@@ -377,6 +377,8 @@ export type CarcassBottomStyle = 'sides_on_bottom' | 'between_sides';
 
 export type ToeKickStyle = 'axilo_legs' | 'separate_ladder' | 'integrated_notched';
 
+export type DrawerJoineryMethod = 'pocket_hole' | 'rabbet_staple' | 'butt_staple';
+
 export type BlumSlideSeries = 'tandem_563h' | 'movento_763';
 
 export type StandardSheetSize = '4x8' | '5x5';
@@ -440,14 +442,20 @@ export interface ShopSpecs {
   // --- Editable Material Thicknesses (Actual Calipered Values in mm) ---
   /** 3/4" nominal carcass plywood (default 18.5mm) */
   carcassThickness: number;
-  /** Carcass back construction: full-thickness inset or 1/4" captured + nailers */
+  /** Carcass back construction: 1/4" grooved back + 3/4" inset nailers (default) or full 3/4" inset */
   backStyle: BackPanelStyle;
-  /** Carcass bottom construction for floor cabinets: sides sitting ON TOP of full-width bottom (AXILO) vs bottom between sides */
+  /** Carcass bottom construction for floor cabinets: bottom captured between full-height sides (default) vs sides sitting ON TOP of bottom */
   bottomStyle: CarcassBottomStyle;
-  /** Rear scribe recess behind cabinet back panel (mm; 0mm flush or 10mm scribe lip) */
+  /** 1/4" back panel dado groove depth in carcass sides/bottom (default 6mm) */
+  backGrooveDepthMm: number;
+  /** Rear inset space behind 1/4" grooved back panel for flush 3/4" nailers (default 18.5mm / 3/4") */
+  backNailerInsetMm: number;
+  /** Optional extra rear scribe recess behind cabinet back/nailers (mm; 0mm flush or 10mm scribe lip) */
   backRecessMm: number;
   /** Default carcass joinery method for new cabinets (also overridable per cabinet) */
   defaultJoineryMethod: JoineryMethod;
+  /** Project-wide drawer box assembly method */
+  drawerJoineryMethod: DrawerJoineryMethod;
   /** Full-thickness inset back panel thickness (default 18.5mm) */
   fullBackThickness: number;
   /** 1/4" captured back panel thickness (default 6mm) */
@@ -743,12 +751,15 @@ export const DEFAULT_MATERIAL_PRICING: MaterialPricing = {
 export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   unit: 'mm',
 
-  // Materials (calipered actuals)
+  // Materials (calipered actuals) & Project-Wide Construction Standards
   carcassThickness: 18.5,
-  backStyle: 'full_inset',
-  bottomStyle: 'sides_on_bottom',
+  backStyle: 'captured_nailers',
+  bottomStyle: 'between_sides',
+  backGrooveDepthMm: 6,
+  backNailerInsetMm: 18.5,
   backRecessMm: 0,
   defaultJoineryMethod: 'screw_staple',
+  drawerJoineryMethod: 'pocket_hole',
   fullBackThickness: 18.5,
   thinBackThickness: 6,
   nailerStripWidth: 80,
@@ -774,7 +785,7 @@ export const DEFAULT_SHOP_SPECS: ShopSpecs = {
   topStretcherWidth: 100,
   toeKickHeight: 100,
   toeKickDepth: 75,
-  toeKickStyle: 'axilo_legs',
+  toeKickStyle: 'separate_ladder',
   backsplashAllowance: 20,
 
   // Faux-Inset Illusion System (flush vertical fillers & end panels — zero fake floating door face frames!)

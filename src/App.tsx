@@ -603,10 +603,11 @@ export function App() {
                 setFocusSyncSection(false);
                 setSpecsOpen(true);
               }}
-              className="flex h-9 items-center gap-1.5 rounded bg-white px-3 text-[11px] font-bold tracking-wider text-zinc-950 uppercase hover:bg-zinc-200"
+              title="Open Master Project Settings (carcass assembly, toe-kick/feet, materials, joinery & style)"
+              className="flex h-9 items-center gap-1.5 rounded bg-amber-400 px-3 text-[11px] font-extrabold tracking-wider text-zinc-950 uppercase hover:bg-amber-300"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Shop Specs</span>
+              <span className="hidden sm:inline">Master Settings</span>
             </button>
           </div>
         </div>

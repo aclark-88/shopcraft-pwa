@@ -65,6 +65,9 @@ export interface HardwareBomSummary {
   zetaP2ConnectorsCount: number;
   totalJoineryConnectors: number;
   connectorsCostUsd: number;
+  axiloLegsCount: number;
+  axiloLegsCostUsd: number;
+  toeKickLadderBasesCount: number;
   totalHardwareCostUsd: number;
 }
 
@@ -263,6 +266,8 @@ export function calculateProjectMaterials(
   let screwStapleCount = 0;
   let dominoConnectorsCount = 0;
   let zetaP2ConnectorsCount = 0;
+  let axiloLegsCount = 0;
+  let toeKickLadderBasesCount = 0;
 
   for (const r of buildResults) {
     slidesByLength[381] += r.hardware.blumSlidesByLength[381];
@@ -270,6 +275,13 @@ export function calculateProjectMaterials(
     slidesByLength[533] += r.hardware.blumSlidesByLength[533];
     hingesCount += r.hardware.hingesCount;
     shelfPinsCount += r.hardware.shelfPinsCount;
+    if (r.hasCarcassBox && r.cabinet.type !== 'wall') {
+      if (specs.toeKickStyle === 'axilo_legs') {
+        axiloLegsCount += r.cabinet.width >= 900 ? 6 : 4;
+      } else if (specs.toeKickStyle === 'separate_ladder') {
+        toeKickLadderBasesCount += 1;
+      }
+    }
     if (r.hardware.joineryMethod === 'domino') {
       dominoConnectorsCount += r.hardware.estimatedJoineryConnectors;
     } else if (r.hardware.joineryMethod === 'zeta_p2') {
@@ -289,7 +301,11 @@ export function calculateProjectMaterials(
       screwStapleCount * 0.08,
     2,
   );
-  const totalHardwareCostUsd = roundMm(slidesCostUsd + hingesCostUsd + connectorsCostUsd, 2);
+  const axiloLegsCostUsd = roundMm(axiloLegsCount * 5.0, 2);
+  const totalHardwareCostUsd = roundMm(
+    slidesCostUsd + hingesCostUsd + connectorsCostUsd + axiloLegsCostUsd,
+    2,
+  );
 
   const hardware: HardwareBomSummary = {
     blumSlideSeriesLabel:
@@ -310,6 +326,9 @@ export function calculateProjectMaterials(
     zetaP2ConnectorsCount,
     totalJoineryConnectors,
     connectorsCostUsd,
+    axiloLegsCount,
+    axiloLegsCostUsd,
+    toeKickLadderBasesCount,
     totalHardwareCostUsd,
   };
 

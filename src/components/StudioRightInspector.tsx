@@ -629,7 +629,13 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                 />
                 <DimensionInput
                   compact
-                  label={cab.type === 'floating_shelf' ? 'Thickness' : 'Height'}
+                  label={
+                    cab.type === 'floating_shelf'
+                      ? 'Thickness'
+                      : cab.type === 'wall' || cab.type === 'range_hood'
+                        ? 'Box Height'
+                        : 'Total H (Box+TK)'
+                  }
                   valueMm={Math.round(cab.height)}
                   unit={specs.unit}
                   stepMm={cab.type === 'floating_shelf' ? 5 : 32}
@@ -667,6 +673,29 @@ export const StudioRightInspector = memo(function StudioRightInspector({
                   }
                 />
               </div>
+              {cab.type !== 'wall' &&
+                cab.type !== 'floating_shelf' &&
+                cab.type !== 'range_hood' && (
+                  <div className="flex flex-wrap items-center justify-between gap-1 rounded border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[10px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300">
+                    <span>
+                      Carcass Box:{' '}
+                      <strong className="text-zinc-950 dark:text-white">
+                        {formatDimension(Math.max(100, cab.height - specs.toeKickHeight), specs.unit, 0)}
+                      </strong>
+                    </span>
+                    <span>
+                      +{' '}
+                      {specs.toeKickStyle === 'axilo_legs'
+                        ? 'AXILO Feet'
+                        : specs.toeKickStyle === 'separate_ladder'
+                          ? 'Separate Ladder'
+                          : 'Notched TK'}{' '}
+                      <strong className="text-amber-700 dark:text-amber-400">
+                        {formatDimension(specs.toeKickHeight, specs.unit, 0)}
+                      </strong>
+                    </span>
+                  </div>
+                )}
 
               {/* Clean 1-Row Nudge Bar (whole-mm 25mm in Metric, 1" in Imperial!) */}
               {(() => {

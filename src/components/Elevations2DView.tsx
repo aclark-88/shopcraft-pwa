@@ -57,8 +57,16 @@ export function Elevations2DView({ build, specs }: Elevations2DViewProps) {
           </h3>
           <p className="font-mono text-xs text-zinc-500">
             {formatDimension(cabinet.width, specs.unit)} W ×{' '}
-            {formatDimension(cabinet.height, specs.unit)} H ×{' '}
-            {formatDimension(cabinet.depth, specs.unit)} D · 32mm System ({specs.revealGap}mm reveal)
+            {isWall
+              ? `${formatDimension(cabinet.height, specs.unit)} Box H`
+              : `${formatDimension(build.boxHeight, specs.unit)} Box + ${formatDimension(tkH, specs.unit)} ${
+                  specs.toeKickStyle === 'axilo_legs'
+                    ? 'AXILO'
+                    : specs.toeKickStyle === 'separate_ladder'
+                      ? 'Separate Ladder'
+                      : 'Toe-Kick'
+                } (${formatDimension(cabinet.height, specs.unit)} Total)`}{' '}
+            × {formatDimension(cabinet.depth, specs.unit)} D · 32mm System ({specs.revealGap}mm reveal)
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -347,32 +355,114 @@ export function Elevations2DView({ build, specs }: Elevations2DViewProps) {
               strokeWidth={3}
             />
 
-            {/* Back Panel */}
+            {/* Back Panel (+ 3/4" Inset Rear Nailers for captured_nailers) */}
+            {specs.backStyle === 'captured_nailers' ? (
+              <g>
+                {/* 3/4" Top & Bottom Inset Rear Nailer Strips flush behind 1/4" back */}
+                <rect
+                  x={pad}
+                  y={pad + T}
+                  width={specs.backNailerInsetMm ?? T}
+                  height={80}
+                  fill="#cbd5e1"
+                  stroke="#18181b"
+                  strokeWidth={1.5}
+                />
+                <rect
+                  x={pad}
+                  y={pad + build.boxHeight - T - 80}
+                  width={specs.backNailerInsetMm ?? T}
+                  height={80}
+                  fill="#cbd5e1"
+                  stroke="#18181b"
+                  strokeWidth={1.5}
+                />
+                {/* 1/4" Grooved Back Panel inset forward of rear edge */}
+                <rect
+                  x={pad + (specs.backNailerInsetMm ?? T)}
+                  y={pad + T - (specs.backGrooveDepthMm ?? 6)}
+                  width={specs.thinBackThickness}
+                  height={build.interiorHeight + 2 * (specs.backGrooveDepthMm ?? 6)}
+                  fill="#e4e4e7"
+                  stroke="#18181b"
+                  strokeWidth={1.5}
+                />
+              </g>
+            ) : (
+              <rect
+                x={pad}
+                y={pad + T}
+                width={specs.backStyle === 'full_inset' ? specs.fullBackThickness : specs.thinBackThickness}
+                height={build.interiorHeight}
+                fill="#e4e4e7"
+                stroke="#18181b"
+                strokeWidth={1.5}
+              />
+            )}
+
+            {/* Top Stretchers & Captured Bottom Deck */}
             <rect
-              x={pad}
-              y={pad + T}
-              width={specs.backStyle === 'full_inset' ? specs.fullBackThickness : specs.thinBackThickness}
-              height={build.interiorHeight}
-              fill="#e4e4e7"
+              x={pad + (specs.backStyle === 'captured_nailers' ? 0 : 0)}
+              y={pad + build.boxHeight - T}
+              width={cabinet.depth}
+              height={T}
+              fill="#d4d4d8"
               stroke="#18181b"
               strokeWidth={1.5}
             />
+            {isWall ? (
+              <rect x={pad} y={pad} width={cabinet.depth} height={T} fill="#d4d4d8" stroke="#18181b" strokeWidth={1.5} />
+            ) : (
+              <>
+                <rect x={pad + cabinet.depth - 100} y={pad} width={100} height={T} fill="#d4d4d8" stroke="#18181b" strokeWidth={1.5} />
+                <rect x={pad} y={pad} width={100} height={T} fill="#d4d4d8" stroke="#18181b" strokeWidth={1.5} />
+              </>
+            )}
 
-            {/* Top & Bottom Carcass Decks */}
-            <rect x={pad} y={pad + build.boxHeight - T} width={cabinet.depth} height={T} fill="#d4d4d8" stroke="#18181b" strokeWidth={1.5} />
-            <rect x={pad} y={pad} width={cabinet.depth} height={T} fill="#d4d4d8" stroke="#18181b" strokeWidth={1.5} />
-
-            {/* Toe Kick Setback */}
+            {/* Toe Kick Base (Separate Ladder / AXILO Feet / Notched) */}
             {!isWall && (
-              <rect
-                x={pad}
-                y={pad + build.boxHeight}
-                width={cabinet.depth - specs.toeKickDepth}
-                height={tkH}
-                fill="#f4f4f5"
-                stroke="#52525b"
-                strokeWidth={2}
-              />
+              <g>
+                <rect
+                  x={pad}
+                  y={pad + build.boxHeight}
+                  width={cabinet.depth - specs.toeKickDepth}
+                  height={tkH}
+                  fill="#f4f4f5"
+                  stroke="#52525b"
+                  strokeWidth={2}
+                  strokeDasharray={specs.toeKickStyle === 'separate_ladder' ? '10 6' : undefined}
+                />
+                {/* Right-side Box Height vs Base Height Dimension Breakdown */}
+                <line x1={pad + cabinet.depth + 32} y1={pad} x2={pad + cabinet.depth + 32} y2={pad + build.boxHeight} stroke="#18181b" strokeWidth={2} />
+                <line x1={pad + cabinet.depth + 20} y1={pad} x2={pad + cabinet.depth + 44} y2={pad} stroke="#18181b" strokeWidth={2} />
+                <line x1={pad + cabinet.depth + 20} y1={pad + build.boxHeight} x2={pad + cabinet.depth + 44} y2={pad + build.boxHeight} stroke="#18181b" strokeWidth={2} />
+                <text
+                  x={pad + cabinet.depth + 56}
+                  y={pad + build.boxHeight / 2}
+                  textAnchor="middle"
+                  fill="#18181b"
+                  fontSize={22}
+                  fontWeight="bold"
+                  fontFamily="monospace"
+                  transform={`rotate(-90 ${pad + cabinet.depth + 56} ${pad + build.boxHeight / 2})`}
+                >
+                  Box {formatDimension(build.boxHeight, specs.unit)}
+                </text>
+                <line x1={pad + cabinet.depth + 32} y1={pad + build.boxHeight} x2={pad + cabinet.depth + 32} y2={pad + cabinet.height} stroke="#b45309" strokeWidth={2} />
+                <line x1={pad + cabinet.depth + 20} y1={pad + cabinet.height} x2={pad + cabinet.depth + 44} y2={pad + cabinet.height} stroke="#b45309" strokeWidth={2} />
+                <text
+                  x={pad + cabinet.depth + 56}
+                  y={pad + build.boxHeight + tkH / 2}
+                  textAnchor="middle"
+                  fill="#b45309"
+                  fontSize={19}
+                  fontWeight="bold"
+                  fontFamily="monospace"
+                  transform={`rotate(-90 ${pad + cabinet.depth + 56} ${pad + build.boxHeight + tkH / 2})`}
+                >
+                  TK {formatDimension(tkH, specs.unit)}
+                </text>
+              </g>
             )}
 
             {/* 32mm System Hole Rows */}
@@ -460,16 +550,32 @@ export function Elevations2DView({ build, specs }: Elevations2DViewProps) {
           {/* Technical Callout Strip */}
           <div className="mt-3 grid grid-cols-1 gap-2 rounded border border-zinc-200 bg-zinc-50 p-3 font-mono text-[11px] text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 sm:grid-cols-2">
             <div>
+              <strong>Carcass:</strong>{' '}
+              {(specs.bottomStyle ?? 'between_sides') === 'between_sides'
+                ? 'Captured Bottom (Between 768mm Sides)'
+                : 'Sides on Bottom'}{' '}
+              ·{' '}
+              {specs.backStyle === 'captured_nailers'
+                ? `1/4" (${specs.thinBackThickness}mm) Grooved Back + 3/4" (${specs.backNailerInsetMm ?? T}mm) Inset Nailers`
+                : specs.backStyle === 'full_inset'
+                  ? 'Full 3/4" Inset Back'
+                  : '1/4" Rabbeted Back'}
+            </div>
+            <div>
+              <strong>Base / Toe-Kick:</strong>{' '}
+              {isWall
+                ? 'Wall-Hung (No Toe-Kick)'
+                : specs.toeKickStyle === 'separate_ladder'
+                  ? `Separate ${tkH}mm Ladder (Sleepers Aligned Under Sides)`
+                  : specs.toeKickStyle === 'axilo_legs'
+                    ? `Hafele AXILO Leveling Feet (${tkH}mm)`
+                    : `Notched Sides (${tkH}mm)`}
+            </div>
+            <div>
               <strong>32mm Holes:</strong> Ø{specs.systemHoleDiameter}mm @ {specs.systemHoleSetback}mm setback, 32mm OC
             </div>
             <div>
-              <strong>Blum Series:</strong> {blum.label}
-            </div>
-            <div>
-              <strong>Drawer Width:</strong> Opening − 42mm · 13mm bottom recess
-            </div>
-            <div>
-              <strong>Rear Notch &amp; Bore:</strong> {blum.rearNotchWidth}×{blum.rearNotchHeight}mm · Ø6×10mm @ 11mm up / 7mm in
+              <strong>Blum Series:</strong> {blum.label} · Rear Notch {blum.rearNotchWidth}×{blum.rearNotchHeight}mm
             </div>
           </div>
         </div>

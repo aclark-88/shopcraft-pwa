@@ -407,6 +407,34 @@ export async function applyJoineryToAllCabinets(
   return all.length;
 }
 
+/**
+ * Keeps every floor cabinet's carcass box height locked on the 32mm grid (e.g., 768mm = 24×32mm for bases)
+ * when the user adjusts project-wide toe-kick / leveling-foot height in Master Settings.
+ */
+export async function syncFloorCabinetHeightsToToeKick(
+  prevToeKickHeightMm: number,
+  nextToeKickHeightMm: number,
+): Promise<number> {
+  const delta = nextToeKickHeightMm - prevToeKickHeightMm;
+  if (Math.abs(delta) < 0.01) return 0;
+  const all = await db.cabinets.toArray();
+  const floorCabs = all.filter(
+    (c) =>
+      c.type !== 'wall' &&
+      c.type !== 'floating_shelf' &&
+      c.type !== 'range_hood' &&
+      c.type !== 'undercounter_appliance_opening',
+  );
+  if (floorCabs.length === 0) return 0;
+  await db.cabinets.bulkPut(
+    floorCabs.map((c) => ({
+      ...c,
+      height: Math.round((c.height + delta) * 10) / 10,
+    })),
+  );
+  return floorCabs.length;
+}
+
 export async function resetShopSpecs(): Promise<ShopSpecs> {
   const current = await ensureInitialData();
   const nextSpecs: ShopSpecs = { ...DEFAULT_SHOP_SPECS };

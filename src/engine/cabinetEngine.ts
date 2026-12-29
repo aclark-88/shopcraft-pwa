@@ -210,6 +210,13 @@ function appendBlumDrawerBoxParts(
     }),
   );
 
+  const drawerJoineryNote =
+    (specs.drawerJoineryMethod ?? 'pocket_hole') === 'pocket_hole'
+      ? 'Outward pocket holes on captured sub-front & back (≥32mm up, 1" fine pan-head SML-F1, spotless outer sides)'
+      : specs.drawerJoineryMethod === 'rabbet_staple'
+        ? '6mm×12.7mm inside-end rabbets on sub-front & back + ±15° angled 18ga staples from front/rear'
+        : 'Butt joints + 1-1/4" 18ga narrow crown staples';
+
   // Drawer Front (1x — fits between sides, width = insideWidth)
   parts.push(
     makePart({
@@ -229,6 +236,7 @@ function appendBlumDrawerBoxParts(
         `Inside drawer width: ${drawer.insideWidth}mm (Opening − 42mm)`,
         `Outside drawer width: ${drawer.outsideWidth}mm`,
         `Bottom groove: ${drawer.bottomRecess}mm recess`,
+        drawerJoineryNote,
       ],
       finishTags: ['Clear Topcoat'],
     }),
@@ -1209,21 +1217,26 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   // Available interior depth depends on back panel construction & optional rear scribe recess
   const backThicknessUsed =
     specs.backStyle === 'full_inset' ? specs.fullBackThickness : specs.thinBackThickness;
+  const backGrooveDepthMm = Math.max(0, specs.backGrooveDepthMm ?? 6);
+  const backNailerInsetMm = Math.max(T, specs.backNailerInsetMm ?? T);
   const backRecessMm = Math.max(0, specs.backRecessMm ?? 0);
   const interiorDepth = roundMm(
     specs.backStyle === 'full_inset'
       ? Math.min(geom.leftDepthMm, geom.rightDepthMm) - specs.fullBackThickness - backRecessMm
-      : Math.min(geom.leftDepthMm, geom.rightDepthMm) - specs.thinBackThickness - T - backRecessMm,
+      : Math.min(geom.leftDepthMm, geom.rightDepthMm) -
+          specs.thinBackThickness -
+          backNailerInsetMm -
+          backRecessMm,
   );
 
   // Side panels (2x — split into distinct Left/Right parts when angled/tapered depths differ!)
-  // Wall cabinets & integrated-notched cabinets always capture bottom between sides;
-  // base/tall cabinets support Sides ON TOP of Full-Width Bottom (AXILO direct compression).
+  // Default: bottom captured between full-height 768mm sides resting directly atop separate 100mm toe-kick ladder.
+  // Optional: Sides ON TOP of full-width bottom (AXILO direct compression).
   const isIntegratedToeKick = hasToeKick && specs.toeKickStyle === 'integrated_notched';
   const isSidesOnBottom =
     !isWall &&
     !isIntegratedToeKick &&
-    (specs.bottomStyle ?? 'sides_on_bottom') === 'sides_on_bottom';
+    (specs.bottomStyle ?? 'between_sides') === 'sides_on_bottom';
   const sideHeight = isIntegratedToeKick
     ? cabinet.height
     : isSidesOnBottom
@@ -1231,13 +1244,22 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       : boxHeight;
   const sideMillingNotes: string[] = [
     isSidesOnBottom
-      ? `Sides sit ON TOP of full-width bottom (${joineryLabel} — direct compression into AXILO legs)`
-      : `Butt-jointed carcass (${joineryLabel}, bottom captured between sides)`,
+      ? `Sides sit ON TOP of full-width bottom (${joineryLabel} — direct compression into base/feet)`
+      : hasToeKick && specs.toeKickStyle === 'separate_ladder'
+        ? `Full-height ${sideHeight}mm sides (captured bottom, ${joineryLabel}) — sit directly atop ${specs.toeKickHeight}mm separate toe-kick ladder to transfer load straight to floor`
+        : hasToeKick && specs.toeKickStyle === 'axilo_legs'
+          ? `Full-height ${sideHeight}mm sides (captured bottom, ${joineryLabel}) — supported on ${specs.toeKickHeight}mm Hafele AXILO leveling feet`
+          : `Butt-jointed carcass (${joineryLabel}, bottom captured between full-height ${sideHeight}mm sides)`,
     `32mm system holes: Ø${specs.systemHoleDiameter}mm, ${specs.systemHoleSetback}mm front setback`,
   ];
+  if (specs.backStyle === 'captured_nailers') {
+    sideMillingNotes.push(
+      `1/4" rear back dado groove: ${specs.thinBackThickness}mm W × ${backGrooveDepthMm}mm D, inset ${roundMm(backNailerInsetMm + backRecessMm)}mm (3/4" nailer recess) from rear edge`,
+    );
+  }
   if (backRecessMm > 0) {
     sideMillingNotes.push(
-      `Rear ${backRecessMm}mm scribe lip behind back panel for scribing to wavy walls`,
+      `Extra rear ${backRecessMm}mm scribe lip behind back/nailers for scribing to wavy walls`,
     );
   }
   if (isIntegratedToeKick) {
@@ -1351,11 +1373,16 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
     );
   }
 
-  // Bottom Deck (1x — full width under sides for AXILO compression, or butt-jointed between sides)
+  // Bottom Deck (1x — butt-jointed captured between full-height sides by default, or full width under sides)
   const deckAngleNotes: string[] = [
     isSidesOnBottom
       ? `Full-width bottom panel UNDER both sides (${joineryLabel} — direct load path into AXILO feet)`
-      : `Butt-joint between sides (${joineryLabel})`,
+      : `Captured between full-height ${sideHeight}mm sides (${joineryLabel})`,
+    ...(specs.backStyle === 'captured_nailers'
+      ? [
+          `1/4" rear back dado groove: ${specs.thinBackThickness}mm W × ${backGrooveDepthMm}mm D, inset ${roundMm(backNailerInsetMm + backRecessMm)}mm from rear edge`,
+        ]
+      : []),
   ];
   if (isDiagCorner) {
     deckAngleNotes.push(
@@ -1550,10 +1577,13 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       joineryJoints += 4;
     }
   } else {
-    // 1/4" captured back + 3/4" nailer strips
+    // 1/4" grooved captured back + 3/4" rear inset nailer strips (standard efficient European build)
+    const grooveSlipAllow = backGrooveDepthMm > 0 ? Math.max(0, 2 * backGrooveDepthMm - 1) : 0;
+    const groovedBackWidth = roundMm(openingWidth + grooveSlipAllow);
+    const groovedBackHeight = roundMm(interiorHeight + grooveSlipAllow);
     const backLabel = isVentilatedApplianceBack
-      ? '1/4" Captured Back (Cut Open Behind Appliance)'
-      : '1/4" Captured Back Panel';
+      ? '1/4" Grooved Back (Cut Open Behind Appliance)'
+      : '1/4" Grooved Back Panel';
     parts.push(
       makePart({
         id: `${cabinet.id}-back-thin`,
@@ -1563,16 +1593,19 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         category: 'carcass',
         materialGroup: 'carcass_back_thin',
         materialLabel: `1/4" Back Panel Ply (${backThicknessUsed}mm)`,
-        length: interiorHeight,
-        width: openingWidth,
+        length: groovedBackHeight,
+        width: groovedBackWidth,
         thickness: specs.thinBackThickness,
         quantity: 1,
         grainLocked: true,
         millingNotes: isVentilatedApplianceBack
-          ? ['Cut out rear opening behind appliance for power & water ventilation']
+          ? [
+              `Seats in ${backGrooveDepthMm}mm (1/4") side/bottom grooves (${roundMm(backNailerInsetMm)}mm rear inset for 3/4" nailers)`,
+              'Cut out rear opening behind appliance for power & water ventilation',
+            ]
           : [
-              'Captured behind 3/4" rear nailer strips (saves 3/4" carcass ply)',
-              ...(backRecessMm > 0 ? [`Recessed ${backRecessMm}mm from rear edge for wall scribing`] : []),
+              `Seats in ${backGrooveDepthMm}mm (1/4") dado groove in sides & bottom (−1mm slip fit), inset ${roundMm(backNailerInsetMm)}mm (3/4") forward of rear edge for flush 3/4" nailers`,
+              ...(backRecessMm > 0 ? [`Plus ${backRecessMm}mm extra rear scribe lip`] : []),
             ],
         finishTags: isMoistureNiche ? ['Moisture-Resistant Finish (Dog Bowl Niche)'] : [],
       }),
@@ -1583,7 +1616,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         id: `${cabinet.id}-rear-nailers`,
         cabinetId: cabinet.id,
         cabinetLabel: cabinet.label,
-        name: 'Rear Nailer Strips (Top & Bottom)',
+        name: '3/4" Inset Rear Nailer Strips (Top & Bottom)',
         category: 'carcass',
         materialGroup: 'carcass_ply',
         materialLabel: `3/4" Carcass Ply (${T}mm)`,
@@ -1592,7 +1625,9 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         thickness: T,
         quantity: 2,
         grainLocked: false,
-        millingNotes: [`Butt-joint between sides (${joineryLabel}) — wall mounting strips`],
+        millingNotes: [
+          `Mounted flush inside ${roundMm(backNailerInsetMm)}mm (3/4") rear inset behind 1/4" grooved back (${joineryLabel}) — lag directly into wall studs`,
+        ],
         finishTags: [],
       }),
     );
@@ -1634,7 +1669,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         id: `${cabinet.id}-tk-rails`,
         cabinetId: cabinet.id,
         cabinetLabel: cabinet.label,
-        name: 'Toe-Kick Ladder Rails (Front & Rear)',
+        name: 'Separate Toe-Kick Ladder Rails (Front & Rear)',
         category: 'toe_kick',
         materialGroup: 'carcass_ply',
         materialLabel: `3/4" Carcass Ply (${T}mm)`,
@@ -1645,8 +1680,8 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         grainLocked: false,
         millingNotes: [
           cabinet.type === 'island_feeding_niche' && cabinet.feedingNicheConfig?.recessedToeKick
-            ? `Recessed toe-kick (${specs.toeKickDepth}mm setback) under feeding niche`
-            : `Separate ladder base (${specs.toeKickHeight}mm H × ${specs.toeKickDepth}mm setback)`,
+            ? `Separate ${specs.toeKickHeight}mm ladder base (${specs.toeKickDepth}mm setback) — level dead-flat on floor before setting ${boxHeight}mm box`
+            : `Separate ${specs.toeKickHeight}mm ladder base (${specs.toeKickDepth}mm setback) — level first, then set ${boxHeight}mm carcass atop`,
         ],
         finishTags: [],
       }),
@@ -1657,7 +1692,7 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         id: `${cabinet.id}-tk-sleepers`,
         cabinetId: cabinet.id,
         cabinetLabel: cabinet.label,
-        name: 'Toe-Kick Ladder Cross Sleepers',
+        name: 'Toe-Kick Ladder Cross Sleepers (Side-Aligned)',
         category: 'toe_kick',
         materialGroup: 'carcass_ply',
         materialLabel: `3/4" Carcass Ply (${T}mm)`,
@@ -1666,7 +1701,9 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         thickness: T,
         quantity: sleeperCount,
         grainLocked: false,
-        millingNotes: ['Butt-joint between front & rear ladder rails'],
+        millingNotes: [
+          `Align outer sleepers FLUSH directly under Left & Right ${sideHeight}mm cabinet sides to transfer vertical weight straight to floor (+ intermediate ribs ≤450mm OC)`,
+        ],
         finishTags: [],
       }),
     );

@@ -440,17 +440,17 @@ export async function askCabinetArchitect(params: {
 USER SHOP TOOLS AVAILABLE:
 ${enabledTools}
 
-ACTIVE MY SHOP SPECS (Canonical Metric mm):
-- Carcass ply: ${specs.carcassThickness}mm (default joinery: ${specs.defaultJoineryMethod === 'screw_staple' ? '1-5/8" Cabinet Screws & 18ga Narrow Crown Staples' : specs.defaultJoineryMethod === 'domino' ? 'Festool Domino DF 500' : 'Lamello Zeta P2'}; base bottom construction: ${specs.bottomStyle === 'sides_on_bottom' ? 'Sides sit ON TOP of full-width bottom (AXILO direct compression), top stretchers captured between sides' : 'Bottom & top stretchers captured between full-height sides'})
-- Back construction: ${specs.backStyle === 'full_inset' ? `${specs.fullBackThickness}mm full-thickness inset` : `${specs.thinBackThickness}mm captured + ${specs.nailerStripWidth}mm nailers`}${specs.backRecessMm ? ` (recessed ${specs.backRecessMm}mm from rear edge for wall scribing)` : ''}
-- Drawer boxes: ${specs.drawerBoxThickness}mm (1/2" maple) sides + ${specs.drawerBottomThickness}mm bottom
+ACTIVE MASTER PROJECT SETTINGS (Canonical Metric mm):
+- Carcass ply: ${specs.carcassThickness}mm (default joinery: ${specs.defaultJoineryMethod === 'screw_staple' ? '1-5/8" Cabinet Screws & 18ga Narrow Crown Staples' : specs.defaultJoineryMethod === 'domino' ? 'Festool Domino DF 500' : 'Lamello Zeta P2'}; base bottom construction: ${specs.bottomStyle === 'sides_on_bottom' ? 'Sides sit ON TOP of full-width bottom' : 'Bottom & top stretchers CAPTURED between full-height 768mm sides'})
+- Back construction: ${specs.backStyle === 'full_inset' ? `${specs.fullBackThickness}mm full-thickness inset` : `${specs.thinBackThickness}mm (1/4") back seated in ${specs.backGrooveDepthMm ?? 6}mm dado groove, inset ${specs.backNailerInsetMm ?? specs.carcassThickness}mm (3/4") forward for flush 3/4" × ${specs.nailerStripWidth}mm rear nailers`}${specs.backRecessMm ? ` (+ ${specs.backRecessMm}mm extra rear scribe lip)` : ''}
+- Drawer boxes: ${specs.drawerBoxThickness}mm (1/2" maple) sides + ${specs.drawerBottomThickness}mm bottom (joinery: ${specs.drawerJoineryMethod ?? 'pocket_hole'})
 - 5-Piece Shaker Doors & Fronts: Router table matched tenon & groove bit set (${specs.shakerThickness}mm stiles/rails × ${specs.shakerStileWidth}mm wide, ${specs.shakerPanelThickness}mm center panel, ${specs.shakerGrooveDepth}mm groove/tenon depth)
 - Aesthetic Style: ${specs.fauxInsetMode ? `FAUX-INSET ILLUSION on frameless 32mm boxes (fillers, 19mm/38mm divider stiles, exposed Shaker end panels, and top/bottom frame rails all sit flush +${specs.shakerThickness + (specs.doorBumperGap ?? 2)}mm with closed door faces so everything looks inset without face-frame construction)` : 'Standard European full-overlay frameless'}
 - Blum slides: ${specs.blumSlideSeries} (TIP-ON BLUMOTION: ${specs.tipOnBlumotion})
 - Reveals: ${specs.revealGap}mm (${specs.revealGap / 2}mm/side), max Blum 110° hinge overlay ${specs.maxHingeOverlay}mm
-- Toe-kick: ${specs.toeKickHeight}mm H × ${specs.toeKickDepth}mm D (${specs.toeKickStyle})
+- Toe-kick / Base: ${specs.toeKickHeight}mm H × ${specs.toeKickDepth}mm D (${specs.toeKickStyle === 'separate_ladder' ? 'Separate toe-kick ladder with cross-sleepers aligned directly under cabinet sides' : specs.toeKickStyle === 'axilo_legs' ? 'Hafele AXILO adjustable leveling feet + clip-on fascia' : 'Integrated notched sides'})
 - Ledgestone backsplash clearance allowance: ${specs.backsplashAllowance}mm
-- Base cabinet standard box height: 768mm (24 × 32mm) + ${specs.toeKickHeight}mm toe-kick = ${768 + specs.toeKickHeight}mm total height! Drawer stack moduleUnits32mm must sum to 24 for standard base drawer banks (e.g. 5 + 9 + 10 = 24).
+- Base cabinet standard box height: 768mm (24 × 32mm) sitting atop ${specs.toeKickHeight}mm separate toe-kick/feet = ${768 + specs.toeKickHeight}mm total cabinet elevation! Drawer stack moduleUnits32mm must sum to 24 for standard base drawer banks (e.g. 5 + 9 + 10 = 24).
 - Wall cabinet heights should be multiples of 32mm (e.g., 768mm = 24U, 928mm = 29U, 1056mm = 33U).
 
 CRITICAL RULES:
