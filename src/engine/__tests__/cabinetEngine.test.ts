@@ -604,4 +604,55 @@ describe('Full Cabinet-to-Parts Engine & Specialized Cabinets', () => {
     expect(res563F.parts.find((p) => p.id === 'db4-blum-d1-box-front')?.length).toBe(828);
     expect(res563F.issues.some((i) => i.code === 'DRAWER_SIDE_THICKNESS_EXCEEDED')).toBe(false);
   });
+
+  it('computes exact bottom-of-slide and 37mm screw-line mounting heights for 2-drawer, 3-drawer, and 4-drawer stacks', () => {
+    const specs = DEFAULT_SHOP_SPECS; // 18.5mm captured bottom, 768mm sides, Blum 563H
+
+    // 4-drawer stack (DB5: Top 5U=160, 3rd 5U=160, 2nd 7U=224, Bottom 7U=224)
+    const db5: Cabinet = {
+      id: 'db5-stack',
+      roomId: 'r1',
+      label: 'DB5',
+      name: '24" 4-Drawer Bank',
+      type: 'base_drawer_bank',
+      width: 604,
+      height: 868,
+      depth: 610,
+      position: { x: 0, y: 0, z: 0, rotationY: 0 },
+      doorConfig: { count: 0 },
+      drawerStack: [
+        { id: 's1', moduleUnits32mm: 5, slotType: 'drawer', label: 'Top Utensil' },
+        { id: 's2', moduleUnits32mm: 5, slotType: 'drawer', label: 'Upper Mid' },
+        { id: 's3', moduleUnits32mm: 7, slotType: 'drawer', label: 'Lower Mid' },
+        { id: 's4', moduleUnits32mm: 7, slotType: 'drawer', label: 'Bottom Linen' },
+      ],
+      shelfCount: 0,
+      joineryMethod: 'screw_staple',
+    };
+
+    const res = buildCabinet(db5, specs);
+    // drawers are ordered top->bottom in drawerStack, indexed 4,3,2,1 from bottom
+    const byIdxFromBot = (n: number) => res.drawers.find((d) => d.drawerIndexFromBottom === n)!;
+
+    // Drawer 1 (Bottom): runner bottom rests directly on inside deck (0mm deck / 18.5mm side bot); screw @ 55.5mm
+    expect(byIdxFromBot(1).slideBottomFromInsideDeckMm).toBe(0);
+    expect(byIdxFromBot(1).slideBottomFromSideBottomMm).toBe(18.5);
+    expect(byIdxFromBot(1).slideScrewLineFromSideBottomMm).toBe(55.5);
+
+    // Drawer 2 (2nd from bottom): +224mm (7U)
+    expect(byIdxFromBot(2).slideBottomFromInsideDeckMm).toBe(224);
+    expect(byIdxFromBot(2).slideBottomFromSideBottomMm).toBe(242.5);
+    expect(byIdxFromBot(2).slideScrewLineFromSideBottomMm).toBe(279.5);
+
+    // Drawer 3 (3rd from bottom): +448mm (14U)
+    expect(byIdxFromBot(3).slideBottomFromInsideDeckMm).toBe(448);
+    expect(byIdxFromBot(3).slideBottomFromSideBottomMm).toBe(466.5);
+    expect(byIdxFromBot(3).slideScrewLineFromSideBottomMm).toBe(503.5);
+
+    // Drawer 4 (Top / 4th from bottom): +608mm (19U)
+    expect(byIdxFromBot(4).slideBottomFromInsideDeckMm).toBe(608);
+    expect(byIdxFromBot(4).slideBottomFromSideBottomMm).toBe(626.5);
+    expect(byIdxFromBot(4).slideScrewLineFromSideBottomMm).toBe(663.5);
+    expect(byIdxFromBot(4).frontDropBelowBoxBottomMm).toBe(31);
+  });
 });

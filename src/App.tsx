@@ -26,7 +26,6 @@ import { GitHubRateLimitError, smartSyncWithPrivateGist } from './db/gistSync';
 import { DEFAULT_SHOP_SPECS, type ShopSpecs } from './types/specs';
 import { ShopSpecsDrawer } from './components/ShopSpecsDrawer';
 import { ProjectRoomManagerModal } from './components/ProjectRoomManagerModal';
-import { FieldSketchpadTab } from './components/FieldSketchpadTab';
 import { AiArchitectTab } from './components/AiArchitectTab';
 import { Viewer3DTab } from './components/Viewer3DTab';
 import { CutListOptimizerTab } from './components/CutListOptimizerTab';
@@ -38,7 +37,6 @@ type AppTab =
   | 'lists'
   | 'sheets'
   | 'checklist'
-  | 'sketchpad'
   | 'ai';
 
 type SyncState = 'unconfigured' | 'idle' | 'pending' | 'syncing' | 'synced' | 'error';
@@ -49,7 +47,6 @@ const NAV_TABS: { id: AppTab; label: string }[] = [
   { id: 'lists', label: 'Cut List & Materials' },
   { id: 'sheets', label: 'Sheet Optimizer' },
   { id: 'checklist', label: 'Shop Checklist' },
-  { id: 'sketchpad', label: 'Field Sketchpad' },
   { id: 'ai', label: 'AI Architect' },
 ];
 
@@ -677,7 +674,7 @@ export function App() {
       {/* Main Studio Workspace */}
       <main
         className={`safe-bottom min-h-0 flex-1 overflow-y-auto overscroll-contain ${
-          activeTab === 'model3d' || activeTab === 'sketchpad'
+          activeTab === 'model3d'
             ? ''
             : 'safe-x py-5'
         }`}
@@ -712,19 +709,6 @@ export function App() {
           <div className="mx-auto max-w-7xl">
             <ShopChecklistTab cabinets={activeRoomCabinets} specs={specs} />
           </div>
-        )}
-
-        {activeTab === 'sketchpad' && (
-          <FieldSketchpadTab
-            projectId={activeProject?.id}
-            room={activeRoom}
-            specs={specs}
-            onSelectRoom={(id) => void handleSelectRoom(id)}
-            onSendSketchToAi={(png) => {
-              setAttachedSketchPng(png);
-              setActiveTab('ai');
-            }}
-          />
         )}
 
         {activeTab === 'ai' && (

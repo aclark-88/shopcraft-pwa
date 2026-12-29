@@ -591,6 +591,12 @@ export interface BlumSlideSpecValues {
   /** Official Blum minimum inside drawer width for locking devices (170mm / 6-11/16") */
   minInsideWidthMm: number;
   bottomRecess: number;
+  /** Official Blum vertical clearance from bottom edge of metal runner to underside of drawer side (14mm on 563H/563F, 15mm on Movento) */
+  runnerBottomClearanceMm: number;
+  /** Official Blum vertical distance from bottom edge of metal runner to upper 32mm screw-hole centerline (37mm per Blum 563H/563F/763 PDF) */
+  runnerScrewHeightFromBottomMm: number;
+  /** Official Blum vertical distance from bottom edge of metal runner to lower screw-hole centerline (25mm on 563H) */
+  runnerLowerScrewHeightMm: number;
   verticalClearance: number;
   /** Measured from OUTSIDE of drawer box per Blum spec (e.g. 35mm total = 12.7mm side + 22.3mm min into captured back) */
   rearNotchWidth: number;
@@ -624,6 +630,9 @@ export function getBlumSlideSpec(
     maxSideThicknessMm: is563F ? 19 : 16,
     minInsideWidthMm: 170,
     bottomRecess: 13,
+    runnerBottomClearanceMm: isMovento ? 15 : 14,
+    runnerScrewHeightFromBottomMm: 37,
+    runnerLowerScrewHeightMm: 25,
     verticalClearance: isMovento ? 23 : 21,
     rearNotchWidth,
     rearNotchHeight: 13,

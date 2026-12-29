@@ -987,12 +987,15 @@ export function CutListOptimizerTab({
                       <th className="px-4 py-2.5">Cab / Drawer</th>
                       <th className="px-3 py-2.5">32mm Front H</th>
                       <th className="px-3 py-2.5">
+                        Slide Bottom H (Deck / Side Bot)
+                      </th>
+                      <th className="px-3 py-2.5">37mm Screw Line</th>
+                      <th className="px-3 py-2.5">
                         Sub-Front &amp; Back W (Open −{getBlumSlideSpec(specs).insideWidthDeduction}mm)
                       </th>
                       <th className="px-3 py-2.5">Outside Box W</th>
                       <th className="px-3 py-2.5">Max Box H</th>
-                      <th className="px-3 py-2.5">Slide / Depth</th>
-                      <th className="px-3 py-2.5">Rear Notch &amp; Hook Bore</th>
+                      <th className="px-3 py-2.5">Slide / Rear Notch</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100 font-mono dark:divide-zinc-800/80">
@@ -1000,17 +1003,25 @@ export function CutListOptimizerTab({
                       r.drawers.map((d) => (
                         <tr key={`${r.cabinet.id}-${d.slotId}`} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
                           <td className="px-4 py-2.5 font-sans font-semibold text-zinc-950 dark:text-white">
-                            [{r.cabinet.label}] {d.label}
+                            [{r.cabinet.label}] #{d.drawerIndexFromBottom} {d.label}
                           </td>
                           <td className="px-3 py-2.5">{formatDimension(d.frontHeight, specs.unit, 0)}</td>
+                          <td className="px-3 py-2.5 font-bold text-amber-700 dark:text-amber-400">
+                            {formatDimension(d.slideBottomFromInsideDeckMm, specs.unit, 1)}{' '}
+                            <span className="font-normal text-zinc-500">
+                              ({formatDimension(d.slideBottomFromSideBottomMm, specs.unit, 1)})
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-zinc-700 dark:text-zinc-300">
+                            {formatDimension(d.slideScrewLineFromSideBottomMm, specs.unit, 1)}
+                          </td>
                           <td className="px-3 py-2.5 font-bold text-zinc-950 dark:text-white">
                             {formatDimension(d.insideWidth, specs.unit, 1)}
                           </td>
                           <td className="px-3 py-2.5">{formatDimension(d.outsideWidth, specs.unit, 1)}</td>
                           <td className="px-3 py-2.5">{formatDimension(d.maxBoxHeight, specs.unit, 1)}</td>
-                          <td className="px-3 py-2.5">{formatDimension(d.slideLength, specs.unit, 0)}</td>
                           <td className="px-3 py-2.5 text-[11px] text-zinc-500">
-                            {d.rearNotchWidth}×{d.rearNotchHeight}mm (cut {Math.ceil(Math.max(0, d.rearNotchWidth - specs.drawerBoxThickness) + 2)}mm on back) · Ø6×10mm
+                            {formatDimension(d.slideLength, specs.unit, 0)} · {Math.ceil(Math.max(0, d.rearNotchWidth - specs.drawerBoxThickness) + 2)}×{d.rearNotchHeight}mm back
                           </td>
                         </tr>
                       )),

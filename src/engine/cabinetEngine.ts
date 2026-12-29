@@ -1926,6 +1926,21 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
   }
 
   const drawerFrontWidth = roundMm(cabinet.width - specs.revealGap);
+  const isBottomAnchoredAppliance = cabinet.type === 'appliance_cabinet';
+  const deckOffsetFromSideBottomMm = isWall || (specs.bottomStyle ?? 'between_sides') === 'between_sides' ? T : 0;
+
+  // Count active drawer boxes from bottom up (1 = bottom drawer, 2 = 2nd from bottom, etc.)
+  const activeDrawerIndices = effectiveDrawerStack
+    .map((s, idx) => {
+      const eff =
+        cabinet.type === 'induction_cooktop_base' && idx === 0 && cabinet.inductionConfig
+          ? cabinet.inductionConfig.topZoneType === 'false_front'
+            ? 'false_front'
+            : 'drawer'
+          : s.slotType;
+      return eff === 'drawer' ? idx : -1;
+    })
+    .filter((idx) => idx >= 0);
 
   effectiveDrawerStack.forEach((slot, index) => {
     const slotLabel = slot.label ?? `Drawer ${index + 1}`;
@@ -1935,6 +1950,20 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       index === effectiveDrawerStack.length - 1 &&
       cabinet.doorConfig.count === 0 &&
       cabinet.type !== 'island_feeding_niche';
+
+    const cumulativeAboveMm = effectiveDrawerStack
+      .slice(0, index)
+      .reduce((acc, s) => acc + s.moduleUnits32mm * specs.systemGrid, 0);
+    const cumulativeBelowMm = effectiveDrawerStack
+      .slice(index + 1)
+      .reduce((acc, s) => acc + s.moduleUnits32mm * specs.systemGrid, 0);
+    const slotModuleMm = slot.moduleUnits32mm * specs.systemGrid;
+    const slotBottomFromBoxBottomMm = isBottomAnchoredAppliance
+      ? cumulativeBelowMm
+      : Math.max(0, boxHeight - cumulativeAboveMm - slotModuleMm);
+    const posInActive = activeDrawerIndices.indexOf(index);
+    const drawerIndexFromBottom =
+      posInActive >= 0 ? activeDrawerIndices.length - posInActive : 1;
 
     // Induction cooktop top slot respects topZoneType
     const effectiveSlotType =
@@ -1996,6 +2025,9 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
         specs,
         slideLengthOverride: slot.slideLengthOverride,
         frontHeightOverride: frontHeight,
+        drawerIndexFromBottom,
+        slotBottomFromBoxBottomMm,
+        deckOffsetFromSideBottomMm,
       });
 
       drawers.push(drawerCalc);
@@ -2040,6 +2072,23 @@ export function buildCabinet(cabinet: Cabinet, specs: ShopSpecs): CabinetBuildRe
       }
     }
   });
+
+  // Append exact flat-panel Blum slide mounting heights directly onto the Carcass Sides cut part!
+  if (drawers.length > 0) {
+    const sidesPart = parts.find((p) => p.id === `${cabinet.id}-sides`);
+    if (sidesPart) {
+      const sortedFromBottom = [...drawers].sort(
+        (a, b) => a.slideBottomFromInsideDeckMm - b.slideBottomFromInsideDeckMm,
+      );
+      const layoutSummary = sortedFromBottom
+        .map(
+          (d) =>
+            `Drw #${d.drawerIndexFromBottom} (${d.moduleUnits32mm}U): Slide Bot ${d.slideBottomFromInsideDeckMm}mm above deck (${d.slideBottomFromSideBottomMm}mm from side bot) · 37mm Screw @ ${d.slideScrewLineFromSideBottomMm}mm`,
+        )
+        .join(' | ');
+      sidesPart.millingNotes.push(`Blum Slide Vertical Layout (Bottom-Up): ${layoutSummary}`);
+    }
+  }
 
   // --- Shaker Doors (1 or 2 doors — uses true angled/45° diagonal face width when custom-shaped!) ---
   if (cabinet.doorConfig.count === 1 || cabinet.doorConfig.count === 2) {

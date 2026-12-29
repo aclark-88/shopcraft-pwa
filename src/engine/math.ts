@@ -100,6 +100,12 @@ export interface BlumDrawerInput {
   specs: ShopSpecs;
   slideLengthOverride?: StandardBlumSlideLength;
   frontHeightOverride?: number;
+  /** 1-indexed drawer position counting up from cabinet bottom (1 = bottom drawer) */
+  drawerIndexFromBottom?: number;
+  /** Vertical elevation of this slot's 32mm module bottom from the bottom of the carcass box (mm; 0 for lowest drawer) */
+  slotBottomFromBoxBottomMm?: number;
+  /** Thickness offset from bottom outer edge of carcass side to inside top of bottom deck (T for captured bottom, 0 for sides_on_bottom) */
+  deckOffsetFromSideBottomMm?: number;
 }
 
 /**
@@ -126,9 +132,29 @@ export function calculateBlumDrawerBox(input: BlumDrawerInput): BlumDrawerCalcul
     specs,
     slideLengthOverride,
     frontHeightOverride,
+    drawerIndexFromBottom = 1,
+    slotBottomFromBoxBottomMm = 0,
+    deckOffsetFromSideBottomMm,
   } = input;
 
   const slideSpec = getBlumSlideSpec(specs);
+  const deckOffset =
+    deckOffsetFromSideBottomMm !== undefined
+      ? deckOffsetFromSideBottomMm
+      : (specs.bottomStyle ?? 'between_sides') === 'between_sides'
+        ? specs.carcassThickness
+        : 0;
+  const slideBottomFromInsideDeckMm = roundMm(Math.max(0, slotBottomFromBoxBottomMm));
+  const slideBottomFromSideBottomMm = roundMm(deckOffset + slideBottomFromInsideDeckMm);
+  const slideScrewLineFromInsideDeckMm = roundMm(
+    slideBottomFromInsideDeckMm + slideSpec.runnerScrewHeightFromBottomMm,
+  );
+  const slideScrewLineFromSideBottomMm = roundMm(
+    slideBottomFromSideBottomMm + slideSpec.runnerScrewHeightFromBottomMm,
+  );
+  const frontDropBelowBoxBottomMm = roundMm(
+    specs.carcassThickness + slideSpec.runnerBottomClearanceMm - specs.revealGap / 2,
+  );
   const frontHeight =
     frontHeightOverride !== undefined
       ? roundMm(frontHeightOverride)
@@ -175,6 +201,12 @@ export function calculateBlumDrawerBox(input: BlumDrawerInput): BlumDrawerCalcul
     rearNotchWidth: slideSpec.rearNotchWidth,
     rearNotchHeight: slideSpec.rearNotchHeight,
     rearHookBore: { ...slideSpec.rearHookBore },
+    drawerIndexFromBottom,
+    slideBottomFromInsideDeckMm,
+    slideBottomFromSideBottomMm,
+    slideScrewLineFromInsideDeckMm,
+    slideScrewLineFromSideBottomMm,
+    frontDropBelowBoxBottomMm,
     depthExceedsCarcass,
   };
 }

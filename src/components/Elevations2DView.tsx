@@ -479,11 +479,14 @@ export function Elevations2DView({ build, specs }: Elevations2DViewProps) {
                 );
               })}
 
-            {/* Blum Drawer Boxes */}
+            {/* Blum Drawer Boxes & Exact Vertical Slide Mounting Lines */}
             {drawerFrontRects.map((df) => {
               if (!df.drawer) return null;
               const boxX = pad + cabinet.depth - df.drawer.boxDepth - 8;
-              const boxY = df.y + (df.frontHSlot - df.drawer.maxBoxHeight) / 2;
+              const slideBottomY = pad + build.boxHeight - df.drawer.slideBottomFromSideBottomMm;
+              const screwLineY = pad + build.boxHeight - df.drawer.slideScrewLineFromSideBottomMm;
+              const boxBottomY = slideBottomY - blum.runnerBottomClearanceMm;
+              const boxY = boxBottomY - df.drawer.maxBoxHeight;
               return (
                 <g key={`sd-${df.slot.id}`}>
                   <rect
@@ -496,35 +499,56 @@ export function Elevations2DView({ build, specs }: Elevations2DViewProps) {
                     stroke="#18181b"
                     strokeWidth={2}
                   />
-                  {/* 13mm Bottom Recess Line */}
+                  {/* Bottom Edge of Metal Blum Runner Line */}
                   <line
                     x1={boxX}
-                    y1={boxY + df.drawer.maxBoxHeight - 13}
-                    x2={boxX + df.drawer.boxDepth}
-                    y2={boxY + df.drawer.maxBoxHeight - 13}
-                    stroke="#2563eb"
-                    strokeWidth={2}
+                    y1={slideBottomY}
+                    x2={pad + cabinet.depth - 3}
+                    y2={slideBottomY}
+                    stroke="#18181b"
+                    strokeWidth={3.5}
+                  />
+                  {/* Upper 37mm Screw Line (+37mm above runner bottom) */}
+                  <line
+                    x1={boxX}
+                    y1={screwLineY}
+                    x2={pad + cabinet.depth - 3}
+                    y2={screwLineY}
+                    stroke="#b45309"
+                    strokeWidth={1.8}
                     strokeDasharray="6 4"
                   />
                   {/* Rear Notch Indicator */}
                   <rect
                     x={boxX}
-                    y={boxY + df.drawer.maxBoxHeight - 13}
+                    y={boxBottomY - 13}
                     width={18}
                     height={13}
                     fill="#dc2626"
                   />
                   <text
                     x={boxX + df.drawer.boxDepth / 2}
-                    y={boxY + df.drawer.maxBoxHeight / 2}
+                    y={boxY + df.drawer.maxBoxHeight / 2 - 14}
                     textAnchor="middle"
                     dominantBaseline="middle"
                     fill="#18181b"
-                    fontSize={22}
-                    fontWeight="600"
+                    fontSize={20}
+                    fontWeight="700"
                     fontFamily="monospace"
                   >
-                    {df.drawer.slideLength}mm · H:{Math.round(df.drawer.maxBoxHeight)}
+                    #{df.drawer.drawerIndexFromBottom} · {df.drawer.slideLength}mm · H:{Math.round(df.drawer.maxBoxHeight)}
+                  </text>
+                  <text
+                    x={boxX + df.drawer.boxDepth / 2}
+                    y={boxY + df.drawer.maxBoxHeight / 2 + 16}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    fill="#b45309"
+                    fontSize={18}
+                    fontWeight="700"
+                    fontFamily="monospace"
+                  >
+                    Slide Bot: {df.drawer.slideBottomFromInsideDeckMm}mm deck ({df.drawer.slideBottomFromSideBottomMm}mm side) · Screw: {df.drawer.slideScrewLineFromSideBottomMm}mm
                   </text>
                 </g>
               );

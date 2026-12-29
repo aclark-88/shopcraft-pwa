@@ -467,6 +467,18 @@ export interface BlumDrawerCalculation {
     heightFromBottomUnderside: number;
     insetFromInsideSide: number;
   };
+  /** 1-indexed drawer position counting UP from bottom of cabinet (1 = bottom drawer, 2 = 2nd from bottom, etc.) */
+  drawerIndexFromBottom: number;
+  /** Exact vertical mounting height to the BOTTOM EDGE of the metal Blum runner, measured UP from inside top of cabinet bottom deck (0mm for bottom drawer) */
+  slideBottomFromInsideDeckMm: number;
+  /** Exact vertical mounting height to the BOTTOM EDGE of the metal Blum runner, measured UP from bottom outer edge of carcass side (+18.5mm for captured bottom) */
+  slideBottomFromSideBottomMm: number;
+  /** Exact vertical height to the UPPER 32mm screw row (+37mm above runner bottom per Blum PDF), measured UP from inside bottom deck */
+  slideScrewLineFromInsideDeckMm: number;
+  /** Exact vertical height to the UPPER 32mm screw row (+37mm above runner bottom per Blum PDF), measured UP from bottom outer edge of carcass side */
+  slideScrewLineFromSideBottomMm: number;
+  /** Vertical drop of drawer front bottom edge below drawer box bottom (uniform across stack for crisp 3mm reveals) */
+  frontDropBelowBoxBottomMm: number;
   depthExceedsCarcass: boolean;
 }
 
