@@ -20,6 +20,7 @@ import {
 import {
   createBackupSnapshot,
   db,
+  ensureDailyLocalSnapshot,
   ensureInitialData,
   updateShopSpecs,
 } from './db/database';
@@ -259,10 +260,16 @@ export function App() {
     };
   }, [autoSyncEnabled, runSmartSync]);
 
-  // Initial startup safety baseline snapshot (works offline + populates localStorage emergency mirror!)
+  // Initial startup safety baseline + guaranteed Daily Local Backup (works 100% offline on PC & iPad!)
   useEffect(() => {
     if (!ready) return;
+    void ensureDailyLocalSnapshot().catch(() => {});
     void createBackupSnapshot('Session Startup Checkpoint', { minIntervalMs: 600_000 }).catch(() => {});
+    // Also check once per hour while app stays open so crossing midnight / end-of-day always snapshots
+    const hourly = window.setInterval(() => {
+      void ensureDailyLocalSnapshot().catch(() => {});
+    }, 3_600_000);
+    return () => window.clearInterval(hourly);
   }, [ready]);
 
   // Batched auto-push + automatic local rolling snapshots (even offline in the lakehouse!)

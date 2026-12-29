@@ -770,6 +770,31 @@ export async function listBackupSnapshots(): Promise<BackupSnapshotSummary[]> {
   return all.map(({ payloadJson: _omit, ...summary }) => summary);
 }
 
+/**
+ * Ensures at least one daily end-of-day snapshot exists in IndexedDB for today's date
+ * (keeps up to 14 rolling daily checkpoints automatically, even when completely offline).
+ */
+export async function ensureDailyLocalSnapshot(): Promise<BackupSnapshotSummary | null> {
+  const today = new Date().toISOString().slice(0, 10);
+  const dailyReason = `Daily Backup (${today})`;
+  const existingToday = await db.snapshots.where('reason').equals(dailyReason).first();
+  if (existingToday) return null;
+
+  const created = await createBackupSnapshot(dailyReason, {
+    pinned: true,
+    forceDuplicate: true,
+  });
+
+  // Prune older auto-daily pinned snapshots beyond 14 days (keeps manual user pins untouched!)
+  const all = await db.snapshots.orderBy('createdAt').reverse().toArray();
+  const dailySnaps = all.filter((s) => s.reason.startsWith('Daily Backup ('));
+  if (dailySnaps.length > 14) {
+    await db.snapshots.bulkDelete(dailySnaps.slice(14).map((s) => s.id));
+  }
+
+  return created;
+}
+
 export async function getBackupSnapshotPayload(snapshotId: string): Promise<string | null> {
   const snap = await db.snapshots.get(snapshotId);
   return snap?.payloadJson ?? null;
